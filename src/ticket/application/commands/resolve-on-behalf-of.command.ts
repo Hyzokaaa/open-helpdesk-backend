@@ -12,6 +12,8 @@ import { RecordAutoCreated } from '../../../audit-log/domain/services/audit-log-
 interface Props {
   email: string;
   workspaceId: string;
+  /** The language of a new account: the workspace's, when picked */
+  language?: string | null;
   /** Who is opening the ticket for someone else. */
   userId: string;
   isSystemAdmin: boolean;
@@ -59,6 +61,7 @@ export class ResolveOnBehalfOfCommand implements Command<Props, ResolveOnBehalfO
         lastName: '',
         isEmailVerified: true,
         autoCreated: true,
+        language: props.language,
       });
     }
 

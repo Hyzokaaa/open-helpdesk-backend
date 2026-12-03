@@ -2,7 +2,9 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsISO8601,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Max,
@@ -43,9 +45,11 @@ export class CreateMailboxRequest {
   @IsString()
   imapFolder?: string;
 
+  /** Seconds between reads, from 30 to 3600. */
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(30)
+  @Max(3600)
   pollInterval?: number;
 
   @IsOptional()
@@ -57,9 +61,19 @@ export class CreateMailboxRequest {
   @IsString({ each: true })
   acceptedAddresses?: string[];
 
+  /** `{ muted: 'all' | TicketCustomerNotice[] }`; the kinds are checked by the domain. */
+  @IsOptional()
+  @IsObject()
+  customerNotices?: { muted: unknown };
+
+  /** ISO instant, at most a few minutes ahead of the server; null or absent reads everything in the folder. */
+  @IsOptional()
+  @IsISO8601()
+  readFrom?: string | null;
+
   @IsOptional()
   @IsBoolean()
-  autoReply?: boolean;
+  startPaused?: boolean;
 
   @IsOptional()
   @IsString()
@@ -68,4 +82,51 @@ export class CreateMailboxRequest {
   @IsOptional()
   @IsString()
   postProcessFolder?: string | null;
+
+  // How it sends, as in an edit: saved with the mailbox, so its first tickets already reply this way
+
+  @IsOptional()
+  @IsString()
+  sendMode?: string;
+
+  @IsOptional()
+  @IsString()
+  smtpHost?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  smtpPort?: number | null;
+
+  @IsOptional()
+  @IsString()
+  smtpUser?: string | null;
+
+  /** Empty or absent takes the IMAP password, only when SMTP is on the same server. */
+  @IsOptional()
+  @IsString()
+  smtpPass?: string | null;
+
+  @IsOptional()
+  @IsString()
+  smtpEncryption?: string | null;
+
+  @IsOptional()
+  @IsString()
+  fromName?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  replyFromAlias?: boolean;
+
+  /** Save a copy of what it sends in its Sent folder. Absent: on unless it sends as the workspace or its provider already keeps one (defaultSaveSentCopy). */
+  @IsOptional()
+  @IsBoolean()
+  saveSentCopy?: boolean;
+
+  /** The folder the copies go to; null or empty detects the one the server marks as Sent. Never the folder it reads. */
+  @IsOptional()
+  @IsString()
+  sentFolder?: string | null;
 }

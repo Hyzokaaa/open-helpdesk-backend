@@ -62,12 +62,6 @@ export class NotificationPreferenceModel {
   inAppTransferRequest!: boolean;
 
   @Column({ default: true })
-  emailUpgradeAvailable!: boolean;
-
-  @Column({ default: true })
-  inAppUpgradeAvailable!: boolean;
-
-  @Column({ default: true })
   inAppInvitationExpired!: boolean;
 
   @Column({ default: true })

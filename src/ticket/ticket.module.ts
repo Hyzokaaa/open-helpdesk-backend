@@ -13,6 +13,7 @@ import { DepartmentModule } from '../department/department.module';
 import { OrganizationModule } from '../organization/organization.module';
 import { ProjectModule } from '../project/project.module';
 import { TagModule } from '../tag/tag.module';
+import { TicketStatusModule } from '../ticket-status/ticket-status.module';
 import { TicketModel } from './infrastructure/typeorm/models/ticket.model';
 import { TicketParticipantModel } from './infrastructure/typeorm/models/ticket-participant.model';
 import { TicketPortalAccessModel } from './infrastructure/typeorm/models/ticket-portal-access.model';
@@ -35,9 +36,9 @@ import { SlaBreachCheckerService } from './infrastructure/nest/services/sla-brea
 import { TransferRequestExpiryService } from './infrastructure/nest/services/transfer-request-expiry.service';
 
 @Module({
-  imports: [SharedModule, UserModule, WorkspaceModule, AuditLogModule, CustomFieldModule, AttachmentModule, MulterModule.registerAsync({ inject: [ConfigService], useFactory: attachmentUploadOptions }), DepartmentModule, OrganizationModule, ProjectModule, TagModule, TypeOrmModule.forFeature([TicketModel, TicketParticipantModel, TicketPortalAccessModel, EmailQuoteModel, TransferRequestModel, TicketDescriptionEditModel, CommentModel])],
+  imports: [SharedModule, UserModule, WorkspaceModule, AuditLogModule, CustomFieldModule, AttachmentModule, MulterModule.registerAsync({ inject: [ConfigService], useFactory: attachmentUploadOptions }), DepartmentModule, OrganizationModule, ProjectModule, TagModule, TicketStatusModule, TypeOrmModule.forFeature([TicketModel, TicketParticipantModel, TicketPortalAccessModel, EmailQuoteModel, TransferRequestModel, TicketDescriptionEditModel, CommentModel])],
   controllers: [TicketController, PortalController, PortalLinkController],
   providers: [TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmCommentRepository, SlaBreachCheckerService, TransferRequestExpiryService, PortalAccessCleanupService],
-  exports: [TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository],
+  exports: [TicketStatusModule, TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository],
 })
 export class TicketModule {}

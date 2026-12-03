@@ -1,7 +1,7 @@
-import { emailLayout } from './base.template';
+import { actionButtonHtml, emailLayout, headlineHtml, secondaryHtml, workspaceBrand } from './base.template';
 import { t } from './i18n';
 import { SendEmailParams } from '../domain/email.service';
-import { escapeAttr, escapeHtml } from '../../shared/domain/sanitize-html';
+import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
 interface Data {
@@ -13,20 +13,17 @@ interface Data {
   lang: string;
 }
 
+/** Someone was added to a workspace by an import: it heads the email, as the place they join. */
 export function importWelcomeEmail(data: Data): SendEmailParams {
-  const content = `
-    <h2 style="color: #111; margin-top: 0;">${t('importWelcome.title', data.lang)}</h2>
-    <p>${t('importWelcome.body', data.lang, { firstName: escapeHtml(data.firstName), workspaceName: escapeHtml(data.workspaceName) })}</p>
-    <div style="text-align: center; margin: 30px 0;">
-      <a href="${escapeAttr(data.resetUrl)}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">${t('importWelcome.button', data.lang)}</a>
-    </div>
-    <p style="color: #666; font-size: 13px;">${t('importWelcome.expiry', data.lang)}</p>
-    <p style="color: #666; font-size: 13px;">${t('importWelcome.accessAnytime', data.lang, { workspaceUrl: escapeHtml(data.workspaceUrl) })}</p>
-  `;
+  const html = emailLayout(data.lang, [
+    headlineHtml(t('importWelcome.title', data.lang), t('importWelcome.body', data.lang, { firstName: escapeHtml(data.firstName), workspaceName: escapeHtml(data.workspaceName) })),
+    actionButtonHtml(data.resetUrl, t('importWelcome.button', data.lang)),
+    secondaryHtml(t('importWelcome.expiry', data.lang), t('importWelcome.accessAnytime', data.lang, { workspaceUrl: escapeHtml(data.workspaceUrl) })),
+  ], { brand: workspaceBrand(data.workspaceName) });
 
   return {
     to: data.to,
     subject: singleLineText(t('importWelcome.subject', data.lang)),
-    html: emailLayout(data.lang, content),
+    html,
   };
 }

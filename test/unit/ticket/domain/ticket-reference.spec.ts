@@ -1,8 +1,10 @@
 import {
   TicketReferenceFormat,
   TicketReferenceStyle,
+  firstFreeTicketReference,
   formatTicketReference,
   normalizeTicketReferencePrefix,
+  ticketReferenceWithoutOrganization,
   parseTicketReference,
   ticketReferenceOf,
 } from '../../../../src/ticket/domain/ticket-reference';
@@ -98,6 +100,78 @@ describe('Ticket references', () => {
     });
   });
 
+  describe('with the organization', () => {
+    const withOrganization = (format: TicketReferenceFormat): TicketReferenceFormat => ({ ...format, includeOrganization: true });
+
+    it('puts the organization reference between the prefix and the code', () => {
+      expect(formatTicketReference(42, withOrganization(sequential()), 'AVM')).toBe('TK-AVM-000042');
+      const code = formatTicketReference(42, random('workspace-secret')).slice(3);
+      expect(formatTicketReference(42, withOrganization(random('workspace-secret')), 'avm')).toBe(`TK-AVM-${code}`);
+    });
+
+    it('keeps the plain form without an organization reference, or when the format leaves it out', () => {
+      expect(formatTicketReference(42, withOrganization(sequential()), null)).toBe('TK-000042');
+      expect(formatTicketReference(42, withOrganization(sequential()), '')).toBe('TK-000042');
+      expect(formatTicketReference(42, sequential(), 'AVM')).toBe('TK-000042');
+    });
+
+    it('reads the code after the organization reference, whatever the format says now', () => {
+      const format = random('workspace-secret');
+      const reference = formatTicketReference(77, withOrganization(format), 'AVM');
+      expect(parseTicketReference(reference, format)).toBe(77);
+      expect(parseTicketReference(reference.toLowerCase(), withOrganization(format))).toBe(77);
+      expect(parseTicketReference(reference.slice('TK-AVM-'.length), format)).toBe(77);
+      expect(parseTicketReference('TK-AVM-000042', sequential())).toBe(42);
+      expect(parseTicketReference('SUP-A1-000042', sequential('SUP'))).toBe(42);
+      expect(parseTicketReference('TK-000042', withOrganization(sequential()))).toBe(42);
+    });
+
+    it('does not read an organization reference without the prefix as one', () => {
+      expect(parseTicketReference('AVM-000042', sequential())).toBeNull();
+      expect(parseTicketReference('TK-TOOLONGORGREF-000042', sequential())).toBeNull();
+    });
+  });
+
+  describe('the first free reference of a new ticket', () => {
+    const withOrganization: TicketReferenceFormat = { ...sequential(), includeOrganization: true };
+    /** As stored: a number is taken when its reference, or its code with or without an organization, is. */
+    const holding = (...references: string[]) => {
+      const codes = new Set(references.map(ticketReferenceWithoutOrganization));
+      return (reference: string, withoutOrganization: string) => references.includes(reference) || codes.has(withoutOrganization);
+    };
+
+    it('reads a reference without its organization', () => {
+      expect(ticketReferenceWithoutOrganization('TK-AVM-000042')).toBe('TK-000042');
+      expect(ticketReferenceWithoutOrganization('TK-000042')).toBe('TK-000042');
+      expect(ticketReferenceWithoutOrganization('OLD-5')).toBe('OLD-5');
+    });
+
+    it('takes the number asked for when nothing holds it', async () => {
+      expect(await firstFreeTicketReference(42, withOrganization, 'AVM', holding())).toEqual({ ticketNumber: 42, reference: 'TK-AVM-000042' });
+    });
+
+    it('skips a number whose code is held with or without an organization, or under another one', async () => {
+      expect(await firstFreeTicketReference(42, withOrganization, 'AVM', holding('TK-AVM-000042'))).toEqual({ ticketNumber: 43, reference: 'TK-AVM-000043' });
+      expect(await firstFreeTicketReference(42, withOrganization, 'AVM', holding('TK-000042'))).toEqual({ ticketNumber: 43, reference: 'TK-AVM-000043' });
+      expect(await firstFreeTicketReference(42, withOrganization, 'AVM', holding('TK-ACME-000042', 'TK-000043'))).toEqual({ ticketNumber: 44, reference: 'TK-AVM-000044' });
+      expect(await firstFreeTicketReference(42, sequential(), null, holding('TK-AVM-000042'))).toEqual({ ticketNumber: 43, reference: 'TK-000043' });
+    });
+
+    it('keeps the plain form without an organization reference (none, or its organization was deleted)', async () => {
+      expect(await firstFreeTicketReference(7, withOrganization, null, holding())).toEqual({ ticketNumber: 7, reference: 'TK-000007' });
+    });
+
+    it('waits for an asynchronous answer, as the database gives it', async () => {
+      const asked: string[] = [];
+      const result = await firstFreeTicketReference(1, withOrganization, 'AVM', async (reference, withoutOrganization) => {
+        asked.push(`${reference}|${withoutOrganization}`);
+        return asked.length < 2;
+      });
+      expect(result).toEqual({ ticketNumber: 2, reference: 'TK-AVM-000002' });
+      expect(asked).toEqual(['TK-AVM-000001|TK-000001', 'TK-AVM-000002|TK-000002']);
+    });
+  });
+
   describe('prefix', () => {
     it('is 1 to 10 letters or digits, stored in upper case', () => {
       expect(normalizeTicketReferencePrefix(' acme ')).toBe('ACME');
@@ -124,5 +198,16 @@ describe('Stored ticket references', () => {
     expect(await formats.candidates('ws-1', 'acme-7qx4m2k')).toEqual(['ACME-7QX4M2K']);
     expect(await formats.candidates('ws-1', 'tk-000042')).toEqual(['TK-000042', 'ACME-TK-000042']);
     expect(await formats.candidates('ws-1', '  ')).toEqual([]);
+  });
+
+  it('finds a reference with the organization as typed, with or without the prefix, and by its code', async () => {
+    const formats = new TicketReferenceFormats({
+      findByWorkspaceId: async () => new WorkspaceTicketReference({ workspaceId: 'ws-1', prefix: 'TK', includeOrganization: true }),
+      save: async () => undefined,
+    });
+    expect(await formats.candidates('ws-1', 'tk-avm-000042')).toEqual(['TK-AVM-000042']);
+    expect(await formats.candidates('ws-1', 'avm-000042')).toEqual(['AVM-000042', 'TK-AVM-000042']);
+    expect(await formats.parse('ws-1', 'TK-AVM-000042')).toBe(42);
+    expect(await formats.parse('ws-1', '000042')).toBe(42);
   });
 });

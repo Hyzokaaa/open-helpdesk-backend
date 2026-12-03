@@ -6,11 +6,14 @@ import { NotificationPreference } from '../entities/notification-preference';
 import { NotificationRepository } from '../repositories/notification.repository';
 import { NotificationPreferenceRepository } from '../repositories/notification-preference.repository';
 import { MATRIX_PERSONAL_NOTICE_EVENT, MatrixPersonalNotice, MatrixPersonalNoticeEvent } from '../matrix-personal-notice';
+import { EmailOptOuts, MutedNotice, mutedNoticeOf } from '../../../email/domain/services/email-opt-outs';
+import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
 
 interface DispatchProps {
   users: User[];
   type: string;
-  title: string;
+  /** The same for everyone, or worded for each user (in their language). */
+  title: string | ((user: User) => string);
   ticketId: string | null;
   workspaceSlug: string;
   inAppPrefKey: keyof NotificationPreference;
@@ -22,6 +25,13 @@ interface DispatchProps {
   matrix?: { prefKey: keyof NotificationPreference; notice: MatrixPersonalNotice };
   /** Users already told on a channel by another notice of the same occurrence: never twice there. */
   skip?: NotifiedChannels;
+  /**
+   * The workspace it happens in: its notifications are found by it (a custom domain shows only its
+   * own), and its contacts that must not be emailed are left out of the email.
+   */
+  workspaceId: string;
+  /** What this email is for the customer side of the ticket, so the ticket's customer emails setting applies. */
+  customerNotice?: TicketCustomerNotice;
 }
 
 /** The user IDs told on each channel. */
@@ -34,6 +44,11 @@ export interface NotifiedChannels {
 export interface DispatchResult {
   emailRecipients: Map<string, string[]>;
   notified: NotifiedChannels;
+  /** Who would have had the email but must not be emailed: the caller records it as not sent. */
+  optedOut: User[];
+  /** Who would have had it but the ticket mutes it for its customer side, and what was muted: recorded apart. */
+  muted: User[];
+  mutedNotice: MutedNotice | null;
 }
 
 export class DispatchNotifications {
@@ -43,11 +58,13 @@ export class DispatchNotifications {
     private readonly preferenceRepository: NotificationPreferenceRepository,
     /** Where the Matrix notices go (the Matrix module listens); without it there are none. */
     private readonly events: EventPublisher | null = null,
+    /** Who must not be emailed in the workspace; without it, only people stopped installation-wide are left out. */
+    private readonly optOuts: EmailOptOuts | null = null,
   ) {}
 
   async execute(props: DispatchProps): Promise<DispatchResult> {
     const notified: NotifiedChannels = { inApp: new Set(), email: new Set(), matrix: new Set() };
-    if (props.users.length === 0) return { emailRecipients: new Map(), notified };
+    if (props.users.length === 0) return { emailRecipients: new Map(), notified, optedOut: [], muted: [], mutedNotice: null };
 
     const userIds = props.users.map((u) => u.getId());
     const prefs = await this.preferenceRepository.findByUserIds(userIds);
@@ -63,9 +80,10 @@ export class DispatchNotifications {
             id: this.idGenerator.create(),
             userId: user.getId(),
             type: props.type,
-            title: props.title,
+            title: typeof props.title === 'string' ? props.title : props.title(user),
             ticketId: props.ticketId,
             workspaceSlug: props.workspaceSlug,
+            workspaceId: props.workspaceId,
             isRead: false,
           }),
         );
@@ -77,9 +95,21 @@ export class DispatchNotifications {
     // Group email recipients by language
     const emailRecipients = new Map<string, string[]>();
     const emailPrefKey = props.emailPrefKey;
-    if (!emailPrefKey) return { emailRecipients, notified };
+    if (!emailPrefKey) return { emailRecipients, notified, optedOut: [], muted: [], mutedNotice: null };
+    // Never counted as told by email when they were not, so another notice does not skip them either
+    const blocks = this.optOuts
+      ? await this.optOuts.check(props.workspaceId ?? null, props.users, props.ticketId, props.customerNotice)
+      : { reasons: new Map(props.users.filter((u) => u.emailsDisabled).map((u) => [u.getId(), 'opted-out' as const])), customerNotices: null };
+    const left: User[] = [];
+    const muted: User[] = [];
     for (const user of props.users) {
       if (skipped('email', user)) continue;
+      const reason = blocks.reasons.get(user.getId());
+      if (reason) {
+        // Recorded only when the person's own preferences would have let it through
+        if (this.shouldNotifyEmail(prefs.get(user.getId()), emailPrefKey)) (reason === 'customer-notice-muted' ? muted : left).push(user);
+        continue;
+      }
       if (this.shouldNotifyEmail(prefs.get(user.getId()), emailPrefKey)) {
         notified.email.add(user.getId());
         const lang = user.language || 'en';
@@ -88,7 +118,7 @@ export class DispatchNotifications {
       }
     }
 
-    return { emailRecipients, notified };
+    return { emailRecipients, notified, optedOut: left, muted, mutedNotice: muted.length > 0 ? mutedNoticeOf(blocks.customerNotices, props.customerNotice) : null };
   }
 
   /** Off unless the user turned Matrix on: it needs a verified Matrix account first. Returns whom it asked for. */

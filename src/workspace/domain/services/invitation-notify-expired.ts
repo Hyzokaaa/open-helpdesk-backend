@@ -43,6 +43,7 @@ export class NotifyExpiredInvitations {
           title: invitation.email,
           ticketId: null,
           workspaceSlug: workspace.slug,
+          workspaceId: invitation.workspaceId,
           inAppPrefKey: 'inAppInvitationExpired',
         });
       }

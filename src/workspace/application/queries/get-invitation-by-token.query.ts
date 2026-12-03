@@ -2,6 +2,7 @@ import { Query } from '../../../shared/domain/query';
 import { UserRepository } from '../../../user/domain/repositories/user.repository';
 import { WorkspaceInvitationRepository } from '../../domain/repositories/workspace-invitation.repository';
 import { WorkspaceRepository } from '../../domain/repositories/workspace.repository';
+import { workspaceLanguage } from '../../domain/workspace-language';
 
 interface Props {
   token: string;
@@ -15,6 +16,8 @@ export interface InvitationDetail {
   status: string;
   expiresAt: Date;
   accountExists: boolean;
+  /** The language the invitation page starts in, before the browser's: the workspace's, when picked */
+  defaultLanguage: string | null;
 }
 
 export class GetInvitationByTokenQuery implements Query<Props, InvitationDetail | null> {
@@ -39,6 +42,7 @@ export class GetInvitationByTokenQuery implements Query<Props, InvitationDetail 
       status: invitation.status,
       expiresAt: invitation.expiresAt,
       accountExists: !!existingUser,
+      defaultLanguage: workspaceLanguage(workspace),
     };
   }
 }

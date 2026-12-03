@@ -8,6 +8,8 @@ import { EnsureWorkspacePermission } from '../../../../src/workspace/domain/serv
 import { EnsureTicketAccess } from '../../../../src/ticket/domain/services/ticket-ensure-access';
 import { CreateAuditLogEntry } from '../../../../src/audit-log/domain/services/audit-log-create';
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { MockWorkspaceTicketStatusRepository, fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
+import { TicketStatusCatalog } from '../../../../src/ticket-status/domain/ticket-status-catalog';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
 import { MockTicketParticipantRepository } from '../../../mocks/mock-ticket-participant.repository';
 import { MockUserRepository } from '../../../mocks/mock-user.repository';
@@ -27,6 +29,7 @@ export function makeTicket(overrides: Partial<{
     description: 'original',
     priority: TicketPriority.MEDIUM,
     status: overrides.status ?? TicketStatus.PENDING,
+    statusId: 'status-seeded',
     categoryId: 'cat-a',
     workspaceId: overrides.workspaceId ?? WS_A,
     reporterId: overrides.reporterId ?? 'reporter-a',
@@ -57,12 +60,17 @@ import { MockTicketPortalAccessRepository } from '../../../mocks/mock-ticket-por
 
 export class TicketWorld {
   readonly tickets = new MockTicketRepository();
+  readonly ticketStatuses = new MockWorkspaceTicketStatusRepository();
   readonly members = new MockWorkspaceMemberRepository();
   readonly participants = new MockTicketParticipantRepository();
   readonly portalAccesses = new MockTicketPortalAccessRepository();
   readonly users = new MockUserRepository();
   readonly audit = new MockAuditLogRepository();
   readonly ids = new FakeIdGenerator();
+
+  statuses(): TicketStatusCatalog {
+    return fakeTicketStatusCatalog(this.ticketStatuses);
+  }
 
   ensurePermission(): EnsureWorkspacePermission {
     return new EnsureWorkspacePermission(this.members);

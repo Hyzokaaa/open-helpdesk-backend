@@ -1,6 +1,6 @@
-import { emailLayout } from './base.template';
+import { actionButtonHtml, emailLayout, headlineHtml, secondaryHtml } from './base.template';
 import { t } from './i18n';
-import { escapeAttr, escapeHtml } from '../../shared/domain/sanitize-html';
+import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
 interface Data {
@@ -15,15 +15,10 @@ export class PasswordResetTemplate {
   }
 
   html(data: Data): string {
-    const content = `
-      <h2 style="color: #111; margin-top: 0;">${t('passwordReset.title', data.lang)}</h2>
-      <p>${t('passwordReset.body', data.lang, { firstName: escapeHtml(data.firstName) })}</p>
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${escapeAttr(data.resetUrl)}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">${t('passwordReset.button', data.lang)}</a>
-      </div>
-      <p style="color: #666; font-size: 13px;">${t('passwordReset.expiry', data.lang)}</p>
-      <p style="color: #666; font-size: 13px;">${t('passwordReset.ignore', data.lang)}</p>
-    `;
-    return emailLayout(data.lang, content);
+    return emailLayout(data.lang, [
+      headlineHtml(t('passwordReset.title', data.lang), t('passwordReset.body', data.lang, { firstName: escapeHtml(data.firstName) })),
+      actionButtonHtml(data.resetUrl, t('passwordReset.button', data.lang)),
+      secondaryHtml(t('passwordReset.expiry', data.lang), t('passwordReset.ignore', data.lang)),
+    ]);
   }
 }

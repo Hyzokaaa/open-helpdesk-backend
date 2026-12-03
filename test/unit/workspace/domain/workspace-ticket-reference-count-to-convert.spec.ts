@@ -14,6 +14,7 @@ class InMemoryReferences implements WorkspaceTicketReferenceRepository {
 class InMemoryTickets implements TicketReferenceRewriter {
   constructor(private readonly tickets: { number: number; reference: string | null }[]) {}
   async rewriteAll() { return this.tickets.length; }
+  async saveFormatAndRewriteAll() { return this.tickets.length; }
   async countDiffering(_workspaceId: string, format: TicketReferenceFormat) {
     return this.tickets.filter((t) => t.reference !== formatTicketReference(t.number, format)).length;
   }
@@ -40,5 +41,21 @@ describe('CountTicketsToConvert', () => {
       { number: 3, reference: 'ACME-000003' },
     ]);
     expect(await new CountTicketsToConvert(references, tickets).execute({ workspaceId: 'ws-1' })).toBe(2);
+  });
+});
+
+describe('CountTicketsToConvert with changes not saved yet', () => {
+  it('counts against the format the changes would make, saving nothing', async () => {
+    const references = new InMemoryReferences();
+    const tickets = new InMemoryTickets([{ number: 1, reference: 'TK-000001' }, { number: 2, reference: 'TK-000002' }]);
+
+    expect(await new CountTicketsToConvert(references, tickets).execute({ workspaceId: 'ws-1', changes: { prefix: 'ACME' } })).toBe(2);
+    expect(await new CountTicketsToConvert(references, tickets).execute({ workspaceId: 'ws-1', changes: { prefix: 'tk' } })).toBe(0);
+    expect(references.rows.size).toBe(0);
+  });
+
+  it('refuses changes the settings would refuse', async () => {
+    const tickets = new InMemoryTickets([]);
+    await expect(new CountTicketsToConvert(new InMemoryReferences(), tickets).execute({ workspaceId: 'ws-1', changes: { prefix: '!!' } })).rejects.toThrow('prefix');
   });
 });

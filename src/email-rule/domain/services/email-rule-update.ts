@@ -1,6 +1,10 @@
 import { EntityNotFoundError } from '../../../shared/domain/errors';
-import { EmailRule, RuleCondition, RuleAction } from '../entities/email-rule';
+import { EmailRule } from '../entities/email-rule';
 import { EmailRuleRepository } from '../repositories/email-rule.repository';
+import { cleanConditionSets } from '../email-rule-conditions';
+import { cleanActions } from '../email-rule-actions';
+import { EmailRuleReferences } from '../repositories/email-rule-references';
+import { ensureActionReferences, ensureSomeAction } from './email-rule-create';
 
 interface UpdateEmailRuleProps {
   id: string;
@@ -8,13 +12,19 @@ interface UpdateEmailRuleProps {
   workspaceId: string;
   name?: string;
   isActive?: boolean;
+  stopProcessing?: boolean;
   mailboxIds?: string[];
-  conditions?: RuleCondition[];
-  actions?: RuleAction[];
+  /** Condition sets as sent; checked here. */
+  conditions?: unknown;
+  actions?: unknown;
 }
 
 export class UpdateEmailRule {
-  constructor(private readonly repository: EmailRuleRepository) {}
+  constructor(
+    private readonly repository: EmailRuleRepository,
+    /** Checks the ids the actions point to; without it they are taken as sent. */
+    private readonly references?: EmailRuleReferences,
+  ) {}
 
   async execute(props: UpdateEmailRuleProps): Promise<EmailRule> {
     const rule = await this.repository.findById(props.id);
@@ -22,9 +32,15 @@ export class UpdateEmailRule {
 
     if (props.name !== undefined) rule.name = props.name;
     if (props.isActive !== undefined) rule.isActive = props.isActive;
+    if (props.stopProcessing !== undefined) rule.stopProcessing = props.stopProcessing;
     if (props.mailboxIds !== undefined) rule.mailboxIds = props.mailboxIds;
-    if (props.conditions !== undefined) rule.conditions = props.conditions;
-    if (props.actions !== undefined) rule.actions = props.actions;
+    if (props.conditions !== undefined) rule.conditions = cleanConditionSets(props.conditions);
+    if (props.actions !== undefined) {
+      const actions = cleanActions(props.actions);
+      ensureSomeAction(actions);
+      rule.actions = actions;
+      await ensureActionReferences(this.references, rule.workspaceId, rule.actions);
+    }
 
     await this.repository.update(rule);
     return rule;

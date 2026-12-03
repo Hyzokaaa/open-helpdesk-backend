@@ -5,6 +5,7 @@ import {
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { AvatarStyle } from '../../../domain/enums/avatar-style.enum';
 
 @Entity('system_branding')
 export class SystemBrandingModel {
@@ -22,6 +23,9 @@ export class SystemBrandingModel {
 
   @Column({ type: 'varchar', nullable: true })
   icon!: string | null;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  avatarStyle!: AvatarStyle | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

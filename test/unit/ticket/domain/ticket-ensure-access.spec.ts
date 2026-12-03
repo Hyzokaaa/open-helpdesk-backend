@@ -20,6 +20,7 @@ function makeTicket(overrides: Partial<{ id: string; workspaceId: string; report
     description: '',
     priority: TicketPriority.MEDIUM,
     status: (overrides.status as TicketStatus) ?? TicketStatus.PENDING,
+    statusId: 'status-seeded',
     categoryId: 'cat-issue',
     workspaceId: overrides.workspaceId ?? 'ws-1',
     reporterId: overrides.reporterId ?? 'creator-1',

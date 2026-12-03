@@ -22,6 +22,8 @@ interface Props {
   lastName: string;
   invitationToken: string;
   signupSource?: RawSignupSource | null;
+  /** The language of the page they signed up on, which starts in the workspace's */
+  language?: string | null;
 }
 
 export interface SignupResponse {
@@ -69,6 +71,7 @@ export class SignupUserCommand implements Command<Props, SignupResponse> {
         isEmailVerified: true,
         signupMethod: UserSignupMethod.INVITATION,
         signupSource: props.signupSource,
+        language: props.language,
       });
     } catch (err) {
       if (err instanceof ConflictError) throw new ConflictError('Email already registered');

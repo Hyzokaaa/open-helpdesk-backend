@@ -19,6 +19,7 @@ export class TypeOrmSystemNotificationSettingsRepository {
       upgradeEnabled: model.upgradeEnabled,
       upgradeEmail: model.upgradeEmail,
       upgradeInApp: model.upgradeInApp,
+      upgradeMatrix: model.upgradeMatrix,
       lastNotifiedVersion: model.lastNotifiedVersion,
     });
   }
@@ -29,6 +30,7 @@ export class TypeOrmSystemNotificationSettingsRepository {
       upgradeEnabled: settings.upgradeEnabled,
       upgradeEmail: settings.upgradeEmail,
       upgradeInApp: settings.upgradeInApp,
+      upgradeMatrix: settings.upgradeMatrix,
       lastNotifiedVersion: settings.lastNotifiedVersion,
     });
   }

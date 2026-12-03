@@ -34,6 +34,10 @@ export class EnsureWorkspacePermission {
     if (!member) {
       throw new AccessDeniedError('You are not a member of this workspace');
     }
+    // Kept in the list, but out until the workspace's admin lets them back in
+    if (member.suspended) {
+      throw new AccessDeniedError('Your access to this workspace is suspended');
+    }
 
     if (props.anyOf) {
       const hasAny = props.anyOf.some((p) => hasPermission(member.role, p));

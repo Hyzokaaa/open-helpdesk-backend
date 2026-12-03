@@ -17,6 +17,8 @@ export interface AuditLogFilters {
 
 export interface AuditLogRepository {
   create(entry: AuditLogEntry): Promise<void>;
+  /** Many at once, all or none: one change that touched many records. */
+  createMany(entries: AuditLogEntry[]): Promise<void>;
   findAll(
     workspaceId: string | null,
     filters: AuditLogFilters,

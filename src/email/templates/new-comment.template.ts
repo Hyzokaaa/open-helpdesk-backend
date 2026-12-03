@@ -1,8 +1,9 @@
 import { t } from './i18n';
-import { emailLayout, ticketActionHtml } from './base.template';
+import { dataTableHtml, emailLayout, formattedTextHtml, messageHtml, noticeHtml, ticketActionHtml, ticketRows, workspaceBrand } from './base.template';
 import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 import { commentEmailBody } from '../domain/comment-email-body';
+import type { CustomEmailText } from '../../email-template/domain/email-template-render';
 
 export interface CommentEmailFile {
   name: string;
@@ -26,6 +27,10 @@ interface Data {
   /** Sent to a team member mentioned in the comment. */
   mentioned?: boolean;
   workspaceName: string;
+  /** The workspace's own wording (see email-template); a part left out keeps the app's text. */
+  custom?: CustomEmailText | null;
+  /** The workspace's footer lines (phone, website, hours), already HTML. */
+  footerExtra?: string[];
   lang: string;
 }
 
@@ -41,30 +46,30 @@ export class NewCommentTemplate {
     return singleLineText(`[${data.workspaceName}] Re: ${data.ticketName}${ref}`);
   }
 
+  /** The message comes first, right under the header, so the inbox preview shows its start. */
   html(data: Data): string {
-    const files = data.files ?? [];
-    const filesHtml = files.length === 0 ? '' : `
-      <p style="color: #6b7280; font-size: 13px; margin: 0 0 4px;">${t('newComment.files', data.lang)}</p>
-      <ul style="color: #4b5563; font-size: 13px; margin: 0 0 16px; padding-left: 18px;">
-        ${files.map((f) => `<li>📎 ${escapeHtml(f.name)} <span style="color: #9ca3af;">(${fileSize(f.size)})</span></li>`).join('')}
-      </ul>`;
+    const files = (data.files ?? []).map((f) => ({ name: f.name, size: fileSize(f.size) }));
     const footerKey = data.canReply ? 'newComment.footer' : data.ticketUrl ? 'newComment.footerNoReply' : 'newComment.footerPlain';
+    const workspace = escapeHtml(data.workspaceName);
     const notice = data.unattended
-      ? `<p style="background-color: #fef3c7; color: #92400e; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin: 0 0 16px;">${t('newComment.unattendedNotice', data.lang)}</p>`
+      ? noticeHtml(t('newComment.unattendedNotice', data.lang))
       : data.mentioned
-        ? `<p style="background-color: #ecfdf5; color: #065f46; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin: 0 0 16px;">${t('newComment.mentionedNotice', data.lang, { authorName: escapeHtml(data.authorName) })}</p>`
+        ? noticeHtml(t('newComment.mentionedNotice', data.lang, { authorName: escapeHtml(data.authorName) }), { tone: 'success' })
         : '';
-    const content = `
-      ${notice}
-      <p style="color: #4b5563;"><strong>${escapeHtml(data.authorName)}:</strong></p>
-      <div style="background-color: white; border-left: 3px solid #059669; padding: 12px 16px; margin: 20px 0; color: #4b5563;">
-        ${commentEmailBody(data.commentContent)}
-      </div>
-      ${filesHtml}
-      ${ticketActionHtml(data.lang, data.ticketUrl, data.canReply)}
-      <p style="color: #9ca3af; font-size: 12px; margin-top: 24px;">
-        ${t(footerKey, data.lang, { ticketNumber: escapeHtml(data.ticketNumber ?? ''), workspaceName: escapeHtml(data.workspaceName) })}
-      </p>`;
-    return emailLayout(data.lang, content, { replyMarker: data.canReply });
+    const why = data.unattended || data.mentioned
+      ? t('email.why.team', data.lang, { workspaceName: workspace })
+      : t('email.why.participant', data.lang);
+    return emailLayout(data.lang, [
+      data.custom?.beforeHtml ? formattedTextHtml(data.custom.beforeHtml) : '',
+      messageHtml(escapeHtml(data.authorName), commentEmailBody(data.commentContent), files, t('newComment.files', data.lang)),
+      data.custom?.afterHtml ? formattedTextHtml(data.custom.afterHtml) : '',
+      notice,
+      dataTableHtml(ticketRows(data.lang, data.ticketNumber, data.ticketName)),
+      ticketActionHtml(data.lang, data.ticketUrl, data.canReply),
+    ], {
+      replyMarker: data.canReply,
+      brand: workspaceBrand(data.workspaceName),
+      footer: [t(footerKey, data.lang, { ticketNumber: escapeHtml(data.ticketNumber ?? ''), workspaceName: workspace }), why, ...(data.unattended || data.mentioned ? [] : data.footerExtra ?? [])],
+    });
   }
 }

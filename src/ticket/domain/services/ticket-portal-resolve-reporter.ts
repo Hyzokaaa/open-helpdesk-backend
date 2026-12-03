@@ -11,6 +11,8 @@ interface Props {
   workspaceId: string;
   email: string;
   name: string;
+  /** The language of a new account: the portal page's, else the workspace's */
+  language?: string | null;
 }
 
 export interface PortalReporter {
@@ -61,6 +63,7 @@ export class ResolvePortalReporter {
       lastName: '',
       isEmailVerified: false,
       autoCreated: true,
+      language: props.language,
     });
     const added = await this.addMember.execute({ workspaceId: props.workspaceId, userId: user.getId(), role: WorkspaceRole.USER });
     await this.record(user, true, added.getId(), props.workspaceId);

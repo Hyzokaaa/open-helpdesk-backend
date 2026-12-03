@@ -6,6 +6,8 @@ import { UserSignupMethod } from '../enums/user-signup-method.enum';
 import { normalizeUserName } from '../user-name';
 import { normalizeSignupSource, RawSignupSource } from '../user-signup-source';
 import { UserRepository } from '../repositories/user.repository';
+import { SystemLanguageSettingsRepository } from '../repositories/system-language-settings.repository';
+import { newUserLanguage } from '../new-user-language';
 
 interface AuthenticateOAuthProps {
   email: string;
@@ -22,7 +24,9 @@ export class AuthenticateOAuth {
   constructor(
     private readonly idGenerator: IdGenerator,
     private readonly repository: UserRepository,
-    private readonly passwordHasher: PasswordHasher
+    private readonly passwordHasher: PasswordHasher,
+    /** The installation's default language, for the accounts it makes */
+    private readonly languageSettings?: SystemLanguageSettingsRepository,
   ) {}
 
   async execute(props: AuthenticateOAuthProps): Promise<User> {
@@ -60,7 +64,7 @@ export class AuthenticateOAuth {
       isSystemAdmin: false,
       // Unverified addresses go through the usual email verification before the account is usable
       isEmailVerified: props.emailVerified,
-      language: 'en',
+      language: await newUserLanguage(null, this.languageSettings),
       theme: 'system',
       autoCreated: false,
       authProvider: props.authProvider,

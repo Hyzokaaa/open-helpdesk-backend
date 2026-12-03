@@ -21,6 +21,7 @@ export class TypeOrmSystemBrandingRepository implements SystemBrandingRepository
       appSubtitle: model.appSubtitle,
       logo: model.logo,
       icon: model.icon,
+      avatarStyle: model.avatarStyle,
     });
   }
 
@@ -31,6 +32,7 @@ export class TypeOrmSystemBrandingRepository implements SystemBrandingRepository
       appSubtitle: branding.appSubtitle,
       logo: branding.logo,
       icon: branding.icon,
+      avatarStyle: branding.avatarStyle,
     });
   }
 }

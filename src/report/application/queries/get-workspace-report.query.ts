@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { TicketsByStatusRow, queryTicketsByStatus } from './tickets-by-status';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
 import { WorkspaceRepository } from '../../../workspace/domain/repositories/workspace.repository';
@@ -23,7 +24,7 @@ export interface ReportResult {
     slaResolutionMet: number | null;
   };
   ticketsOverTime: { date: string; created: number; resolved: number }[];
-  ticketsByStatus: { status: string; count: number }[];
+  ticketsByStatus: TicketsByStatusRow[];
   ticketsByPriority: { priority: string; count: number }[];
   ticketsByCategory: { category: string; count: number }[];
   topAgents: { resolvedById: string; name: string; resolved: number }[];
@@ -59,7 +60,7 @@ export class GetWorkspaceReportQuery {
     ] = await Promise.all([
       this.getOverview(props),
       this.getTicketsOverTime(props),
-      this.getTicketsByField(props, 'status'),
+      this.getTicketsByStatus(props),
       this.getTicketsByField(props, 'priority'),
       this.getTicketsByCategory(props),
       this.getTopAgents(props),
@@ -92,7 +93,7 @@ export class GetWorkspaceReportQuery {
   private async getOverview(props: Props) {
     const [openResult] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND status IN ('open', 'pending', 'in-progress') AND "deletedAt" IS NULL`,
+       WHERE "workspaceId" = $1 AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL`,
       [props.workspaceId],
     );
 
@@ -114,15 +115,11 @@ export class GetWorkspaceReportQuery {
     );
 
     const frDate = this.dateClause('t."createdAt"', 2, props);
+    // The team's first reply, as the SLA measures it: a customer's never counts
     const [avgFirstResponse] = await this.dataSource.query(
-      `SELECT AVG(EXTRACT(EPOCH FROM (fr.first_response - t."createdAt")) / 3600) as avg_hours
+      `SELECT AVG(EXTRACT(EPOCH FROM (t."firstResponseAt" - t."createdAt")) / 3600) as avg_hours
        FROM tickets t
-       INNER JOIN LATERAL (
-         SELECT MIN(c."createdAt") as first_response
-         FROM comments c
-         WHERE c."ticketId" = t.id AND c."authorId" != t."reporterId"
-       ) fr ON fr.first_response IS NOT NULL
-       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL`,
+       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL AND t."firstResponseAt" IS NOT NULL`,
       [props.workspaceId, ...frDate.params],
     );
 
@@ -185,17 +182,24 @@ export class GetWorkspaceReportQuery {
     return rows.map((r: any) => ({ [field]: r.value, count: parseInt(r.count, 10) }));
   }
 
+  /** One slice per workspace status, among the tickets created in the period. */
+  private async getTicketsByStatus(props: Props) {
+    const dc = this.dateClause('t."createdAt"', 2, props);
+    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL`, [props.workspaceId, ...dc.params]);
+  }
+
   private async getTicketsByCategory(props: Props) {
     const dc = this.dateClause('t."createdAt"', 2, props);
     const rows = await this.dataSource.query(
-      `SELECT c."name" as category, COUNT(*) as count
+      `SELECT c."name" as category, c.translations, COUNT(*) as count
        FROM tickets t
        LEFT JOIN ticket_categories c ON c."id" = t."categoryId"
        WHERE t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL
-       GROUP BY c."name" ORDER BY count DESC`,
+       GROUP BY c."id", c."name", c.translations ORDER BY count DESC`,
       [props.workspaceId, ...dc.params],
     );
-    return rows.map((r: any) => ({ category: r.category ?? 'Unknown', count: parseInt(r.count, 10) }));
+    // The name as written, and its translations: the chart reads it in each person's language
+    return rows.map((r: any) => ({ category: r.category ?? 'Unknown', translations: r.translations ?? {}, count: parseInt(r.count, 10) }));
   }
 
   private async getTopAgents(props: Props) {

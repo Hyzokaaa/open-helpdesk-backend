@@ -7,6 +7,7 @@ import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-prior
 import { WorkspaceMember } from '../../../../src/workspace/domain/entities/workspace-member';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
 import { AccessDeniedError } from '../../../../src/shared/domain/errors';
 import { EnsureTicketAssignee } from '../../../../src/ticket/domain/services/ticket-ensure-assignee';
@@ -33,6 +34,7 @@ describe('ChangeTicketStatusCommand', () => {
       description: '',
       priority: TicketPriority.LOW,
       status,
+      statusId: 'status-seeded',
       categoryId: 'cat-1',
       workspaceId: 'ws-1',
       reporterId: 'reporter-1',
@@ -73,7 +75,7 @@ describe('ChangeTicketStatusCommand', () => {
     const auditLogRepository = { create: async (entry: AuditLogEntry) => { audited.push(entry); }, findAll: async () => ({ data: [], total: 0, page: 1, limit: 10 }) };
     const createAuditLog = new CreateAuditLogEntry(new FakeIdGenerator(), auditLogRepository as any);
     command = new ChangeTicketStatusCommand(
-      new ChangeTicketStatus(ticketRepository),
+      new ChangeTicketStatus(ticketRepository, fakeTicketStatusCatalog()),
       ticketRepository,
       new EnsureWorkspacePermission(memberRepository),
       eventPublisher,

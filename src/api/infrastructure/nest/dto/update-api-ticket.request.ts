@@ -7,7 +7,8 @@ import {
   IsString,
 } from 'class-validator';
 import { TicketPriority } from '../../../../ticket/domain/enums/ticket-priority.enum';
-import { TicketStatus } from '../../../../ticket/domain/enums/ticket-status.enum';
+import { TicketStatus } from '../../../../ticket/domain/enums/ticket-status.enum';
+import { SELECTABLE_STATUSES } from '../../../../ticket/domain/ticket-status-behaviour';
 
 export class UpdateApiTicketRequest {
   @ApiPropertyOptional({ example: 'Cannot log in to the customer portal' })
@@ -31,18 +32,26 @@ export class UpdateApiTicketRequest {
   categoryId?: string;
 
   @ApiPropertyOptional({
-    enum: TicketStatus,
+    enum: SELECTABLE_STATUSES,
     enumName: 'TicketStatus',
-    description: 'New status. Follows the ticket workflow: only admins and supervisors can move a ticket back to `open`, and `discarded` is rejected because this endpoint takes no discard reason. A `resolved` or `discarded` ticket is not moved back to `open`, `pending` or `in-progress` here (400): reopen it with `POST /api/tickets/{id}/reopen`, giving a reason. Moving to `open` unassigns it; moving an unassigned ticket to `pending` or `in-progress` assigns it to the key\'s creator.',
+    description: 'New status, by what it does: the ticket lands on the workspace\'s default status of it (or keeps its own, if it already does that). Follows the ticket workflow: only admins and supervisors can move a ticket back to `open`, and `discarded` is rejected because this endpoint takes no discard reason. A `resolved` or `discarded` ticket is not moved back to `open`, `pending`, `in-progress` or `waiting` here (400): reopen it with `POST /api/tickets/{id}/reopen`, giving a reason. Moving to `open` unassigns it; moving an unassigned ticket to work (`pending`, `in-progress` or `waiting`) assigns it to the key\'s creator. `waiting` stops the SLA clock until it leaves it.',
   })
   @IsEnum(TicketStatus)
   @IsOptional()
   status?: TicketStatus;
 
   @ApiPropertyOptional({
+    example: '01JABCDEF0123456789ABCDEFG',
+    description: 'New status, as one of the workspace\'s (see `GET /ticket-statuses`): it wins over `status`, which may be left out and, when sent, must be what it does (400 `ticket-status-mismatch` otherwise). A deactivated status cannot be chosen (400 `ticket-status-inactive`); one that is not of the workspace is 400 `ticket-status-unknown`. The same workflow rules apply.',
+  })
+  @IsString()
+  @IsOptional()
+  statusId?: string;
+
+  @ApiPropertyOptional({
     type: String,
     nullable: true,
-    description: 'User id of the new assignee, who must be an agent of the workspace. `null` unassigns the ticket. Sent with `status`, they must fit: `open` takes no assignee, and `pending` or `in-progress` need one.',
+    description: 'User id of the new assignee, who must be an agent of the workspace. `null` unassigns the ticket. Sent with a status, they must fit: `open` takes no assignee, and `pending`, `in-progress` or `waiting` need one.',
   })
   @IsString()
   @IsOptional()

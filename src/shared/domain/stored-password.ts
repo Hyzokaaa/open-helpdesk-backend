@@ -20,6 +20,10 @@ export interface StoredConnection {
 const same = (a: string | null | undefined, b: string | null | undefined) =>
   !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** Like `same`, but two empty values are also the same: a field left as it was. */
+const unchanged = (a: string | null | undefined, b: string | null | undefined) =>
+  (!a?.trim() && !b?.trim()) || same(a, b);
+
 /**
  * The password to test a connection with: the one typed, or else the saved one, but only for the
  * same server and account it was saved for. Otherwise anyone allowed to edit the settings could
@@ -40,7 +44,8 @@ export function passwordForConnectionTest(target: ConnectionTestTarget, stored: 
 export function ensureSavedPasswordStaysWithItsServer(next: ConnectionTestTarget, stored: StoredConnection | null): void {
   if (next.password && next.password !== KEEP_STORED_PASSWORD) return;
   if (!stored?.password) return;
-  if (same(next.host, stored.host) && same(next.user, stored.user)) return;
+  // Unchanged is unchanged, also when the user was never typed: the password stays where it was
+  if (unchanged(next.host, stored.host) && unchanged(next.user, stored.user)) return;
   throw new PasswordRequiredError();
 }
 

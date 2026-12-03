@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import { ulid } from 'ulid';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
-import { WorkspaceExportAttachment, WorkspaceExportData, WorkspaceExportOrganization } from '../workspace-export';
+import { WorkspaceExportAttachment, WorkspaceExportData, WorkspaceExportEmailSender, WorkspaceExportEmailTemplates, WorkspaceExportOrganization } from '../workspace-export';
 import { applyTransforms } from './workspace-export-transforms';
 import { ExtractMentions } from '../../../comment/domain/services/comment-extract-mentions';
 import { DomainValidationError } from '../../../shared/domain/errors';
@@ -18,6 +18,8 @@ import { CustomFieldType } from '../../../custom-field/domain/enums/custom-field
 import { KbArticleStatus } from '../../../knowledge-base/domain/enums/kb-article-status.enum';
 import { KB_SANITIZE_OPTIONS } from '../../../knowledge-base/domain/services/kb-article-create';
 import { sanitizeHtml } from '../../../shared/domain/sanitize-html';
+import { EMAIL_TEMPLATE_KINDS, EmailTemplateKind, fieldsOf } from '../../../email-template/domain/email-template-kind';
+import { cleanTexts, problemsIn } from '../../../email-template/domain/email-template-text';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { StorageService } from '../../../shared/domain/storage-service';
@@ -27,17 +29,29 @@ import { MailboxType } from '../../../mailbox/domain/enums/mailbox-type.enum';
 import { EmailRuleConditionField } from '../../../email-rule/domain/enums/email-rule-condition-field.enum';
 import { EmailRuleOperator } from '../../../email-rule/domain/enums/email-rule-operator.enum';
 import { EmailRuleActionType } from '../../../email-rule/domain/enums/email-rule-action-type.enum';
+import { cleanConditionSets, conditionSetsFromLegacy, isLegacyConditions } from '../../../email-rule/domain/email-rule-conditions';
 import { DOMAIN_REGEX } from './workspace-set-custom-domain';
 import { AnalyticsProvider } from '../../../config/domain/enums/analytics-provider.enum';
 import {
   TicketReferenceFormat,
   TicketReferenceStyle,
-  formatTicketReference,
+  firstFreeTicketReference,
   normalizeTicketReferencePrefix,
+  ticketReferenceWithoutOrganization,
   ticketReferenceFormatOf,
 } from '../../../ticket/domain/ticket-reference';
 import { WorkspaceTicketReference } from '../entities/workspace-ticket-reference';
+import { normalizeReferenceCode } from '../../../shared/domain/reference-code';
 import { normalizeMatomoServerUrl, normalizeMatomoSiteId } from '../../../config/domain/services/matomo-settings-validation';
+import { SecretCipher } from '../../../shared/domain/secret-cipher';
+import { DEFAULT_TICKET_STATUSES } from '../../../ticket-status/domain/default-ticket-statuses';
+import { BUILT_IN_STATUS_NAMES, builtInStatusName } from '../../../ticket-status/domain/ticket-status-public-name';
+import { cleanTranslations } from '../../../shared/domain/localized-name';
+import { MAX_TICKET_STATUSES, MAX_TICKET_STATUS_NAME_LENGTH } from '../../../ticket-status/domain/ticket-status-rules';
+import { isTicketStatusColor } from '../../../ticket-status/domain/ticket-status-colors';
+import { importedMailboxNotices, importedTicketNotices } from '../workspace-import-customer-notices';
+import { DEFAULT_POLL_INTERVAL } from '../../../shared/domain/mail-address';
+import { sameMailFolder } from '../../../mailbox/domain/mailbox-sent-copy';
 
 export interface ImportResult {
   usersCreated: number;
@@ -45,6 +59,10 @@ export interface ImportResult {
   organizationsImported: number;
   departmentsImported: number;
   tagsImported: number;
+  /** The workspace's own ticket statuses created here (built-in ones map onto the target's). */
+  ticketStatusesImported: number;
+  /** Statuses not created because the workspace reached its limit: their tickets took the behaviour's default. */
+  ticketStatusesSkipped: number;
   categoriesImported: number;
   projectsImported: number;
   ticketsImported: number;
@@ -94,12 +112,15 @@ export interface ImportResult {
  * palette → metadata.palette (other metadata keys are kept), sla → slaPolicy,
  * description → description, branding → appName, appSubtitle, logo and icon (each when the file
  * carries it), name → name, emailSender → the workspace SMTP sender (only when the file carries
- * its password: without one it could not send), customDomain → customDomain, unverified and with a
+ * its password: without one it could not send; one sending as a mailbox is linked to that mailbox
+ * when it is imported or reused sending with its own server, else takes the copy of its server),
+ * customDomain → customDomain, unverified and with a
  * new verification token (skipped when another workspace uses it), analytics → the workspace's own
  * web analytics and whether it shares usage with the installation, ticketReference → how ticket
- * references are shown, with the key of the random ones.
+ * references are shown, with the key of the random ones, emailTemplates → the wording of the
+ * customer emails, their footer and which addresses use their own texts, replacing the target's.
  */
-export const IMPORT_SETTINGS = ['palette', 'sla', 'description', 'branding', 'name', 'emailSender', 'customDomain', 'analytics', 'ticketReference'] as const;
+export const IMPORT_SETTINGS = ['palette', 'sla', 'description', 'branding', 'name', 'emailSender', 'customDomain', 'analytics', 'ticketReference', 'emailTemplates'] as const;
 export type ImportSetting = typeof IMPORT_SETTINGS[number];
 
 /** The files of a decoded .ohd archive, by archive path. */
@@ -423,6 +444,7 @@ function validateExportData(data: WorkspaceExportData): void {
     text(o, p, 'name');
     optionalText(o, p, 'description');
     optionalText(o, p, 'notes');
+    optionalText(o, p, 'reference');
     if (o.domains != null && !(Array.isArray(o.domains) && o.domains.every((d: unknown) => typeof d === 'string'))) {
       fail(`${p}.domains`, 'must be a list of text');
     }
@@ -483,7 +505,46 @@ function validateExportData(data: WorkspaceExportData): void {
     if (t.customFields != null && (typeof t.customFields !== 'object' || Array.isArray(t.customFields))) {
       fail(`${p}.customFields`, 'must be an object');
     }
+    optionalText(t, p, 'statusId');
+    optionalDate(t, p, 'slaPausedAt');
+    if (t.slaPausedSeconds != null && (!Number.isInteger(t.slaPausedSeconds) || t.slaPausedSeconds < 0)) fail(`${p}.slaPausedSeconds`, 'must be a whole number');
+    if (t.customerNotices != null && (typeof t.customerNotices !== 'object' || Array.isArray(t.customerNotices))) fail(`${p}.customerNotices`, 'must be an object');
+    if (t.emailsDisabled != null && typeof t.emailsDisabled !== 'boolean') fail(`${p}.emailsDisabled`, 'must be true, false or absent');
+    optionalText(t, p, 'receivedAddress');
   });
+  if (data.ticketStatuses != null) {
+    each('ticketStatuses', data.ticketStatuses, (s, p) => {
+      text(s, p, 'id');
+      member(s, p, 'behaviour', oneOf(TicketStatus));
+      optionalText(s, p, 'name');
+      text(s, p, 'color');
+      for (const flag of ['isDefault', 'isActive', 'isSystem']) {
+        if (typeof s[flag] !== 'boolean') fail(`${p}.${flag}`, 'must be true or false');
+      }
+    });
+  }
+  const emailTemplates: any = data.emailTemplates;
+  if (emailTemplates != null) {
+    if (typeof emailTemplates !== 'object' || Array.isArray(emailTemplates)) fail('"emailTemplates"', 'must be an object or null');
+    each('emailTemplates.templates', emailTemplates.templates, (tpl, p) => {
+      member(tpl, p, 'kind', EMAIL_TEMPLATE_KINDS);
+      text(tpl, p, 'lang');
+      if (tpl.lang.length > 10) fail(`${p}.lang`, 'must be at most 10 characters');
+      optionalText(tpl, p, 'mailboxOriginId');
+      for (const field of ['subject', 'headline', 'body', 'before', 'after']) optionalText(tpl, p, field);
+    });
+    const footer = emailTemplates.footer;
+    if (!footer || typeof footer !== 'object' || Array.isArray(footer)) fail('emailTemplates.footer', 'must be an object');
+    optionalText(footer, 'emailTemplates.footer', 'phone');
+    optionalText(footer, 'emailTemplates.footer', 'website');
+    if (!isObjectOrNull(footer.hours) || Object.values(footer.hours ?? {}).some((h) => typeof h !== 'string')) {
+      fail('emailTemplates.footer.hours', 'must be an object of texts');
+    }
+    const own = emailTemplates.mailboxOriginIdsWithOwnTemplates;
+    if (!Array.isArray(own) || own.some((id: unknown) => typeof id !== 'string')) {
+      fail('emailTemplates.mailboxOriginIdsWithOwnTemplates', 'must be a list of ids');
+    }
+  }
   each('comments', data.comments, (c, p) => {
     text(c, p, 'id');
     text(c, p, 'ticketId');
@@ -575,14 +636,18 @@ function validateExportData(data: WorkspaceExportData): void {
   each('mailboxes', data.mailboxes, (m, p) => {
     text(m, p, 'originId');
     text(m, p, 'address');
-    member(m, p, 'type', oneOf(MailboxType));
-    for (const field of ['imapHost', 'imapUser', 'imapPass', 'encryption', 'imapFolder', 'addressMode', 'postProcessAction', 'postProcessFolder']) {
+    // An older file can carry the platform address of its workspace ("webhook"): accepted, never created
+    member(m, p, 'type', oneOf(['imap', 'webhook']));
+    for (const field of ['imapHost', 'imapUser', 'imapPass', 'encryption', 'imapFolder', 'addressMode', 'postProcessAction', 'postProcessFolder', 'sentFolder']) {
       optionalText(m, p, field);
     }
     optionalInteger(m, p, 'imapPort', 1, 65535);
     optionalInteger(m, p, 'pollInterval', 1);
     textList(m, p, 'acceptedAddresses', true);
     optionalBoolean(m, p, 'autoReply');
+    optionalBoolean(m, p, 'saveSentCopy');
+    if (m.customerNotices != null && (typeof m.customerNotices !== 'object' || Array.isArray(m.customerNotices))) fail(`${p}.customerNotices`, 'must be an object');
+    optionalDate(m, p, 'readFrom');
   });
   each('emailRules', data.emailRules, (r, p) => {
     text(r, p, 'originId');
@@ -590,14 +655,25 @@ function validateExportData(data: WorkspaceExportData): void {
     optionalPosition(r, p);
     optionalBoolean(r, p, 'isActive');
     textList(r, p, 'mailboxOriginIds');
-    each(`${p}.conditions`, r.conditions, (c, cp) => {
-      member(c, cp, 'field', oneOf(EmailRuleConditionField));
-      member(c, cp, 'operator', oneOf(EmailRuleOperator));
-      if (typeof c.value !== 'string') fail(`${cp}.value`, 'must be text');
-    });
+    optionalBoolean(r, p, 'stopProcessing');
+    if (isLegacyConditions(r.conditions)) {
+      // A file from before condition sets: the flat list, every condition required
+      each(`${p}.conditions`, r.conditions, (c, cp) => {
+        member(c, cp, 'field', oneOf(EmailRuleConditionField));
+        member(c, cp, 'operator', oneOf(EmailRuleOperator));
+        if (typeof c.value !== 'string') fail(`${cp}.value`, 'must be text');
+      });
+    } else {
+      try {
+        cleanConditionSets(r.conditions);
+      } catch (e) {
+        fail(`${p}.conditions`, (e as Error).message);
+      }
+    }
     each(`${p}.actions`, r.actions, (a, ap) => {
       member(a, ap, 'type', oneOf(EmailRuleActionType));
       optionalText(a, ap, 'value');
+      optionalText(a, ap, 'fieldId');
     });
   });
   const sender: any = data.emailSender;
@@ -607,7 +683,7 @@ function validateExportData(data: WorkspaceExportData): void {
     if (!(Number.isInteger(sender.smtpPort) && sender.smtpPort >= 1 && sender.smtpPort <= 65535)) fail('emailSender.smtpPort', 'must be a whole number from 1 to 65535');
     if (typeof sender.smtpUser !== 'string') fail('emailSender.smtpUser', 'must be text');
     text(sender, 'emailSender', 'smtpFrom');
-    for (const field of ['smtpPass', 'encryption', 'fromName', 'fromEmail']) optionalText(sender, 'emailSender', field);
+    for (const field of ['smtpPass', 'encryption', 'fromName', 'fromEmail', 'mailboxOriginId']) optionalText(sender, 'emailSender', field);
   }
   each('webhooks', data.webhooks, (w, p) => {
     text(w, p, 'originId');
@@ -648,6 +724,9 @@ function validateExportData(data: WorkspaceExportData): void {
     }
     if (reference.style === TicketReferenceStyle.RANDOM && reference.secret == null) {
       fail('ticketReference.secret', 'is required for random references');
+    }
+    if (reference.includeOrganization != null && typeof reference.includeOrganization !== 'boolean') {
+      fail('ticketReference.includeOrganization', 'must be true or false');
     }
   }
   if (typeof data.credentialsIncluded !== 'boolean') fail('"credentialsIncluded"', 'must be true or false');
@@ -737,6 +816,11 @@ export interface ImportPreview {
     analytics: { provider: string | null; serverUrl: string | null; siteId: string | null; shareWithInstallation: boolean } | null;
     /** How the source showed its ticket references (since 1.20), null when the file does not say. */
     ticketReference: { style: string; prefix: string } | null;
+    /**
+     * The customer emails the workspace wrote and the addresses with their own texts (since 1.41),
+     * null when the file carries none and no footer.
+     */
+    emailTemplates: { emails: number; addresses: number; footer: boolean } | null;
   };
   /** Whether the file carries passwords and secrets. */
   credentialsIncluded: boolean;
@@ -811,6 +895,14 @@ export function buildImportPreview(
       ticketReference: data.ticketReference
         ? { style: data.ticketReference.style, prefix: data.ticketReference.prefix }
         : null,
+      emailTemplates: data.emailTemplates
+        ? {
+          emails: new Set(data.emailTemplates.templates.filter((tpl) => !tpl.mailboxOriginId).map((tpl) => tpl.kind)).size,
+          addresses: new Set(data.emailTemplates.templates.filter((tpl) => tpl.mailboxOriginId).map((tpl) => tpl.mailboxOriginId)).size,
+          footer: present(data.emailTemplates.footer.phone) || present(data.emailTemplates.footer.website)
+            || Object.values(data.emailTemplates.footer.hours ?? {}).some(present),
+        }
+        : null,
     },
     credentialsIncluded: data.credentialsIncluded === true,
   };
@@ -855,6 +947,8 @@ export class ImportWorkspace {
    */
   constructor(
     private readonly dataSource: DataSource,
+    /** Encrypts the passwords and secrets the file carries before they are saved. */
+    private readonly secrets: SecretCipher,
     private readonly storage?: StorageService,
     private readonly onCleanupFailure?: (key: string, error: unknown) => void,
   ) {}
@@ -874,7 +968,7 @@ export class ImportWorkspace {
     const use = (key: string) => { usedKeys.add(key); return key; };
 
     const result: ImportResult = {
-      usersCreated: 0, membersAdded: 0, organizationsImported: 0, departmentsImported: 0, tagsImported: 0, categoriesImported: 0, projectsImported: 0, ticketsImported: 0,
+      usersCreated: 0, membersAdded: 0, organizationsImported: 0, departmentsImported: 0, tagsImported: 0, ticketStatusesImported: 0, ticketStatusesSkipped: 0, categoriesImported: 0, projectsImported: 0, ticketsImported: 0,
       ticketsAlreadyPresent: 0, commentsImported: 0, commentsSkipped: 0, descriptionEditsImported: 0, commentEditsImported: 0, attachmentsImported: 0, attachmentsSkipped: 0,
       ticketsCompleted: 0, attachmentsOfExistingTickets: 0, participantsImported: 0,
       cannedResponsesImported: 0, customFieldsImported: 0, csatResponsesImported: 0,
@@ -901,6 +995,8 @@ export class ImportWorkspace {
         const current = settings.includes('branding')
           ? (await qr.query(`SELECT logo, icon FROM workspaces WHERE id = $1`, [targetWorkspaceId]))[0] ?? {}
           : {};
+        /** A sender the file says sends as one of its mailboxes: linked once the mailboxes are in (3e). */
+        let linkedSender: WorkspaceExportEmailSender | null = null;
         for (const key of settings) {
           if (key === 'branding') {
             // Keys of their own, not the upload endpoint's fixed logo.<ext>: storing over the current
@@ -928,18 +1024,15 @@ export class ImportWorkspace {
             // Only a sender the file carries a password for: a workspace with a sender sends all its
             // mail through it, so one that cannot authenticate would silently stop every email
             const sender = data.emailSender;
-            if (!sender || !present(sender.smtpPass)) continue;
-            await qr.query(`
-              INSERT INTO workspace_email_senders (id, "workspaceId", "smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpFrom", encryption, "fromName", "fromEmail", "createdAt", "updatedAt")
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
-              ON CONFLICT ("workspaceId") DO UPDATE SET
-                "smtpHost" = EXCLUDED."smtpHost", "smtpPort" = EXCLUDED."smtpPort", "smtpUser" = EXCLUDED."smtpUser",
-                "smtpPass" = EXCLUDED."smtpPass", "smtpFrom" = EXCLUDED."smtpFrom", encryption = EXCLUDED.encryption,
-                "fromName" = EXCLUDED."fromName", "fromEmail" = EXCLUDED."fromEmail", "updatedAt" = $11
-            `, [
-              ulid(), targetWorkspaceId, sender.smtpHost, sender.smtpPort, sender.smtpUser, sender.smtpPass, sender.smtpFrom,
-              sender.encryption || 'tls', sender.fromName ?? null, sender.fromEmail ?? null, new Date(),
-            ]);
+            if (!sender) continue;
+            // One that sends as a mailbox is set once the mailboxes are in (step 3e), to link it to
+            // the one imported or reused here
+            if (present(sender.mailboxOriginId)) {
+              linkedSender = sender;
+              continue;
+            }
+            if (!present(sender.smtpPass)) continue;
+            await this.importOwnServerSender(qr, targetWorkspaceId, sender);
             result.settingsApplied.push(key);
             continue;
           }
@@ -975,12 +1068,17 @@ export class ImportWorkspace {
             const reference = data.ticketReference;
             if (!reference) continue;
             await qr.query(`
-              INSERT INTO workspace_ticket_references ("workspaceId", style, prefix, secret, "createdAt", "updatedAt")
-              VALUES ($1, $2, $3, $4, $5, $5)
+              INSERT INTO workspace_ticket_references ("workspaceId", style, prefix, secret, "includeOrganization", "createdAt", "updatedAt")
+              VALUES ($1, $2, $3, $4, COALESCE($5::boolean, false), $6, $6)
               ON CONFLICT ("workspaceId") DO UPDATE SET
                 style = EXCLUDED.style, prefix = EXCLUDED.prefix,
-                secret = COALESCE(EXCLUDED.secret, workspace_ticket_references.secret), "updatedAt" = $5
-            `, [targetWorkspaceId, reference.style, normalizeTicketReferencePrefix(reference.prefix), reference.secret ?? null, new Date()]);
+                secret = COALESCE(EXCLUDED.secret, workspace_ticket_references.secret),
+                "includeOrganization" = COALESCE($5::boolean, workspace_ticket_references."includeOrganization"), "updatedAt" = $6
+            `, [
+              targetWorkspaceId, reference.style, normalizeTicketReferencePrefix(reference.prefix), reference.secret ?? null,
+              // A file from before 1.41 does not say: the target keeps what it has
+              typeof reference.includeOrganization === 'boolean' ? reference.includeOrganization : null, new Date(),
+            ]);
             result.settingsApplied.push(key);
             continue;
           }
@@ -1117,11 +1215,20 @@ export class ImportWorkspace {
 
         // 1b. Organizations — before members and tickets, which point at them. One the target
         // workspace already has (by identity, else by name) is reused, and gets the carried logo
-        // only if it has none.
+        // and reference only if it has none. A reference another organization of the target
+        // already has is dropped rather than failing the import: references are unique.
         const organizationIdMap = new Map<string, string>();
         const existingOrganizations = await qr.query(
-          `SELECT id, name, logo FROM organizations WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`, [targetWorkspaceId],
+          `SELECT id, name, logo, reference FROM organizations WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`, [targetWorkspaceId],
         );
+        const organizationReferences = new Map<string, string>(
+          existingOrganizations.filter((o: any) => o.reference).map((o: any) => [o.id, o.reference]),
+        );
+        const takenOrganizationReferences = new Set<string>(organizationReferences.values());
+        const freeOrganizationReference = (value: unknown): string | null => {
+          const reference = typeof value === 'string' ? normalizeReferenceCode(value) : null;
+          return reference && !takenOrganizationReferences.has(reference) ? reference : null;
+        };
         const existingOrganizationIds = idsOf(existingOrganizations);
         const organizationIdByName = new Map<string, string>(existingOrganizations.map((o: any) => [o.name, o.id]));
         const organizationsWithLogo = new Set<string>(existingOrganizations.filter((o: any) => o.logo).map((o: any) => o.id));
@@ -1133,14 +1240,24 @@ export class ImportWorkspace {
             await qr.query(`UPDATE organizations SET logo = $2 WHERE id = $1`, [targetId, use(logo.key)]);
             organizationsWithLogo.add(targetId);
           }
+          const reference = freeOrganizationReference(o.reference);
+          if (targetId && reference && !organizationReferences.has(targetId)) {
+            await qr.query(`UPDATE organizations SET reference = $2 WHERE id = $1`, [targetId, reference]);
+            organizationReferences.set(targetId, reference);
+            takenOrganizationReferences.add(reference);
+          }
           if (!targetId) {
             targetId = logo?.newId ?? ulid();
             // domains is jsonb: node-pg would send a bare array as a Postgres array literal
             await qr.query(`
-              INSERT INTO organizations (id, name, description, notes, domains, "workspaceId", "createdAt")
-              VALUES ($1, $2, $3, $4, $5, $6, $7)
-            `, [targetId, o.name, o.description ?? null, o.notes ?? null, JSON.stringify(o.domains ?? []), targetWorkspaceId, o.createdAt ?? new Date().toISOString()]);
+              INSERT INTO organizations (id, name, description, notes, domains, reference, "workspaceId", "createdAt")
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            `, [targetId, o.name, o.description ?? null, o.notes ?? null, JSON.stringify(o.domains ?? []), reference, targetWorkspaceId, o.createdAt ?? new Date().toISOString()]);
             organizationIdByName.set(o.name, targetId);
+            if (reference) {
+              organizationReferences.set(targetId, reference);
+              takenOrganizationReferences.add(reference);
+            }
             result.organizationsImported++;
             if (logo?.newId === targetId) {
               await qr.query(`UPDATE organizations SET logo = $2 WHERE id = $1`, [targetId, use(logo.key)]);
@@ -1162,10 +1279,16 @@ export class ImportWorkspace {
             `SELECT 1 FROM workspace_members WHERE "workspaceId" = $1 AND "userId" = $2`, [targetWorkspaceId, userId],
           );
           if (!exists.length) {
+            // A contact the source stopped emailing stays so; the reason keeps its names, not the source's ids
+            const disabled = u.role === 'user' && u.emailsDisabled === true;
+            const reason = !disabled || !u.emailsDisabledReason ? null
+              : u.emailsDisabledReason.by === 'rule'
+                ? { by: 'rule', ruleId: '', ruleName: String(u.emailsDisabledReason.ruleName ?? '') }
+                : { by: 'admin', userId: '', userName: String((u.emailsDisabledReason as { userName?: string }).userName ?? '') };
             await qr.query(`
-              INSERT INTO workspace_members (id, "workspaceId", "userId", role, "organizationId")
-              VALUES ($1, $2, $3, $4, $5)
-            `, [ulid(), targetWorkspaceId, userId, u.role, organizationId]);
+              INSERT INTO workspace_members (id, "workspaceId", "userId", role, "organizationId", "emailsDisabled", "emailsDisabledReason")
+              VALUES ($1, $2, $3, $4, $5, $6, $7)
+            `, [ulid(), targetWorkspaceId, userId, u.role, organizationId, disabled, reason ? JSON.stringify(reason) : null]);
             result.membersAdded++;
           } else if (organizationId) {
             await qr.query(`
@@ -1252,13 +1375,16 @@ export class ImportWorkspace {
           if (matched && !categoryIdByFileSlug.has(c.slug)) categoryIdByFileSlug.set(c.slug, matched);
         }
 
-        const wanted = new Map<string, { name: string; color: string; createdAt: string | null }>();
+        const wanted = new Map<string, { name: string; nameLanguage: string | null; translations: Record<string, string>; color: string; createdAt: string | null }>();
         for (const c of data.categories ?? []) {
-          wanted.set(c.slug, { name: c.name, color: c.color ?? 'blue', createdAt: c.createdAt ?? null });
+          wanted.set(c.slug, {
+            name: c.name, nameLanguage: c.nameLanguage ?? null, translations: cleanTranslations(c.translations, 255),
+            color: c.color ?? 'blue', createdAt: c.createdAt ?? null,
+          });
         }
         for (const slug of [...data.tickets.map((t) => t.category), ...data.projects.flatMap((p) => p.categorySlugs)]) {
           if (slug && !wanted.has(slug)) {
-            wanted.set(slug, { name: slugToName(slug), color: 'blue', createdAt: null });
+            wanted.set(slug, { name: slugToName(slug), nameLanguage: null, translations: {}, color: 'blue', createdAt: null });
           }
         }
         for (const [slug, c] of wanted) {
@@ -1270,9 +1396,9 @@ export class ImportWorkspace {
           }
           const newId = ulid();
           await qr.query(`
-            INSERT INTO ticket_categories (id, name, slug, color, "workspaceId", "createdAt")
-            VALUES ($1, $2, $3, $4, $5, $6)
-          `, [newId, c.name, slug, c.color, targetWorkspaceId, c.createdAt ?? new Date().toISOString()]);
+            INSERT INTO ticket_categories (id, name, "nameLanguage", translations, slug, color, "workspaceId", "createdAt")
+            VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)
+          `, [newId, c.name, c.nameLanguage, JSON.stringify(c.translations), slug, c.color, targetWorkspaceId, c.createdAt ?? new Date().toISOString()]);
           categoryIdBySlug.set(slug, newId);
           categoryIdByFileSlug.set(slug, newId);
           result.categoriesImported++;
@@ -1366,7 +1492,7 @@ export class ImportWorkspace {
         );
         const existingMailboxIds = idsOf(existingMailboxes);
         const mailboxIdByAddress = new Map<string, string>(existingMailboxes.map((m: any) => [String(m.address).toLowerCase(), m.id]));
-        for (const m of data.mailboxes) {
+        for (const m of data.mailboxes.filter((mb) => mb.type === 'imap')) {
           const origin = originOf(m);
           let targetId = identity.find(LINK.mailbox, origin, (id) => existingMailboxIds.has(id))
             ?? mailboxIdByAddress.get(m.address.toLowerCase());
@@ -1375,14 +1501,23 @@ export class ImportWorkspace {
             await qr.query(`
               INSERT INTO mailboxes (
                 id, address, "workspaceId", "isActive", type, "imapHost", "imapPort", "imapUser", "imapPass",
-                encryption, "imapFolder", "pollInterval", "addressMode", "acceptedAddresses", "autoReply",
-                "postProcessAction", "postProcessFolder"
-              ) VALUES ($1, $2, $3, false, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                encryption, "imapFolder", "pollInterval", "addressMode", "acceptedAddresses", "customerNotices",
+                "postProcessAction", "postProcessFolder",
+                "sendMode", "smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpEncryption", "fromName", "catchAllRemoved",
+                "readFrom", "pausedAt", "saveSentCopy", "sentFolder"
+              ) VALUES ($1, $2, $3, false, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, now(), $26, $27)
             `, [
               targetId, m.address, targetWorkspaceId, m.type, m.imapHost ?? null, m.imapPort ?? null, m.imapUser ?? null,
-              present(m.imapPass) ? m.imapPass : null, m.encryption || 'tls', m.imapFolder ?? 'INBOX', m.pollInterval ?? 30,
-              m.addressMode || 'address', JSON.stringify(m.acceptedAddresses ?? []), m.autoReply !== false,
+              present(m.imapPass) ? this.secrets.encrypt(m.imapPass!) : null, m.encryption || 'tls', m.imapFolder ?? 'INBOX', m.pollInterval ?? DEFAULT_POLL_INTERVAL,
+              // Catch-all is no longer offered: a file that had it takes the address alone, and says so
+              m.addressMode === 'aliases' ? 'aliases' : 'address', JSON.stringify(m.acceptedAddresses ?? []), JSON.stringify(importedMailboxNotices(m)),
               m.postProcessAction || 'none', m.postProcessFolder ?? null,
+              ...this.importedSending(m),
+              m.addressMode === 'all',
+              // Imported paused: "read from" says what it reads once it is resumed
+              m.readFrom ?? null,
+              // A file from before the Sent copy: off, folder detected
+              ...importedSentCopy(m),
             ]);
             mailboxIdByAddress.set(m.address.toLowerCase(), targetId);
             result.mailboxesImported++;
@@ -1392,6 +1527,35 @@ export class ImportWorkspace {
           links.record(LINK.mailbox, origin, targetId);
         }
         const mailboxIdFor = (originId: string | null | undefined) => originId ? (mailboxIdMap.get(originId) ?? null) : null;
+
+        // The workspace sender that sends as a mailbox: linked to that mailbox here, when it sends
+        // with its own server (a new one imported without its password sends as the workspace, and
+        // a reused one may send another way). Otherwise it becomes a server of its own with the copy
+        // the file carries, which, as any sender, needs its password in the file.
+        if (linkedSender) {
+          const targetMailboxId = mailboxIdFor(linkedSender.mailboxOriginId);
+          const [target] = targetMailboxId
+            ? await qr.query(`SELECT type, "sendMode", "smtpHost", "smtpPort", address FROM mailboxes WHERE id = $1 AND "workspaceId" = $2`, [targetMailboxId, targetWorkspaceId])
+            : [];
+          if (target && target.type === 'imap' && target.sendMode === 'own-smtp' && target.smtpHost && target.smtpPort) {
+            // A link, not a copy: the target's own server, if it has a sender already, stays as it was
+            await qr.query(`
+              INSERT INTO workspace_email_senders (id, "workspaceId", "smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpFrom", encryption, "fromName", "fromEmail", "mailboxId", "createdAt", "updatedAt")
+              VALUES ($1, $2, '', 587, '', '', $3, 'tls', NULL, NULL, $4, $5, $5)
+              ON CONFLICT ("workspaceId") DO UPDATE SET "mailboxId" = EXCLUDED."mailboxId", "updatedAt" = $5
+            `, [ulid(), targetWorkspaceId, target.address, targetMailboxId, new Date()]);
+            result.settingsApplied.push('emailSender');
+          } else if (present(linkedSender.smtpPass)) {
+            await this.importOwnServerSender(qr, targetWorkspaceId, linkedSender);
+            result.settingsApplied.push('emailSender');
+          }
+        }
+
+        // 3e'. The wording of the customer emails, once the mailboxes are in to point at
+        if (settings.includes('emailTemplates') && data.emailTemplates) {
+          await this.importEmailTemplates(qr, targetWorkspaceId, data.emailTemplates, mailboxIdFor);
+          result.settingsApplied.push('emailTemplates');
+        }
 
         // 3f. Email rules — after mailboxes and the catalog their actions name. One the target
         // workspace already has (by identity, else by name) is left as it is. Mailbox ids and action
@@ -1403,10 +1567,15 @@ export class ImportWorkspace {
           const targetId = categoryIdByFileSlug.get(c.slug);
           if (targetId) categoryIdBySourceId.set(c.id, targetId);
         }
-        const remapAction = (action: { type: string; value?: string }): { type: string; value?: string } | null => {
+        type ImportedAction = { type: string; value?: string; fieldId?: string };
+        const remapAction = (action: ImportedAction): ImportedAction | null => {
           const one = (map: { get(id: string): string | undefined }) => {
             const targetId = action.value ? map.get(action.value) : undefined;
             return targetId ? { type: action.type, value: targetId } : null;
+          };
+          const many = (map: { get(id: string): string | undefined }) => {
+            const ids = (action.value ?? '').split(',').map((id) => map.get(id.trim())).filter((id): id is string => !!id);
+            return ids.length ? { type: action.type, value: [...new Set(ids)].join(',') } : null;
           };
           switch (action.type) {
             case EmailRuleActionType.SET_DEPARTMENT: return one(departmentIdMap);
@@ -1417,9 +1586,27 @@ export class ImportWorkspace {
               const tagIds = (action.value ?? '').split(',').map((id) => tagIdMap.get(id)).filter((id): id is string => !!id);
               return tagIds.length ? { type: action.type, value: tagIds.join(',') } : null;
             }
+            case EmailRuleActionType.SET_PROJECT: return one(projectIdMap);
+            case EmailRuleActionType.ADD_PARTICIPANTS: return many(sourceUserIdMap);
+            case EmailRuleActionType.SET_CUSTOM_FIELD: {
+              const fieldId = action.fieldId ? customFieldIdMap.get(action.fieldId) : undefined;
+              return fieldId ? { type: action.type, fieldId, value: action.value ?? '' } : null;
+            }
+            case EmailRuleActionType.NOTIFY: {
+              const targets = (action.value ?? '').split(',').map((t) => t.trim()).map((t) => {
+                const [kind, id] = [t.slice(0, t.indexOf(':')), t.slice(t.indexOf(':') + 1)];
+                const mapped = kind === 'user' ? sourceUserIdMap.get(id) : kind === 'department' ? departmentIdMap.get(id) : undefined;
+                return mapped ? `${kind}:${mapped}` : null;
+              }).filter((t): t is string => !!t);
+              return targets.length ? { type: action.type, value: [...new Set(targets)].join(',') } : null;
+            }
+            // Statuses are imported later: the source id is kept and remapped once they are (see below)
+            case EmailRuleActionType.SET_STATUS: return action.value ? { type: action.type, value: action.value } : null;
             default: return action.value == null ? { type: action.type } : { type: action.type, value: action.value };
           }
         };
+        /** Rules created here with a status action, to remap once the statuses are imported. */
+        const rulesWithStatus: { id: string; actions: ImportedAction[] }[] = [];
         const emailRuleIdBySourceId = new Map<string, string>();
         const existingRules = await qr.query(`SELECT id, name FROM email_rules WHERE "workspaceId" = $1`, [targetWorkspaceId]);
         const existingRuleIds = idsOf(existingRules);
@@ -1431,13 +1618,18 @@ export class ImportWorkspace {
             targetId = ulid();
             const mailboxIds = [...new Set(r.mailboxOriginIds.map((id) => mailboxIdMap.get(id)).filter((id): id is string => !!id))];
             const widened = r.mailboxOriginIds.length > 0 && mailboxIds.length === 0;
-            const actions = r.actions.map(remapAction).filter((a): a is { type: string; value?: string } => !!a);
+            const actions = r.actions.map(remapAction).filter((a): a is ImportedAction => !!a);
+            if (actions.some((a) => a.type === EmailRuleActionType.SET_STATUS)) rulesWithStatus.push({ id: targetId, actions });
+            // An older file's rules ran one at a time (the first match won): they keep doing so
+            const legacy = isLegacyConditions(r.conditions);
+            const conditions = legacy ? conditionSetsFromLegacy(r.conditions as any) : cleanConditionSets(r.conditions);
+            const stopProcessing = legacy ? true : r.stopProcessing === true;
             await qr.query(`
-              INSERT INTO email_rules (id, "workspaceId", name, position, "isActive", "mailboxIds", conditions, actions)
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+              INSERT INTO email_rules (id, "workspaceId", name, position, "isActive", "stopProcessing", "mailboxIds", conditions, actions)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             `, [
-              targetId, targetWorkspaceId, r.name, r.position ?? 0, r.isActive !== false && !widened,
-              JSON.stringify(mailboxIds), JSON.stringify(r.conditions), JSON.stringify(actions),
+              targetId, targetWorkspaceId, r.name, r.position ?? 0, r.isActive !== false && !widened, stopProcessing,
+              JSON.stringify(mailboxIds), JSON.stringify(conditions), JSON.stringify(actions),
             ]);
             ruleIdByName.set(r.name, targetId);
             result.emailRulesImported++;
@@ -1457,20 +1649,22 @@ export class ImportWorkspace {
 
         // Each ticket keeps the reference it showed in the source, so emails and notes that quote it
         // still lead to it. One the target already uses (soft-deleted tickets included) is not taken
-        // twice: that ticket gets a new one in the target's format, as a ticket created here would.
+        // twice: that ticket gets a new one in the target's format, as a ticket created here would,
+        // skipping the numbers whose code a ticket holds with or without an organization.
         const takenReferences = new Set<string>(
           data.tickets.length
             ? (await qr.query(
               `SELECT reference FROM tickets WHERE "workspaceId" = $1 AND reference IS NOT NULL`, [targetWorkspaceId],
-            )).map((r: any) => r.reference)
+            )).map((r: any) => r.reference).filter((r: unknown): r is string => typeof r === 'string')
             : [],
         );
+        const takenCodes = new Set<string>([...takenReferences].map(ticketReferenceWithoutOrganization));
         // Read once, and only if a reference has to be made: the format as it stands after the settings above
         let targetReferenceFormat: TicketReferenceFormat | undefined;
         const referenceFormat = async (): Promise<TicketReferenceFormat> => {
           if (!targetReferenceFormat) {
             const [settings] = await qr.query(
-              `SELECT style, prefix, secret FROM workspace_ticket_references WHERE "workspaceId" = $1`, [targetWorkspaceId],
+              `SELECT style, prefix, secret, "includeOrganization" FROM workspace_ticket_references WHERE "workspaceId" = $1`, [targetWorkspaceId],
             );
             targetReferenceFormat = ticketReferenceFormatOf(
               settings ? new WorkspaceTicketReference({ workspaceId: targetWorkspaceId, ...settings }) : null,
@@ -1484,6 +1678,117 @@ export class ImportWorkspace {
         const ticketMatches = matchTickets(data.tickets, existingTickets, identity, userIdFor);
         // A ticket skipped as already imported still anchors its audit entries to the existing ticket
         const alreadyImportedTicketIds = new Map<string, string>();
+
+        // Each ticket takes the target's default status for its behaviour. The target gets the
+        // defaults it lacks first (a workspace made without them), as SeedDefaultTicketStatuses would.
+        const [{ language: targetLanguage } = { language: null }]: { language: string | null }[] = await qr.query(
+          `SELECT metadata->>'defaultLanguage' AS language FROM workspaces WHERE id = $1`, [targetWorkspaceId],
+        );
+        if (data.tickets.length || data.ticketStatuses?.length) {
+          const seeded = DEFAULT_TICKET_STATUSES.map((s) => builtInStatusName(s.behaviour, targetLanguage));
+          await qr.query(
+            `INSERT INTO ticket_statuses (id, "workspaceId", behaviour, name, "nameLanguage", translations, color, position, "isDefault", "isActive", "isSystem")
+             SELECT v.id, $1, v.behaviour, v.name, v.lang, v.translations::jsonb, v.color, v.position, true, true, true
+             FROM (SELECT unnest($2::varchar[]) AS id, unnest($3::varchar[]) AS behaviour, unnest($4::varchar[]) AS color, unnest($5::int[]) AS position,
+                          unnest($6::varchar[]) AS name, unnest($7::varchar[]) AS lang, unnest($8::text[]) AS translations) AS v
+             ON CONFLICT ("workspaceId", behaviour) WHERE "isDefault" DO NOTHING`,
+            [
+              targetWorkspaceId,
+              DEFAULT_TICKET_STATUSES.map(() => ulid()),
+              DEFAULT_TICKET_STATUSES.map((s) => s.behaviour),
+              DEFAULT_TICKET_STATUSES.map((s) => s.color),
+              DEFAULT_TICKET_STATUSES.map((s) => s.position),
+              seeded.map((n) => n.name),
+              seeded.map((n) => n.nameLanguage),
+              seeded.map((n) => JSON.stringify(n.translations)),
+            ],
+          );
+        }
+        const defaultStatusIds = new Map<string, string>(
+          (await qr.query(`SELECT id, behaviour FROM ticket_statuses WHERE "workspaceId" = $1 AND "isDefault"`, [targetWorkspaceId]))
+            .map((s: { id: string; behaviour: string }) => [s.behaviour, s.id]),
+        );
+
+        // The file's statuses onto the target's (since 1.41). A built-in one maps onto the target's
+        // built-in of its behaviour, which takes the file's name (when it was renamed there) and
+        // colour only while nobody touched it here; one of the workspace's own maps onto one of the
+        // same name and behaviour, or is created after the others. The target's defaults stay as they
+        // are. Untouched means it still has its translations: a rename drops them.
+        const statusIdMap = new Map<string, string>();
+        const targetStatuses: { id: string; behaviour: string; name: string | null; isSystem: boolean; position: number; untouched: boolean }[] =
+          await qr.query(
+            `SELECT id, behaviour, name, "isSystem", position, (translations <> '{}'::jsonb) AS untouched FROM ticket_statuses WHERE "workspaceId" = $1 ORDER BY position, id`,
+            [targetWorkspaceId],
+          );
+        const statusBehaviours = new Map(targetStatuses.map((s) => [s.id, s.behaviour]));
+        const nameTaken = (name: string) => targetStatuses.some((s) => s.name !== null && s.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+        let nextPosition = Math.max(-1, ...targetStatuses.map((s) => s.position)) + 1;
+        for (const s of [...(data.ticketStatuses ?? [])].sort((a, b) => a.position - b.position)) {
+          const color = isTicketStatusColor(s.color) ? s.color : 'gray';
+          const builtIn = s.isSystem ? targetStatuses.find((t) => t.isSystem && t.behaviour === s.behaviour) : undefined;
+          if (builtIn) {
+            statusIdMap.set(s.id, builtIn.id);
+            // Renamed in the file: a name without translations (an older file has a name only then)
+            const renamed = s.name != null && Object.keys(cleanTranslations(s.translations, MAX_TICKET_STATUS_NAME_LENGTH)).length === 0;
+            const name = renamed ? s.name!.trim().slice(0, MAX_TICKET_STATUS_NAME_LENGTH) : '';
+            if (builtIn.untouched && name && !nameTaken(name)) {
+              await qr.query(
+                `UPDATE ticket_statuses SET name = $2, "nameLanguage" = $3, translations = '{}'::jsonb, color = $4 WHERE id = $1 AND translations <> '{}'::jsonb`,
+                [builtIn.id, name, s.nameLanguage ?? null, color],
+              );
+              builtIn.name = name;
+              builtIn.untouched = false;
+            } else if (builtIn.untouched) {
+              await qr.query(`UPDATE ticket_statuses SET color = $2 WHERE id = $1 AND translations <> '{}'::jsonb`, [builtIn.id, color]);
+            }
+            continue;
+          }
+          const name = (s.name?.trim() || BUILT_IN_STATUS_NAMES[s.behaviour as TicketStatus]).slice(0, MAX_TICKET_STATUS_NAME_LENGTH);
+          const same = targetStatuses.find((t) => t.behaviour === s.behaviour && t.name !== null && t.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+          if (same) {
+            statusIdMap.set(s.id, same.id);
+            continue;
+          }
+          if (targetStatuses.length >= MAX_TICKET_STATUSES) {
+            result.ticketStatusesSkipped++;
+            continue;
+          }
+          // Names are unique in a workspace: one another behaviour has is told apart
+          const suffix = ' (imported)';
+          const unique = nameTaken(name) ? `${name.slice(0, MAX_TICKET_STATUS_NAME_LENGTH - suffix.length)}${suffix}` : name;
+          if (nameTaken(unique)) {
+            result.ticketStatusesSkipped++;
+            continue;
+          }
+          const id = ulid();
+          await qr.query(
+            `INSERT INTO ticket_statuses (id, "workspaceId", behaviour, name, "nameLanguage", translations, color, position, "isDefault", "isActive", "isSystem")
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, false, $9, false)`,
+            [
+              id, targetWorkspaceId, s.behaviour, unique, s.nameLanguage ?? null,
+              // A name told apart is no longer the one its translations translate
+              JSON.stringify(unique === name ? cleanTranslations(s.translations, MAX_TICKET_STATUS_NAME_LENGTH) : {}),
+              color, nextPosition, s.isActive,
+            ],
+          );
+          targetStatuses.push({ id, behaviour: s.behaviour, name: unique, isSystem: false, position: nextPosition, untouched: false });
+          statusBehaviours.set(id, s.behaviour);
+          nextPosition++;
+          statusIdMap.set(s.id, id);
+          result.ticketStatusesImported++;
+        }
+        // The email rules' status actions, now that the statuses have their ids here; one that maps to nothing is dropped
+        for (const rule of rulesWithStatus) {
+          const actions = rule.actions
+            .map((a) => (a.type === EmailRuleActionType.SET_STATUS ? (statusIdMap.get(a.value ?? '') ? { ...a, value: statusIdMap.get(a.value ?? '') } : null) : a))
+            .filter((a): a is ImportedAction => !!a);
+          await qr.query(`UPDATE email_rules SET actions = $1 WHERE id = $2`, [JSON.stringify(actions), rule.id]);
+        }
+        /** The ticket's status in the target: the one its status maps onto, if it does what the ticket says; else the behaviour's default. */
+        const statusIdFor = (t: { status: string; statusId?: string }) => {
+          const mapped = t.statusId ? statusIdMap.get(t.statusId) : undefined;
+          return mapped && statusBehaviours.get(mapped) === t.status ? mapped : defaultStatusIds.get(t.status);
+        };
 
         // Numbers are reassigned in the original order, whatever order the file lists tickets in
         const ticketsInOrder = [...data.tickets].sort(
@@ -1502,9 +1807,17 @@ export class ImportWorkspace {
           let reference = importedTicketReference(t.reference);
           if (!reference || takenReferences.has(reference)) {
             const format = await referenceFormat();
-            while (takenReferences.has(reference = formatTicketReference(ticketNumber, format))) ticketNumber++;
+            const organizationId = organizationIdFor(t.organizationId);
+            const organizationReference = organizationId ? organizationReferences.get(organizationId) ?? null : null;
+            ({ ticketNumber, reference } = await firstFreeTicketReference(
+              ticketNumber,
+              format,
+              organizationReference,
+              (candidate, withoutOrganization) => takenReferences.has(candidate) || takenCodes.has(withoutOrganization),
+            ));
           }
           takenReferences.add(reference);
+          takenCodes.add(ticketReferenceWithoutOrganization(reference));
           await qr.query(`
             INSERT INTO tickets (
               id, name, description, priority, status, "categoryId",
@@ -1514,8 +1827,9 @@ export class ImportWorkspace {
               "firstResponseBreached", "resolutionBreached", "createdAt", "updatedAt",
               "organizationId", "departmentId", "projectId",
               source, "registeredById", "originDate", "descriptionEditedAt", "mailboxId", reference,
-              "firstResolvedAt", "reopenCount", "lastReopen"
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+              "firstResolvedAt", "reopenCount", "lastReopen", "statusId", "slaPausedAt", "slaPausedSeconds",
+              "customerNotices", "receivedAddress"
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36)
           `, [
             newId, t.name, sanitizeHtml(t.description ?? ''), t.priority, t.status, categoryIdFor(t.category),
             targetWorkspaceId, userIdFor(t.reporterEmail), userIdFor(t.assigneeEmail), ticketNumber,
@@ -1537,6 +1851,13 @@ export class ImportWorkspace {
                 previousResolvedAt: t.lastReopen.previousResolvedAt ?? null,
               })
               : null,
+            statusIdFor(t),
+            // The clock only stops while the ticket waits
+            t.status === TicketStatus.WAITING ? t.slaPausedAt ?? t.updatedAt ?? null : null,
+            t.slaPausedSeconds ?? 0,
+            // What its customers do not get travels with it; an older file maps as the migration did
+            JSON.stringify(importedTicketNotices(t)),
+            mailboxIdFor(t.mailboxOriginId) ? t.receivedAddress ?? null : null,
           ]);
           ticketIdMap.set(t.id, newId);
           links.record(LINK.ticket, originOf(t), newId);
@@ -1865,7 +2186,7 @@ export class ImportWorkspace {
             await qr.query(`
               INSERT INTO webhooks (id, "workspaceId", url, events, secret, "isActive")
               VALUES ($1, $2, $3, $4, $5, false)
-            `, [targetId, targetWorkspaceId, w.url, w.events.join(','), present(w.secret) ? w.secret : randomBytes(32).toString('hex')]);
+            `, [targetId, targetWorkspaceId, w.url, w.events.join(','), this.secrets.encrypt(present(w.secret) ? w.secret! : randomBytes(32).toString('hex'))]);
             webhookIdByUrl.set(w.url, targetId);
             result.webhooksImported++;
           }
@@ -1980,6 +2301,8 @@ export class ImportWorkspace {
         };
         const metadataIdMaps: Record<string, { get(id: string): string | undefined }> = {
           ticketId: auditTicketIdMap,
+          beforeStatusId: statusIdMap,
+          afterStatusId: statusIdMap,
           commentId: commentIdMap,
           attachmentId: attachmentIdMap,
           tagId: tagIdMap,
@@ -2158,6 +2481,101 @@ export class ImportWorkspace {
       }
     }
   }
+
+  /**
+   * The file's sender as the workspace sender, with a server of its own (and no link to a mailbox).
+   * Only called with the password in the file: a sender that cannot sign in would stop every email.
+   */
+  /**
+   * The file's wording of the customer emails replaces the target's, with its footer and which
+   * addresses use their own texts. Each text is cleaned as the editor saves it; one the editor would
+   * refuse (an unknown variable, too long), or of an address that is not in the target, is left out.
+   */
+  private async importEmailTemplates(
+    qr: QueryRunner,
+    targetWorkspaceId: string,
+    section: WorkspaceExportEmailTemplates,
+    mailboxIdFor: (originId: string | null | undefined) => string | null,
+  ): Promise<void> {
+    await qr.query(`DELETE FROM email_templates WHERE "workspaceId" = $1`, [targetWorkspaceId]);
+    const seen = new Set<string>();
+    const now = new Date();
+    for (const tpl of section.templates) {
+      const kind = tpl.kind as EmailTemplateKind;
+      const mailboxId = tpl.mailboxOriginId ? mailboxIdFor(tpl.mailboxOriginId) : null;
+      if (tpl.mailboxOriginId && !mailboxId) continue;
+      const lang = tpl.lang.trim().toLowerCase();
+      const key = `${kind}|${mailboxId ?? ''}|${lang}`;
+      if (seen.has(key)) continue;
+      const texts = cleanTexts(kind, { subject: tpl.subject, headline: tpl.headline, body: tpl.body, before: tpl.before, after: tpl.after });
+      if (fieldsOf(kind).every((field) => !texts[field]) || problemsIn(kind, texts).length > 0) continue;
+      seen.add(key);
+      await qr.query(`
+        INSERT INTO email_templates (id, "workspaceId", "mailboxId", kind, lang, subject, headline, body, "before", "after", "updatedById", "createdAt", "updatedAt")
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, $11, $11)
+      `, [
+        ulid(), targetWorkspaceId, mailboxId, kind, lang,
+        texts.subject ?? null, texts.headline ?? null, texts.body ?? null, texts.before ?? null, texts.after ?? null, now,
+      ]);
+    }
+    // The footer as the settings page keeps it: a website only with its scheme, every text at most 200
+    const short = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : null);
+    const website = short(section.footer.website);
+    const hours = Object.fromEntries(
+      Object.entries(section.footer.hours ?? {})
+        .map(([lang, line]) => [lang.trim().toLowerCase().slice(0, 10), short(line)] as const)
+        .filter(([lang, line]) => lang && line),
+    );
+    const own = [...new Set(section.mailboxOriginIdsWithOwnTemplates.map((id) => mailboxIdFor(id)).filter((id): id is string => !!id))];
+    await qr.query(`
+      INSERT INTO workspace_email_settings ("workspaceId", phone, website, hours, "mailboxesWithOwnTemplates", "updatedAt")
+      VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT ("workspaceId") DO UPDATE SET phone = EXCLUDED.phone, website = EXCLUDED.website, hours = EXCLUDED.hours,
+        "mailboxesWithOwnTemplates" = EXCLUDED."mailboxesWithOwnTemplates", "updatedAt" = EXCLUDED."updatedAt"
+    `, [
+      targetWorkspaceId, short(section.footer.phone), website && /^https?:\/\/\S+$/i.test(website) ? website : null,
+      JSON.stringify(hours), JSON.stringify(own), now,
+    ]);
+  }
+
+  private async importOwnServerSender(qr: QueryRunner, targetWorkspaceId: string, sender: WorkspaceExportEmailSender): Promise<void> {
+    await qr.query(`
+      INSERT INTO workspace_email_senders (id, "workspaceId", "smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpFrom", encryption, "fromName", "fromEmail", "createdAt", "updatedAt")
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+      ON CONFLICT ("workspaceId") DO UPDATE SET
+        "smtpHost" = EXCLUDED."smtpHost", "smtpPort" = EXCLUDED."smtpPort", "smtpUser" = EXCLUDED."smtpUser",
+        "smtpPass" = EXCLUDED."smtpPass", "smtpFrom" = EXCLUDED."smtpFrom", encryption = EXCLUDED.encryption,
+        "fromName" = EXCLUDED."fromName", "fromEmail" = EXCLUDED."fromEmail", "mailboxId" = NULL, "updatedAt" = $11
+    `, [
+      ulid(), targetWorkspaceId, sender.smtpHost, sender.smtpPort, sender.smtpUser, this.secrets.encrypt(sender.smtpPass!), sender.smtpFrom,
+      sender.encryption || 'tls', sender.fromName ?? null, sender.fromEmail ?? null, new Date(),
+    ]);
+  }
+
+  /**
+   * How an imported mailbox sends. Its own server keeps working only when the file carries its
+   * password, or the server is the IMAP one (which lends its password); otherwise it would send
+   * nothing, so it sends as the workspace until an admin types the password.
+   */
+  private importedSending(m: { sendMode?: string; smtpHost?: string | null; smtpPort?: number | null; smtpUser?: string | null; smtpPass?: string | null; smtpEncryption?: string | null; fromName?: string | null; imapHost?: string | null }): unknown[] {
+    const sameServer = !!m.smtpHost && !!m.imapHost && m.smtpHost.trim().toLowerCase() === m.imapHost.trim().toLowerCase();
+    const known = ['workspace', 'workspace-as-address', 'own-smtp'];
+    let mode = known.includes(m.sendMode ?? '') ? m.sendMode! : 'workspace';
+    if (mode === 'own-smtp' && !(m.smtpHost && m.smtpPort && (present(m.smtpPass) || sameServer))) mode = 'workspace';
+    return [
+      mode, m.smtpHost ?? null, m.smtpPort ?? null, m.smtpUser ?? null,
+      present(m.smtpPass) ? this.secrets.encrypt(m.smtpPass!) : null, m.smtpEncryption ?? null, m.fromName ?? null,
+    ];
+  }
+}
+
+/**
+ * Whether an imported mailbox saves a copy of what it sends, and where: as the file says (older
+ * files: off, detected). A Sent folder that is the folder it reads is dropped, so it is detected.
+ */
+function importedSentCopy(m: { saveSentCopy?: boolean; sentFolder?: string | null; imapFolder?: string | null }): [boolean, string | null] {
+  const folder = m.sentFolder?.trim() || null;
+  return [m.saveSentCopy === true, folder && !sameMailFolder(folder, m.imapFolder ?? 'INBOX') ? folder : null];
 }
 
 /** A reference from the file as stored: trimmed, upper case, at most 40 characters. Null when unusable. */

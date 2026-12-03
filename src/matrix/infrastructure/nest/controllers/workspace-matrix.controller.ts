@@ -47,6 +47,9 @@ import { TypeOrmMatrixTicketThreadRepository } from '../../typeorm/repositories/
 import { ConnectMatrixBotRequest } from '../dto/connect-matrix-bot.request';
 import { SaveMatrixRoomRequest } from '../dto/save-matrix-room.request';
 import { CheckMatrixRoomRequest } from '../dto/check-matrix-room.request';
+import { ResolveMatrixHomeserverRequest } from '../dto/resolve-matrix-homeserver.request';
+import { ResolveMatrixHomeserver } from '../../../domain/services/matrix-homeserver-resolve';
+import { ResolveMatrixHomeserverQuery } from '../../../application/queries/resolve-matrix-homeserver.query';
 
 /** A workspace's Matrix notices: its own bot (optional) and the rooms its notices go to. */
 @Controller('workspaces/:slug/matrix')
@@ -74,13 +77,19 @@ export class WorkspaceMatrixController {
     return new GetMatrixSettingsQuery(this.botRepository, this.roomRepository, this.cipher, this.findScope()).execute({ workspaceId });
   }
 
+  /** The homeserver a bot's Matrix ID leads to, for the form to fill in its address. */
+  @Post('resolve-server')
+  @HttpCode(200)
+  async resolveServer(@Param('slug') slug: string, @Body() body: ResolveMatrixHomeserverRequest, @CurrentUser() user: AuthUser) {
+    await this.authorize(slug, user);
+    return new ResolveMatrixHomeserverQuery(new ResolveMatrixHomeserver(this.client, this.ensureReachable())).execute({ userId: body.userId });
+  }
+
   @Post('bot')
   async connectBot(@Param('slug') slug: string, @Body() body: ConnectMatrixBotRequest, @CurrentUser() user: AuthUser) {
     const workspaceId = await this.authorize(slug, user);
-    // A workspace's own server is typed by someone other than the installation's administrator
-    const ensureReachable = privateNetworkUrlsAllowed() ? async () => undefined : (url: string) => ensurePublicUrl(url);
     const handOver = new HandOverMatrixRooms(this.roomRepository, this.client, this.directRoomRepository);
-    const connect = new ConnectMatrixBot(this.idGenerator, this.botRepository, this.client, this.cipher, ensureReachable, handOver);
+    const connect = new ConnectMatrixBot(this.idGenerator, this.botRepository, this.client, this.cipher, this.ensureReachable(), handOver);
     const command = new ConnectMatrixBotCommand(connect, this.cipher, this.idGenerator, this.auditLogRepository);
     return command.execute({ workspaceId, request: body, actorId: user.userId });
   }
@@ -152,6 +161,11 @@ export class WorkspaceMatrixController {
     const deliver = new DeliverMatrixNotice(this.idGenerator, this.client, this.cipher, this.roomRepository, this.threadRepository, this.auditLogRepository);
     const plain = new SendMatrixPlainNotice(this.roomRepository, this.botRepository, this.workspaceRepository, deliver);
     return new SendMatrixTestNoticeCommand(plain, this.findScope(), this.idGenerator, this.auditLogRepository).execute({ workspaceId, id, actorId: user.userId });
+  }
+
+  /** A workspace's own server is typed by someone other than the installation's administrator. */
+  private ensureReachable(): (url: string) => Promise<void> {
+    return privateNetworkUrlsAllowed() ? async () => undefined : (url: string) => ensurePublicUrl(url);
   }
 
   private findScope(): FindMatrixRoomScope {

@@ -18,7 +18,7 @@ describe('DeleteTicket', () => {
   it('should soft delete an existing ticket', async () => {
     await repository.create(new Ticket({
       id: 'ticket-1', name: 'T', description: '', priority: TicketPriority.LOW,
-      status: TicketStatus.PENDING, categoryId: 'cat-bug', workspaceId: 'ws-1',
+      status: TicketStatus.PENDING, statusId: 'status-seeded', categoryId: 'cat-bug', workspaceId: 'ws-1',
       reporterId: 'u-1', assigneeId: null, resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null, tagIds: [],
       customFields: {}, discardReason: null,
     }));

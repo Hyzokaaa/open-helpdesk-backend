@@ -9,6 +9,8 @@ interface CreateWorkspaceProps {
   description: string;
   accountId?: string;
   defaultLanguage?: string | null;
+  /** The admin picked defaultLanguage while creating it, rather than taking the creator's */
+  defaultLanguageChosen?: boolean;
 }
 
 export class CreateWorkspace {
@@ -32,6 +34,7 @@ export class CreateWorkspace {
       description: props.description,
       accountId: props.accountId,
       defaultLanguage: props.defaultLanguage ?? null,
+      defaultLanguageChosen: props.defaultLanguageChosen ?? false,
     });
 
     await this.repository.create(workspace);

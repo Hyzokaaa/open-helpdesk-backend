@@ -20,6 +20,9 @@ export class SystemNotificationSettingsModel {
   @Column({ default: true })
   upgradeInApp!: boolean;
 
+  @Column({ default: true })
+  upgradeMatrix!: boolean;
+
   @Column({ type: 'varchar', nullable: true })
   lastNotifiedVersion!: string | null;
 

@@ -7,6 +7,7 @@ import { UserSignupMethod } from '../../../user/domain/enums/user-signup-method.
 import { AddWorkspaceMember } from './workspace-add-member';
 import { WorkspaceRole } from '../enums/workspace-role.enum';
 import { randomBytes } from 'crypto';
+import { SystemLanguageSettingsRepository } from '../../../user/domain/repositories/system-language-settings.repository';
 
 interface ImportRow {
   email: string;
@@ -17,6 +18,8 @@ interface ImportRow {
 
 interface ConfirmImportProps {
   workspaceId: string;
+  /** The language of the accounts created: the workspace's, when picked */
+  language?: string | null;
   rows: ImportRow[];
   skipVerification: boolean;
 }
@@ -42,10 +45,12 @@ export class ConfirmImportMembers {
     private readonly userRepository: UserRepository,
     private readonly memberRepository: WorkspaceMemberRepository,
     private readonly passwordHasher: PasswordHasher,
+    /** The installation's default language, for accounts when the workspace picked none */
+    private readonly languageSettings?: SystemLanguageSettingsRepository,
   ) {}
 
   async execute(props: ConfirmImportProps): Promise<ConfirmImportResult> {
-    const createUser = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher);
+    const createUser = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher, this.languageSettings);
     const addMember = new AddWorkspaceMember(this.idGenerator, this.memberRepository);
 
     let created = 0;
@@ -67,6 +72,7 @@ export class ConfirmImportMembers {
           isEmailVerified: props.skipVerification,
           autoCreated: true,
           signupMethod: UserSignupMethod.IMPORT,
+          language: props.language,
         });
         created++;
         createdUsers.push({

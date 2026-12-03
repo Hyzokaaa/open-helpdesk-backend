@@ -1,11 +1,12 @@
 import { t } from './i18n';
-import { emailLayout, buttonHtml } from './base.template';
+import { buttonHtml, dataTableHtml, EmailTone, emailLayout, headlineHtml, pillHtml, strongHtml, ticketFooter, ticketRows, workspaceBrand } from './base.template';
 import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
-
 interface Data {
   ticketName: string;
+  /** The ticket's reference (TK-000042); the first row of the data panel. */
+  ticketNumber?: string;
   ticketUrl: string;
   reporterName: string;
   priority: string;
@@ -15,21 +16,26 @@ interface Data {
   lang: string;
 }
 
+const PRIORITY_TONE: Record<string, EmailTone> = { high: 'warning', critical: 'danger' };
+
 export class TicketCreatedTemplate {
   subject(data: Data): string {
     return singleLineText(`[${data.workspaceName}] ${t('ticketCreated.subject', data.lang)}: ${data.ticketName}`);
   }
 
   html(data: Data): string {
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${t('ticketCreated.title', data.lang)}</h2>
-      <p style="color: #4b5563;">${t('ticketCreated.body', data.lang, { reporterName: `<strong>${escapeHtml(data.reporterName)}</strong>`, workspaceName: `<strong>${escapeHtml(data.workspaceName)}</strong>` })}</p>
-      <table style="width: 100%; margin: 20px 0;">
-        <tr><td style="color: #6b7280; padding: 4px 0;">${t('ticketCreated.fieldTitle', data.lang)}</td><td style="color: #1f2937; font-weight: bold;">${escapeHtml(data.ticketName)}</td></tr>
-        <tr><td style="color: #6b7280; padding: 4px 0;">${t('ticketCreated.fieldPriority', data.lang)}</td><td style="color: #1f2937;">${t(`priority.${data.priority}`, data.lang)}</td></tr>
-        ${data.category ? `<tr><td style="color: #6b7280; padding: 4px 0;">${t('ticketCreated.fieldCategory', data.lang)}</td><td style="color: #1f2937;">${escapeHtml(data.category)}</td></tr>` : ''}
-      </table>
-      ${buttonHtml(data.lang, data.ticketUrl)}`;
-    return emailLayout(data.lang, content);
+    const workspace = escapeHtml(data.workspaceName);
+    return emailLayout(data.lang, [
+      headlineHtml(t('ticketCreated.title', data.lang), t('ticketCreated.body', data.lang, { reporterName: strongHtml(data.reporterName), workspaceName: workspace })),
+      dataTableHtml([
+        ...ticketRows(data.lang, data.ticketNumber, data.ticketName),
+        { label: t('ticketCreated.fieldPriority', data.lang), value: pillHtml(t(`priority.${data.priority}`, data.lang), PRIORITY_TONE[data.priority] ?? 'neutral') },
+        { label: t('ticketCreated.fieldCategory', data.lang), value: data.category ? escapeHtml(data.category) : '' },
+      ]),
+      buttonHtml(data.lang, data.ticketUrl),
+    ], {
+      brand: workspaceBrand(data.workspaceName),
+      footer: ticketFooter(data.lang, data.ticketNumber, t('email.why.team', data.lang, { workspaceName: workspace })),
+    });
   }
 }

@@ -1,3 +1,4 @@
+import { TicketOpenMode } from '../../../../config/domain/enums/ticket-open-mode.enum';
 import {
   Column,
   CreateDateColumn,
@@ -36,6 +37,10 @@ export class UserModel {
   @Column({ default: 'en' })
   language!: string;
 
+  /** Whether the person changed it in Preferences (see User.languageChosen) */
+  @Column({ type: 'boolean', default: false })
+  languageChosen!: boolean;
+
   @Column({ default: 'system' })
   theme!: string;
 
@@ -45,8 +50,15 @@ export class UserModel {
   @Column({ default: 'auto' })
   timezone!: string;
 
+  /** Null keeps the workspace's, or the installation's, choice of where tickets open. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  ticketOpenMode!: TicketOpenMode | null;
+
   @Column({ default: false })
   autoCreated!: boolean;
+
+  @Column({ default: false })
+  emailsDisabled!: boolean;
 
   @Column({ type: 'varchar', nullable: true, default: null })
   authProvider!: string | null;

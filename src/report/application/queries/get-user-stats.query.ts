@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { TicketsByStatusRow, queryTicketsByStatus } from './tickets-by-status';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
 import { UserRepository } from '../../../user/domain/repositories/user.repository';
@@ -42,7 +43,7 @@ export interface UserStatsResult {
     ticketsPending?: number;
     csatGiven?: number | null;
   };
-  ticketsByStatus: { status: string; count: number }[];
+  ticketsByStatus: TicketsByStatusRow[];
   resolutionTrend: { date: string; resolved: number }[];
 }
 
@@ -154,7 +155,7 @@ export class GetUserStatsQuery {
     const [activeTickets] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
        WHERE "workspaceId" = $1 AND "assigneeId" = $2
-         AND status IN ('open', 'pending', 'in-progress') AND "deletedAt" IS NULL`,
+         AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL`,
       [props.workspaceId, props.targetUserId],
     );
 
@@ -204,16 +205,8 @@ export class GetUserStatsQuery {
     };
   }
 
-  private async getTicketsByStatus(props: Props): Promise<{ status: string; count: number }[]> {
-    const rows = await this.dataSource.query(
-      `SELECT status, COUNT(*) as count
-       FROM tickets
-       WHERE "workspaceId" = $1 AND "assigneeId" = $2 AND "deletedAt" IS NULL
-       GROUP BY status ORDER BY count DESC`,
-      [props.workspaceId, props.targetUserId],
-    );
-
-    return rows.map((r: any) => ({ status: r.status, count: parseInt(r.count, 10) }));
+  private async getTicketsByStatus(props: Props): Promise<TicketsByStatusRow[]> {
+    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND t."assigneeId" = $2 AND t."deletedAt" IS NULL`, [props.workspaceId, props.targetUserId]);
   }
 
   private async getResolutionTrend(props: Props): Promise<{ date: string; resolved: number }[]> {
@@ -255,7 +248,7 @@ export class GetUserStatsQuery {
     const [ticketsPending] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
        WHERE "workspaceId" = $1 AND "reporterId" = $2
-         AND status IN ('open', 'pending', 'in-progress')${dc.sql} AND "deletedAt" IS NULL`,
+         AND status NOT IN ('resolved', 'discarded')${dc.sql} AND "deletedAt" IS NULL`,
       [props.workspaceId, props.targetUserId, ...dc.params],
     );
 
@@ -295,16 +288,8 @@ export class GetUserStatsQuery {
     };
   }
 
-  private async getReporterTicketsByStatus(props: Props): Promise<{ status: string; count: number }[]> {
-    const rows = await this.dataSource.query(
-      `SELECT status, COUNT(*) as count
-       FROM tickets
-       WHERE "workspaceId" = $1 AND "reporterId" = $2 AND "deletedAt" IS NULL
-       GROUP BY status ORDER BY count DESC`,
-      [props.workspaceId, props.targetUserId],
-    );
-
-    return rows.map((r: any) => ({ status: r.status, count: parseInt(r.count, 10) }));
+  private async getReporterTicketsByStatus(props: Props): Promise<TicketsByStatusRow[]> {
+    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND t."reporterId" = $2 AND t."deletedAt" IS NULL`, [props.workspaceId, props.targetUserId]);
   }
 
   private async getCreationTrend(props: Props): Promise<{ date: string; resolved: number }[]> {

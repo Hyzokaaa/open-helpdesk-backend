@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { SortOptions } from '../../../../shared/domain/sort-options';
 import { User } from '../../../domain/entities/user';
 import { UserRepository } from '../../../domain/repositories/user.repository';
@@ -62,6 +62,19 @@ export class TypeOrmUserRepository implements UserRepository {
     await this.repository.save(model);
   }
 
+  async updateLanguage(ids: string[], language: string): Promise<{ changed: number; kept: number }> {
+    let changed = 0;
+    let kept = 0;
+    // In batches: a workspace can hold thousands of customers, more than one query takes as parameters
+    for (let i = 0; i < ids.length; i += 1000) {
+      const batch = In(ids.slice(i, i + 1000));
+      const result = await this.repository.update({ id: batch, language: Not(language), languageChosen: false }, { language });
+      changed += result.affected ?? 0;
+      kept += await this.repository.countBy({ id: batch, language: Not(language), languageChosen: true });
+    }
+    return { changed, kept };
+  }
+
   private toDomain(model: UserModel): User {
     return new User({
       id: model.id,
@@ -73,10 +86,13 @@ export class TypeOrmUserRepository implements UserRepository {
       isSystemAdmin: model.isSystemAdmin,
       isEmailVerified: model.isEmailVerified,
       language: model.language,
+      languageChosen: model.languageChosen,
       theme: model.theme,
       dateFormat: model.dateFormat,
       timezone: model.timezone,
+      ticketOpenMode: model.ticketOpenMode ?? null,
       autoCreated: model.autoCreated,
+      emailsDisabled: model.emailsDisabled,
       authProvider: model.authProvider,
       avatarKey: model.avatarKey,
       signupMethod: (model.signupMethod as UserSignupMethod | null) ?? null,
@@ -96,10 +112,13 @@ export class TypeOrmUserRepository implements UserRepository {
     model.isSystemAdmin = user.isSystemAdmin;
     model.isEmailVerified = user.isEmailVerified;
     model.language = user.language;
+    model.languageChosen = user.languageChosen;
     model.theme = user.theme;
     model.dateFormat = user.dateFormat;
     model.timezone = user.timezone;
+    model.ticketOpenMode = user.ticketOpenMode;
     model.autoCreated = user.autoCreated;
+    model.emailsDisabled = user.emailsDisabled;
     model.authProvider = user.authProvider;
     model.avatarKey = user.avatarKey;
     model.signupMethod = user.signupMethod;

@@ -30,6 +30,13 @@ export class TicketFilterDto extends PaginationDto {
   @Transform(toList)
   status?: TicketStatus[];
 
+  /** Workspace status ids, comma-separated: tickets in any of them match. */
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  @Transform(toList)
+  statusId?: string[];
+
   @IsString()
   @IsOptional()
   excludeStatus?: string;
@@ -107,6 +114,7 @@ export function ticketFiltersOf(dto: TicketFilterDto, userId?: string): TicketFi
   return {
     search: dto.search,
     statuses: dto.status,
+    statusIds: dto.statusId,
     excludeStatus: dto.excludeStatus,
     priorities: dto.priority,
     tagIds: dto.tagIds,

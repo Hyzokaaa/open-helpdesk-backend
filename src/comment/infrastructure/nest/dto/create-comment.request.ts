@@ -10,4 +10,9 @@ export class CreateCommentRequest {
   @IsString({ each: true })
   @IsOptional()
   uploadTokens?: string[];
+
+  /** Sends it as this workspace status: the ticket moves to it once the comment is in. Ignored when editing. */
+  @IsString()
+  @IsOptional()
+  statusId?: string;
 }

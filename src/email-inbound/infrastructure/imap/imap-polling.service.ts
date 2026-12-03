@@ -1,3 +1,14 @@
+import { mailboxTakes } from '../../domain/services/route-inbound-email';
+import { inboxRivals } from '../../../mailbox/domain/mailbox-address-match';
+import { TypeOrmDepartmentMemberRepository } from '../../../department/infrastructure/typeorm/repositories/typeorm-department-member.repository';
+import { TypeOrmCustomFieldDefinitionRepository } from '../../../custom-field/infrastructure/typeorm/repositories/typeorm-custom-field-definition.repository';
+import { TypeOrmProjectRepository } from '../../../project/infrastructure/typeorm/repositories/typeorm-project.repository';
+import { NoticeService } from '../../../notification/infrastructure/nest/services/notice.service';
+import { ApplyEmailRuleEffects } from '../../domain/services/email-rule-effects-apply';
+import { RecordTicketReplyCommand } from '../../../ticket/application/commands/record-ticket-reply.command';
+import { RecordTicketReply } from '../../../ticket/domain/services/ticket-record-reply';
+import { IsWorkspaceTeamMember } from '../../../workspace/domain/services/workspace-is-team-member';
+import { createHash } from 'crypto';
 import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { UlidGenerator } from '../../../shared/infrastructure/ulid-generator';
@@ -7,13 +18,17 @@ import { TypeOrmMailboxRepository } from '../../../mailbox/infrastructure/typeor
 import { TypeOrmUserRepository } from '../../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { TypeOrmWorkspaceRepository } from '../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
+import { TypeOrmWorkspaceEmailSenderRepository } from '../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-email-sender.repository';
 import { TypeOrmTicketRepository } from '../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket.repository';
+import { TypeOrmWorkspaceTicketStatusRepository } from '../../../ticket-status/infrastructure/typeorm/repositories/typeorm-workspace-ticket-status.repository';
+import { TicketStatusCatalog } from '../../../ticket-status/domain/ticket-status-catalog';
 import { TypeOrmCommentRepository } from '../../../comment/infrastructure/typeorm/repositories/typeorm-comment.repository';
 import { TypeOrmTicketParticipantRepository } from '../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-participant.repository';
 import { TypeOrmTicketPortalAccessRepository } from '../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-portal-access.repository';
 import { EnsureTicketPortalAccess } from '../../../ticket/domain/services/ticket-portal-access-ensure';
 import { TypeOrmEmailQuoteRepository } from '../../../ticket/infrastructure/typeorm/repositories/typeorm-email-quote.repository';
 import { KeepEmailQuote } from '../../../ticket/domain/services/email-quote-keep';
+import { imapConnectionOptions } from '../../../shared/infrastructure/imap-connection-options';
 import { FindRepliedTicket } from '../../domain/services/inbound-email-find-ticket';
 import { AddTicketParticipant } from '../../../ticket/domain/services/ticket-add-participant';
 import { FollowTicket } from '../../../ticket/domain/services/ticket-follow';
@@ -41,6 +56,14 @@ import { TypeOrmOrganizationRepository } from '../../../organization/infrastruct
 import { TypeOrmTicketCategoryRepository } from '../../../project/infrastructure/typeorm/repositories/typeorm-ticket-category.repository';
 import { EvaluateEmailRules } from '../../../email-rule/domain/services/email-rule-evaluate';
 import { connectionErrorDetail } from '../../../shared/infrastructure/connection-error-detail';
+import { TypeOrmSystemLanguageSettingsRepository } from '../../../user/infrastructure/typeorm/repositories/typeorm-system-language-settings.repository';
+import { imapSearchSince, isReadable, readSince } from '../../../mailbox/domain/mailbox-read-from';
+import { ReopenTicket } from '../../../ticket/domain/services/ticket-reopen';
+import { ReopenTicketCommand } from '../../../ticket/application/commands/reopen-ticket.command';
+import { TicketReopenReason } from '../../../ticket/domain/enums/ticket-reopen-reason.enum';
+import { userAuditLabel } from '../../../user/domain/user-audit-label';
+import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
+import { DEFAULT_POLL_INTERVAL } from '../../../shared/domain/mail-address';
 
 const REFRESH_INTERVAL = 60000;
 
@@ -66,6 +89,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly ticketRepository: TypeOrmTicketRepository,
+    @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
     @Inject() private readonly commentRepository: TypeOrmCommentRepository,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly passwordHasher: BcryptPasswordHasher,
@@ -80,6 +104,13 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly participantRepository: TypeOrmTicketParticipantRepository,
     @Inject() private readonly portalAccessRepository: TypeOrmTicketPortalAccessRepository,
     @Inject() private readonly emailQuoteRepository: TypeOrmEmailQuoteRepository,
+    @Inject() private readonly languageSettingsRepository: TypeOrmSystemLanguageSettingsRepository,
+    @Inject() private readonly departmentMemberRepository: TypeOrmDepartmentMemberRepository,
+    @Inject() private readonly customFieldRepository: TypeOrmCustomFieldDefinitionRepository,
+    @Inject() private readonly projectRepository: TypeOrmProjectRepository,
+    @Inject() private readonly notices: NoticeService,
+    /** The workspace sender: an email from its address is the helpdesk's own, never a ticket. */
+    @Inject() private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
   ) {}
 
   async onModuleInit() {
@@ -87,7 +118,11 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     this.refreshTimer = setInterval(() => this.refreshPollers(), REFRESH_INTERVAL);
   }
 
-  async importMailbox(mailboxId: string, since: Date | null): Promise<{ processed: number; rejected: number; total: number }> {
+  /**
+   * Reads the mailbox once. `since` is where the search starts; with `respectReadFrom` (a poll the
+   * admin asked for) nothing before the mailbox's "read from" moment is taken either.
+   */
+  async importMailbox(mailboxId: string, since: Date | null, respectReadFrom = false): Promise<{ processed: number; rejected: number; total: number }> {
     const mailbox = await this.mailboxRepository.findById(mailboxId);
     if (!mailbox || !mailbox.imapHost || !mailbox.imapUser || !mailbox.imapPass) {
       throw new Error('Mailbox not found or IMAP not configured');
@@ -101,16 +136,19 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       tls: mailbox.imapTls ?? true,
       encryption: mailbox.encryption,
       folder: mailbox.imapFolder ?? 'INBOX',
-      since,
+      // A poll searches a day earlier (SINCE ignores the zone); the exact filter and the Message-ID drop the extra
+      since: respectReadFrom ? imapSearchSince(readSince(since, mailbox.readFrom)) : since,
+      readFrom: respectReadFrom ? mailbox.readFrom : null,
     });
 
     const parser = new ImapEmailParser();
     const router = this.createRouter();
+    const rivals = await this.rivalsOf(mailbox);
     let processed = 0;
     let rejected = 0;
 
     for (const msg of fetched) {
-      const result = await this.processMessage(msg, parser, router, mailbox.getId(), mailbox.workspaceId, mailbox);
+      const result = await this.processMessage(msg, parser, router, mailbox.getId(), mailbox.workspaceId, mailbox, rivals);
       if (result === 'created') processed++;
       else if (result === 'rejected') rejected++;
     }
@@ -130,6 +168,12 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       this.pollers.delete(mailboxId);
       this.logger.log(`IMAP poller stopped immediately: ${mailboxId}`);
     }
+  }
+
+  /** A mailbox was created or changed: its poller starts, stops or restarts now. */
+  @OnEvent('mailbox.saved')
+  async handleMailboxSaved(): Promise<void> {
+    await this.refreshPollers().catch((err) => this.logger.warn(`Refreshing the IMAP pollers failed: ${err instanceof Error ? err.message : err}`));
   }
 
   @OnEvent('mailbox.deleted')
@@ -153,7 +197,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     // and its mail waits on the server (the first poll after a restore fetches it, deduplicated)
     const deletedWorkspaceIds = new Set((await this.workspaceRepository.findDeleted()).map((w) => w.getId()));
     const dbMailboxes = (await this.mailboxRepository.findAllByType(MailboxType.IMAP))
-      .filter((m) => !m.workspaceId || !deletedWorkspaceIds.has(m.workspaceId));
+      // Only workspace mailboxes: the installation no longer has one of its own
+      .filter((m) => !!m.workspaceId && !deletedWorkspaceIds.has(m.workspaceId));
 
     // Build active set
     const activeIds = new Set<string>();
@@ -198,6 +243,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     const pollStart = Date.now();
 
     try {
+      // Recorded as the mailbox's error, so its settings say what to do
+      if (mailbox.imapPassUnreadable) throw new Error('The saved password can no longer be read (the encryption key changed): enter it again');
       const fetched = await this.fetchMessages({
         host: mailbox.imapHost!,
         port: mailbox.imapPort!,
@@ -206,7 +253,11 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
         tls: mailbox.imapTls ?? true,
         encryption: mailbox.encryption,
         folder: mailbox.imapFolder ?? 'INBOX',
-        since: state.lastPollTime,
+        // Never below "read from", also on the first poll after a restart. Searched a day earlier, as
+        // SINCE compares dates without their zone; the exact internal-date filter and the Message-ID
+        // dedupe drop what was already read
+        since: imapSearchSince(readSince(state.lastPollTime, mailbox.readFrom)),
+        readFrom: mailbox.readFrom,
       });
 
       state.lastPollTime = new Date();
@@ -214,11 +265,12 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       if (fetched.length > 0) {
         const parser = new ImapEmailParser();
         const router = this.createRouter();
+        const rivals = await this.rivalsOf(mailbox);
         let count = 0;
         const processedUids: number[] = [];
 
         for (const msg of fetched) {
-          const result = await this.processMessage(msg, parser, router, mailbox.getId(), mailbox.workspaceId, mailbox);
+          const result = await this.processMessage(msg, parser, router, mailbox.getId(), mailbox.workspaceId, mailbox, rivals);
           if (result === 'created') {
             count++;
             processedUids.push(msg.uid);
@@ -237,7 +289,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       mailbox.lastSyncAt = new Date();
       mailbox.lastSyncDuration = Date.now() - pollStart;
       mailbox.lastError = null;
-      await this.mailboxRepository.update(mailbox);
+      await this.mailboxRepository.updateSyncState(mailbox.getId(), { lastSyncAt: mailbox.lastSyncAt, lastSyncDuration: mailbox.lastSyncDuration, lastError: null });
 
       // A poll every few seconds per mailbox: only the ones that brought mail, or ended a failure, are worth an entry
       if (fetched.length > 0 || recoveredFrom) {
@@ -251,7 +303,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
 
       state.backoff = 1000;
       if (this.pollers.has(mailbox.getId())) {
-        state.timer = setTimeout(() => this.pollMailbox(mailbox, state), (mailbox.pollInterval ?? 30) * 1000);
+        state.timer = setTimeout(() => this.pollMailbox(mailbox, state), (mailbox.pollInterval ?? DEFAULT_POLL_INTERVAL) * 1000);
       }
     } catch (err) {
       const errMsg = connectionErrorDetail(err);
@@ -264,7 +316,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
 
       // Mark error
       mailbox.lastError = errMsg;
-      try { await this.mailboxRepository.update(mailbox); } catch (e) {
+      try { await this.mailboxRepository.updateSyncState(mailbox.getId(), { lastError: errMsg }); } catch (e) {
         this.logger.warn(`Failed to persist mailbox error state for ${mailbox.address}: ${e instanceof Error ? e.message : e}`);
       }
 
@@ -281,18 +333,14 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { ImapFlow } = require('imapflow');
 
-    const encryption = config.encryption ?? (config.tls ? 'tls' : 'none');
-    const secure = encryption === 'tls' || encryption === 'tls-insecure';
-    const tlsOptions = encryption === 'tls-insecure' ? { rejectUnauthorized: false } : undefined;
-
-    const client = new ImapFlow({
+    const client = new ImapFlow(imapConnectionOptions({
       host: config.host,
       port: config.port,
-      secure,
-      ...(tlsOptions && { tls: tlsOptions }),
-      auth: { user: config.user, pass: config.pass },
-      logger: false,
-    });
+      user: config.user,
+      pass: config.pass,
+      encryption: config.encryption,
+      tls: config.tls,
+    }));
 
     client.on('error', (err: Error) => {
       this.logger.error(`IMAP client error for ${config.user}@${config.host}: ${err.message}`, err.stack);
@@ -315,9 +363,13 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
           envelope: true,
           source: true,
           uid: true,
+          internalDate: true,
         });
 
         for await (const msg of messages) {
+          // SINCE only knows days: what arrived earlier that day is left out here, by its exact time
+          const internalDate = msg.internalDate ? new Date(msg.internalDate) : null;
+          if (!isReadable(internalDate, config.readFrom)) continue;
           results.push({
             uid: msg.uid,
             envelope: this.mapEnvelope(msg.envelope),
@@ -336,7 +388,13 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     return results;
   }
 
-  private async processMessage(msg: FetchedMessage, parser: ImapEmailParser, router: RouteInboundEmail, mailboxId?: string, workspaceId?: string | null, mailbox?: Mailbox): Promise<'created' | 'rejected' | 'skipped'> {
+  /** The mailboxes reading the same inbox as this one: an email they match more closely is theirs. */
+  private async rivalsOf(mailbox: Mailbox): Promise<Mailbox[]> {
+    if (!mailbox.workspaceId) return [];
+    return inboxRivals(mailbox, await this.mailboxRepository.findAllByWorkspaceId(mailbox.workspaceId));
+  }
+
+  private async processMessage(msg: FetchedMessage, parser: ImapEmailParser, router: RouteInboundEmail, mailboxId?: string, workspaceId?: string | null, mailbox?: Mailbox, rivals: Mailbox[] = []): Promise<'created' | 'rejected' | 'skipped'> {
     try {
       // Marked per mailbox: a mailbox that skips a message must not hide it from another one on the same inbox
       const markKey = mailboxId ?? 'system';
@@ -348,19 +406,10 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       const parsed = await parser.parse(msg.envelope, msg.body);
       if (mailboxId) parsed.mailboxId = mailboxId;
 
-      // Address filtering based on mode
-      if (mailbox && mailbox.addressMode !== 'all') {
-        const recipients = parsed.toAddresses.map(a => a.toLowerCase());
-        let accepted: string[];
-
-        if (mailbox.addressMode === 'aliases') {
-          accepted = [mailbox.address.toLowerCase(), ...mailbox.acceptedAddresses.map(a => a.toLowerCase())];
-        } else {
-          // 'address' mode (default): only the main mailbox address
-          accepted = [mailbox.address.toLowerCase()];
-        }
-
-        const matches = recipients.some(r => accepted.includes(r));
+      // Only email sent to the mailbox's address or one of its aliases becomes a ticket
+      if (mailbox) {
+        // Sent to it, and not matched more closely by a mailbox reading the same inbox (that one takes it)
+        const matches = mailboxTakes(mailbox, parsed.toAddresses, rivals);
 
         if (!matches) {
           if (msg.envelope.messageId) {
@@ -391,6 +440,10 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
           ticketId: result.ticketId ?? null,
           ...(result.reason ? { reason: result.reason } : {}),
           ...(result.rule ? { rule: result.rule.name, ruleId: result.rule.id } : {}),
+          ...(result.appliedRules ? { rules: result.appliedRules } : {}),
+          ...(result.ruleEffects ? { ruleEffects: result.ruleEffects } : {}),
+          // Written by a machine: taken, and never answered
+          ...(result.automatic ? { automatic: result.automatic } : {}),
         }, result.action === 'rejected' ? AuditLevel.WARNING : undefined).catch(() => {});
       }
 
@@ -402,7 +455,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
           entityId: result.ticketId,
           userId: result.authorId ?? null,
           workspaceId,
-          metadata: { from: parsed.fromAddress, subject: parsed.subject, ...(mailboxId ? { mailboxId } : {}) },
+          // The rules that shaped a new ticket, so its activity explains how it came out
+          metadata: { from: parsed.fromAddress, subject: parsed.subject, ...(mailboxId ? { mailboxId } : {}), ...(result.appliedRules ? { rules: result.appliedRules } : {}), ...(result.ruleEffects ? { ruleEffects: result.ruleEffects } : {}) },
           category: AuditCategory.TICKET,
           level: AuditLevel.INFO,
           source: 'email',
@@ -426,8 +480,10 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** A change restarts the mailbox's poller; the password counts too, or a new one would wait for a restart. */
   private configHash(mailbox: Mailbox): string {
-    return `${mailbox.imapHost}:${mailbox.imapPort}:${mailbox.imapUser}:${mailbox.imapTls}:${mailbox.encryption}:${mailbox.imapFolder}:${mailbox.pollInterval}:${mailbox.isActive}:${mailbox.addressMode}:${JSON.stringify(mailbox.acceptedAddresses)}`;
+    const password = createHash('sha256').update(`${mailbox.imapPass ?? ''}:${mailbox.imapPassUnreadable}`).digest('hex');
+    return `${password}:${mailbox.imapHost}:${mailbox.imapPort}:${mailbox.imapUser}:${mailbox.imapTls}:${mailbox.encryption}:${mailbox.imapFolder}:${mailbox.pollInterval}:${mailbox.isActive}:${mailbox.addressMode}:${JSON.stringify(mailbox.acceptedAddresses)}:${mailbox.readFrom?.toISOString() ?? ''}`;
   }
 
   private mapEnvelope(envelope: any): ImapEnvelope {
@@ -504,9 +560,9 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private createRouter(): RouteInboundEmail {
-    const createUser = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher);
+    const createUser = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher, this.languageSettingsRepository);
     const addMember = new AddWorkspaceMember(this.idGenerator, this.memberRepository);
-    const createTicket = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository));
+    const createTicket = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator));
     const createComment = new CreateComment(this.idGenerator, this.commentRepository);
     const createAttachment = new CreateAttachment(this.idGenerator, this.attachmentRepository, this.storage);
     const evaluateRules = new EvaluateEmailRules(this.emailRuleRepository);
@@ -530,6 +586,23 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       new FindRepliedTicket(this.ticketRepository, this.commentRepository, this.participantRepository),
       new FollowTicket(new AddTicketParticipant(this.idGenerator, this.participantRepository), new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository), this.userRepository),
       new KeepEmailQuote(this.idGenerator, this.emailQuoteRepository),
+      new RecordTicketReplyCommand(
+        new RecordTicketReply(this.ticketRepository, new IsWorkspaceTeamMember(this.memberRepository, this.userRepository), new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator)),
+        this.eventPublisher,
+        new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
+      ),
+      new ApplyEmailRuleEffects(this.idGenerator, this.memberRepository, this.departmentMemberRepository, this.customFieldRepository, this.projectRepository, this.participantRepository, this.notices),
+      this.emailSenderRepository,
+      // The customer answering a resolved ticket within the window reopens it, as from the portal
+      {
+        execute: (props) => new ReopenTicketCommand(
+          new ReopenTicket(this.ticketRepository, this.memberRepository, new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator)),
+          new EnsureWorkspacePermission(this.memberRepository),
+          this.eventPublisher,
+          new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
+          userAuditLabel(this.userRepository),
+        ).execute({ ...props, reason: TicketReopenReason.CUSTOMER_REPLY, isSystemAdmin: false, byCustomerReply: true }),
+      },
     );
   }
 
@@ -537,18 +610,13 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { ImapFlow } = require('imapflow');
 
-    const encryption = mailbox.encryption ?? 'tls';
-    const secure = encryption === 'tls' || encryption === 'tls-insecure';
-    const tlsOptions = encryption === 'tls-insecure' ? { rejectUnauthorized: false } : undefined;
-
-    const client = new ImapFlow({
-      host: mailbox.imapHost,
-      port: mailbox.imapPort ?? (secure ? 993 : 143),
-      secure,
-      ...(tlsOptions && { tls: tlsOptions }),
-      auth: { user: mailbox.imapUser, pass: mailbox.imapPass },
-      logger: false,
-    });
+    const client = new ImapFlow(imapConnectionOptions({
+      host: mailbox.imapHost!,
+      port: mailbox.imapPort,
+      user: mailbox.imapUser!,
+      pass: mailbox.imapPass!,
+      encryption: mailbox.encryption ?? 'tls',
+    }));
 
     try {
       await client.connect();
@@ -585,6 +653,8 @@ interface ImapConfig {
   encryption?: string;
   folder: string;
   since: Date | null;
+  /** Messages that arrived before this are skipped; null takes everything found. */
+  readFrom: Date | null;
 }
 
 interface FetchedMessage {

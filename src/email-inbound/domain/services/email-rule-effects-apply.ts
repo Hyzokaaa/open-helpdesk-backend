@@ -1,0 +1,151 @@
+import { IdGenerator } from '../../../shared/domain/id-generator';
+import { User } from '../../../user/domain/entities/user';
+import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
+import { WorkspaceMemberRepository } from '../../../workspace/domain/repositories/workspace-member.repository';
+import { DepartmentMemberRepository } from '../../../department/domain/repositories/department-member.repository';
+import { CustomFieldDefinitionRepository } from '../../../custom-field/domain/repositories/custom-field-definition.repository';
+import { ProjectRepository } from '../../../project/domain/repositories/project.repository';
+import { TicketParticipantRepository } from '../../../ticket/domain/repositories/ticket-participant.repository';
+import { TicketParticipant } from '../../../ticket/domain/entities/ticket-participant';
+import { ParticipantRole } from '../../../ticket/domain/enums/participant-role.enum';
+import { Ticket } from '../../../ticket/domain/entities/ticket';
+import { WorkspaceTicketStatus } from '../../../ticket-status/domain/entities/workspace-ticket-status';
+import { NoticeSender } from '../../../notification/domain/services/notice-send';
+import { EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE } from '../../../notification/domain/core-notice-kinds';
+import { EmailRuleResult, AppliedEmailRule } from '../../../email-rule/domain/services/email-rule-evaluate';
+import { ruleCustomFieldValue } from '../../../email-rule/domain/email-rule-custom-field-value';
+
+const TEAM_ROLES = new Set<string>([WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT]);
+
+/** What the rules decided that the new ticket is born with, checked against the workspace. */
+export interface TicketFromRules {
+  assigneeId: string | null;
+  projectId: string | null;
+  customFields: Record<string, unknown>;
+  /** The rule that said no email about it goes to the customer side, if one did. */
+  doNotEmail: AppliedEmailRule | null;
+}
+
+/** What the rules did beyond the ticket's own fields, for its activity. */
+export interface RuleEffects {
+  participants?: string[];
+  notified?: string[];
+  /** The rule that stopped emails on this ticket, and whether it flagged the sender for all their tickets. */
+  emailsStopped?: AppliedEmailRule & { scope: 'ticket' | 'sender' };
+  unassignedWork?: { statusId: string; statusName: string };
+}
+
+/**
+ * What email rules do around a ticket they shape: before it exists, the values it is born with
+ * (only those that still belong to the workspace: a rule is never trusted to reach elsewhere) and
+ * the sender's "no emails" flag; after, the followers, the people to tell, and the admins when a
+ * work status was wanted with nobody to do it.
+ */
+export class ApplyEmailRuleEffects {
+  constructor(
+    private readonly idGenerator: IdGenerator,
+    private readonly members: WorkspaceMemberRepository,
+    private readonly departmentMembers: DepartmentMemberRepository,
+    private readonly customFields: CustomFieldDefinitionRepository,
+    private readonly projects: ProjectRepository,
+    private readonly participants: TicketParticipantRepository,
+    private readonly notices: NoticeSender,
+  ) {}
+
+  /** The values the ticket is born with, and the sender flagged when a rule says so. Call before the ticket exists. */
+  async before(result: EmailRuleResult, workspaceId: string, sender: User): Promise<{ ticket: TicketFromRules; effects: RuleEffects }> {
+    const effects: RuleEffects = {};
+    const workspaceMembers = await this.members.findByWorkspaceId(workspaceId);
+    const roleOf = new Map(workspaceMembers.map((m) => [m.userId, m.role as string]));
+
+    const assigneeId = result.assigneeId && TEAM_ROLES.has(roleOf.get(result.assigneeId) ?? '') ? result.assigneeId : null;
+
+    let projectId: string | null = null;
+    if (result.projectId) {
+      const project = await this.projects.findById(result.projectId);
+      if (project && project.workspaceId === workspaceId) projectId = result.projectId;
+    }
+
+    const customFields: Record<string, unknown> = {};
+    if (result.customFields && Object.keys(result.customFields).length > 0) {
+      const fields = new Map((await this.customFields.findByWorkspaceId(workspaceId)).map((f) => [f.getId(), f]));
+      for (const [fieldId, raw] of Object.entries(result.customFields)) {
+        const field = fields.get(fieldId);
+        const value = field ? ruleCustomFieldValue(field, raw) : null;
+        if (value !== null) customFields[fieldId] = value;
+      }
+    }
+
+    if (result.doNotEmail) effects.emailsStopped = { ...result.doNotEmail, scope: 'ticket' };
+    // "Sender" flags the contact too; only a contact: someone of the team writing in keeps their own notices
+    if (result.doNotEmailSender) {
+      const member = workspaceMembers.find((m) => m.userId === sender.getId());
+      if (member && member.role === WorkspaceRole.USER) {
+        if (!member.emailsDisabled) {
+          member.emailsDisabled = true;
+          member.emailsDisabledReason = { by: 'rule', ruleId: result.doNotEmailSender.id, ruleName: result.doNotEmailSender.name };
+          await this.members.update(member);
+        }
+        effects.emailsStopped = { ...result.doNotEmailSender, scope: 'sender' };
+      }
+    }
+
+    return { ticket: { assigneeId, projectId, customFields, doNotEmail: result.doNotEmail ?? null }, effects };
+  }
+
+  /** Followers, the people to tell and the admins' warning. Call once the ticket exists, before it is announced. */
+  async after(
+    result: EmailRuleResult,
+    ticket: Ticket,
+    workspace: { id: string; slug: string },
+    effects: RuleEffects,
+    unassignedWork?: WorkspaceTicketStatus,
+  ): Promise<RuleEffects> {
+    const path = `/dashboard/workspaces/${workspace.slug}/tickets/${ticket.getId()}`;
+    const reference = { id: ticket.getId(), name: ticket.name };
+    const workspaceMembers = await this.members.findByWorkspaceId(workspace.id);
+    const roleOf = new Map(workspaceMembers.map((m) => [m.userId, m.role as string]));
+
+    // Followers: members of the workspace only, never the reporter or the assignee, who already are in it
+    const followers = (result.participantIds ?? []).filter((id) => roleOf.has(id) && id !== ticket.reporterId && id !== ticket.assigneeId);
+    for (const userId of followers) {
+      if (await this.participants.exists(ticket.getId(), userId)) continue;
+      await this.participants.add(new TicketParticipant({ id: this.idGenerator.create(), ticketId: ticket.getId(), userId, role: ParticipantRole.FOLLOWER }));
+    }
+    if (followers.length > 0) effects.participants = followers;
+
+    // Notify: the team only; followers and the assignee already hear of the new ticket
+    if (result.notify) {
+      const ids = new Set(result.notify.userIds);
+      for (const departmentId of result.notify.departmentIds) {
+        for (const member of await this.departmentMembers.findByDepartmentId(departmentId)) ids.add(member.userId);
+      }
+      const told = [...ids].filter((id) => TEAM_ROLES.has(roleOf.get(id) ?? '') && id !== ticket.reporterId && id !== ticket.assigneeId && !followers.includes(id));
+      if (told.length > 0) {
+        await this.notices.send({
+          kind: EMAIL_RULE_NOTICE.key,
+          workspace,
+          userIds: told,
+          data: { rule: result.notify.rules.map((r) => r.name).join(', '), ticket: ticket.name },
+          path,
+          ticket: reference,
+          fromWorkspace: true,
+        });
+        effects.notified = told;
+      }
+    }
+
+    if (unassignedWork) {
+      await this.notices.send({
+        kind: EMAIL_RULE_UNASSIGNED_NOTICE.key,
+        workspace,
+        data: { rule: result.statusRule?.name ?? '', ticket: ticket.name, status: unassignedWork.name },
+        path,
+        ticket: reference,
+        fromWorkspace: true,
+      });
+      effects.unassignedWork = { statusId: unassignedWork.getId(), statusName: unassignedWork.name };
+    }
+    return effects;
+  }
+}

@@ -1,4 +1,5 @@
 import { IdGenerator } from '../../../shared/domain/id-generator';
+import { LocalizedName, nameIn } from '../../../shared/domain/localized-name';
 import { SecretCipher } from '../../../shared/domain/secret-cipher';
 import { AuditLogRepository } from '../../../audit-log/domain/repositories/audit-log.repository';
 import { MatrixPersonalNoticeEvent } from '../../../notification/domain/matrix-personal-notice';
@@ -139,14 +140,14 @@ const ICONS: Record<MatrixPersonalNoticeEvent['kind'], string> = {
 function noticeOf(event: MatrixPersonalNoticeEvent, ticket: Ticket, workspace: Workspace, lang: string | null, url: string): MatrixNotice {
   const ref = ticketReferenceOf(ticket);
   const name = event.actorName || '?';
-  const status = (value: string | undefined) => matrixText(lang, `status.${value ?? ticket.status}` as never);
-  const move = () => matrixText(lang, 'move', { from: status(event.oldStatus), to: status(event.newStatus) });
+  const status = (value: string | undefined, name: LocalizedName | null | undefined) => (name ? nameIn(name, lang) : matrixText(lang, `status.${value ?? ticket.status}` as never));
+  const move = () => matrixText(lang, 'move', { from: status(event.oldStatus, event.oldStatusName), to: status(event.newStatus, event.newStatusName) });
   const headline = (() => {
     switch (event.kind) {
       case 'ticket-created': return matrixText(lang, 'created', { ref });
       case 'assigned': return matrixText(lang, 'dmAssigned', { ref });
       case 'unassigned': return matrixText(lang, 'dmUnassigned', { ref });
-      case 'needs-assignee': return matrixText(lang, 'dmNeedsAssignee', { ref, status: status(event.newStatus) });
+      case 'needs-assignee': return matrixText(lang, 'dmNeedsAssignee', { ref, status: status(event.newStatus, event.newStatusName) });
       case 'status-changed': return matrixText(lang, 'status', { ref, move: move() });
       case 'reopened': return matrixText(lang, 'reopened', { ref, move: move() });
       case 'comment': return matrixText(lang, 'dmComment', { ref, name });

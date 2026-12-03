@@ -3,6 +3,8 @@ import { WorkspaceMemberRepository } from '../../../workspace/domain/repositorie
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
 import { NotificationType } from '../enums/notification-type.enum';
 import { DispatchNotifications } from './notification-dispatch';
+import { MutedNotice } from '../../../email/domain/services/email-opt-outs';
+import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
 
 interface Props {
   /** Everyone to tell of the comment: the ticket's people and anyone mentioned. */
@@ -19,7 +21,7 @@ export interface CommentDispatched {
   /** Team members told "you were mentioned", and whom to email so. */
   mentioned: { users: User[]; emailRecipients: Map<string, string[]> };
   /** The comment notice, to everyone not already told of the mention on that channel. */
-  comment: { users: User[]; emailRecipients: Map<string, string[]> };
+  comment: { users: User[]; emailRecipients: Map<string, string[]>; optedOut: User[]; muted: User[]; mutedNotice: MutedNotice | null };
 }
 
 /**
@@ -46,6 +48,7 @@ export class DispatchCommentNotifications {
       title: `${props.authorName} mentioned you on ${props.ticketName}`,
       ticketId: props.ticketId,
       workspaceSlug: props.workspaceSlug,
+      workspaceId: props.workspaceId,
       inAppPrefKey: 'inAppMentioned',
       emailPrefKey: 'emailMentioned',
       matrix: { prefKey: 'matrixMentioned', notice: { kind: 'mention', actorName: props.authorName } },
@@ -57,13 +60,16 @@ export class DispatchCommentNotifications {
       title: `${props.authorName} on ${props.ticketName}`,
       ticketId: props.ticketId,
       workspaceSlug: props.workspaceSlug,
+      workspaceId: props.workspaceId,
       inAppPrefKey: 'inAppCommentCreated',
       emailPrefKey: 'emailCommentCreated',
+      // For the customer side it is the team's reply
+      customerNotice: TicketCustomerNotice.REPLY,
       matrix: { prefKey: 'matrixCommentCreated', notice: { kind: 'comment', actorName: props.authorName } },
     });
     return {
       mentioned: { users: mentionedTeam, emailRecipients: mention.emailRecipients },
-      comment: { users: props.users, emailRecipients: comment.emailRecipients },
+      comment: { users: props.users, emailRecipients: comment.emailRecipients, optedOut: [...mention.optedOut, ...comment.optedOut], muted: comment.muted, mutedNotice: comment.mutedNotice },
     };
   }
 

@@ -16,6 +16,7 @@ import { SeederService } from './infrastructure/seeder.service';
 import { AccessTokenVerifier } from './infrastructure/access-token-verifier';
 import { SessionLiveness } from './infrastructure/session-liveness';
 import { EnvSecretCipher } from './infrastructure/aes-secret-cipher';
+import { StoredSecretsEncryptionService } from './infrastructure/nest/stored-secrets-encryption.service';
 import { JwtStrategy } from './nest/strategies/jwt.strategy';
 import { StorageFileController } from './infrastructure/nest/controllers/storage-file.controller';
 import { UserModel } from '../user/infrastructure/typeorm/models/user.model';
@@ -64,7 +65,7 @@ const filesystemProvider: Provider = {
     }),
   ],
   controllers: [StorageFileController],
-  providers: [AppClockSubscriber, UlidGenerator, BcryptPasswordHasher, S3StorageService, FilesystemStorageService, storageProvider, filesystemProvider, NestEventPublisher, JwtTokenService, AccessTokenVerifier, SessionLiveness, EnvSecretCipher, SeederService, JwtStrategy, ...buildOAuthProviders()],
+  providers: [AppClockSubscriber, UlidGenerator, BcryptPasswordHasher, S3StorageService, FilesystemStorageService, storageProvider, filesystemProvider, NestEventPublisher, JwtTokenService, AccessTokenVerifier, SessionLiveness, EnvSecretCipher, StoredSecretsEncryptionService, SeederService, JwtStrategy, ...buildOAuthProviders()],
   exports: [UlidGenerator, BcryptPasswordHasher, S3StorageService, FilesystemStorageService, STORAGE_SERVICE, NestEventPublisher, JwtTokenService, AccessTokenVerifier, SessionLiveness, EnvSecretCipher, JwtModule, PassportModule],
 })
 export class SharedModule {}

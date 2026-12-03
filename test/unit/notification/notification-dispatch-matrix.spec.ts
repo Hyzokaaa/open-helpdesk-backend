@@ -16,7 +16,7 @@ const prefs = (userId: string, overrides: Partial<ConstructorParameters<typeof N
   id: `pref-${userId}`, userId, emailEnabled: true, inAppEnabled: true,
   emailTicketCreated: true, emailTicketAssigned: true, emailStatusChanged: true, emailCommentCreated: true, emailCsatSurvey: true, emailTransferRequest: true,
   inAppTicketCreated: true, inAppTicketAssigned: true, inAppStatusChanged: true, inAppTicketUnassigned: true, inAppCommentCreated: true, inAppTransferRequest: true,
-  emailUpgradeAvailable: true, inAppUpgradeAvailable: true, bellUnreadOnly: false, ...overrides,
+  bellUnreadOnly: false, ...overrides,
 });
 
 describe('Dispatching a notification on Matrix too', () => {
@@ -30,6 +30,7 @@ describe('Dispatching a notification on Matrix too', () => {
     title: 'Assigned: Printer',
     ticketId: 'ticket-1',
     workspaceSlug: 'acme',
+    workspaceId: 'ws-acme',
     inAppPrefKey: 'inAppTicketAssigned',
     emailPrefKey: 'emailTicketAssigned',
     matrix: { prefKey: 'matrixTicketAssigned', notice: { kind: 'assigned' } },

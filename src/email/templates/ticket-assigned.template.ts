@@ -1,10 +1,12 @@
 import { t } from './i18n';
-import { emailLayout, buttonHtml } from './base.template';
+import { buttonHtml, dataTableHtml, emailLayout, headlineHtml, strongHtml, ticketFooter, ticketRows, workspaceBrand } from './base.template';
 import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
 interface Data {
   ticketName: string;
+  /** The ticket's reference (TK-000042); the first row of the data panel. */
+  ticketNumber?: string;
   ticketUrl: string;
   workspaceName: string;
   lang: string;
@@ -20,12 +22,8 @@ export class TicketAssignedTemplate {
   }
 
   assignedHtml(data: AssignedData): string {
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${t('ticketAssigned.title', data.lang)}</h2>
-      <p style="color: #4b5563;">${t('ticketAssigned.body', data.lang, { assigneeName: `<strong>${escapeHtml(data.assigneeName)}</strong>`, workspaceName: `<strong>${escapeHtml(data.workspaceName)}</strong>` })}</p>
-      <p style="color: #1f2937; font-weight: bold; font-size: 16px; margin: 20px 0;">${escapeHtml(data.ticketName)}</p>
-      ${buttonHtml(data.lang, data.ticketUrl)}`;
-    return emailLayout(data.lang, content);
+    const intro = t('ticketAssigned.body', data.lang, { assigneeName: strongHtml(data.assigneeName), workspaceName: escapeHtml(data.workspaceName) });
+    return this.render(data, t('ticketAssigned.title', data.lang), intro);
   }
 
   unassignedSubject(data: Data): string {
@@ -33,11 +31,18 @@ export class TicketAssignedTemplate {
   }
 
   unassignedHtml(data: Data): string {
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${t('ticketUnassigned.title', data.lang)}</h2>
-      <p style="color: #4b5563;">${t('ticketUnassigned.body', data.lang, { workspaceName: `<strong>${escapeHtml(data.workspaceName)}</strong>` })}</p>
-      <p style="color: #1f2937; font-weight: bold; font-size: 16px; margin: 20px 0;">${escapeHtml(data.ticketName)}</p>
-      ${buttonHtml(data.lang, data.ticketUrl)}`;
-    return emailLayout(data.lang, content);
+    const intro = t('ticketUnassigned.body', data.lang, { workspaceName: escapeHtml(data.workspaceName) });
+    return this.render(data, t('ticketUnassigned.title', data.lang), intro);
+  }
+
+  private render(data: Data, title: string, intro: string): string {
+    return emailLayout(data.lang, [
+      headlineHtml(title, intro),
+      dataTableHtml(ticketRows(data.lang, data.ticketNumber, data.ticketName)),
+      buttonHtml(data.lang, data.ticketUrl),
+    ], {
+      brand: workspaceBrand(data.workspaceName),
+      footer: ticketFooter(data.lang, data.ticketNumber, t('email.why.team', data.lang, { workspaceName: escapeHtml(data.workspaceName) })),
+    });
   }
 }

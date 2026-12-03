@@ -20,8 +20,8 @@ describe('UpdateTicketReferenceFormat', () => {
 
   it('starts from the default format and records before and after', async () => {
     const { before, after } = await update.execute({ workspaceId: 'ws-1', prefix: 'acme' });
-    expect(before).toEqual({ style: 'sequential', prefix: 'TK' });
-    expect(after).toEqual({ style: 'sequential', prefix: 'ACME' });
+    expect(before).toEqual({ style: 'sequential', prefix: 'TK', includeOrganization: false });
+    expect(after).toEqual({ style: 'sequential', prefix: 'ACME', includeOrganization: false });
     expect(repository.rows.get('ws-1')?.secret).toBeNull();
   });
 
@@ -33,6 +33,22 @@ describe('UpdateTicketReferenceFormat', () => {
     await update.execute({ workspaceId: 'ws-1', style: 'sequential' });
     await update.execute({ workspaceId: 'ws-1', style: 'random' });
     expect(repository.rows.get('ws-1')?.secret).toBe(secret);
+  });
+
+  it('turns the organization reference on and off, leaving the rest as it was', async () => {
+    await update.execute({ workspaceId: 'ws-1', prefix: 'acme' });
+    const { before, after } = await update.execute({ workspaceId: 'ws-1', includeOrganization: true });
+    expect(before.includeOrganization).toBe(false);
+    expect(after).toEqual({ style: 'sequential', prefix: 'ACME', includeOrganization: true });
+
+    await update.execute({ workspaceId: 'ws-1', style: 'random' });
+    expect(repository.rows.get('ws-1')?.includeOrganization).toBe(true);
+    await update.execute({ workspaceId: 'ws-1', includeOrganization: false });
+    expect(repository.rows.get('ws-1')?.includeOrganization).toBe(false);
+  });
+
+  it('refuses an includeOrganization that is not true or false', async () => {
+    await expect(update.execute({ workspaceId: 'ws-1', includeOrganization: 'yes' as unknown as boolean })).rejects.toThrow(DomainValidationError);
   });
 
   it('refuses an unknown style or an invalid prefix', async () => {

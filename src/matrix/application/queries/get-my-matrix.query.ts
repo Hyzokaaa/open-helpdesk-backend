@@ -2,6 +2,7 @@ import { Query } from '../../../shared/domain/query';
 import { MatrixIdentity } from '../../domain/entities/matrix-identity';
 import { matrixIdentityStatus } from '../../domain/matrix-identity-status';
 import { MatrixIdentityRepository } from '../../domain/repositories/matrix-identity.repository';
+import { MatrixBotRepository } from '../../domain/repositories/matrix-bot.repository';
 import { FindMatrixDirectBot } from '../../domain/services/matrix-direct-bot-find';
 import { ListMatrixDirectChats } from '../../domain/services/matrix-direct-chats-list';
 import { FindMatrixSetup, MatrixSetup } from '../../domain/services/matrix-setup-find';
@@ -32,6 +33,11 @@ export interface MyMatrixView {
   chats: MyMatrixChatView[];
   /** With no bot for the user: where they could connect one. Null when there is a bot, or for a customer. */
   setup: MatrixSetup | null;
+  /**
+   * For a system admin: whether the installation has its own bot, the only one that can tell them
+   * the installation's notices (a new version…). Always false for anyone else.
+   */
+  installationBot: boolean;
 }
 
 /** Null when the user has no Matrix ID (never typed, or disconnected). */
@@ -53,9 +59,10 @@ export class GetMyMatrixQuery implements Query<{ userId: string }, MyMatrixView>
     private readonly findBot: FindMatrixDirectBot,
     private readonly listChats: ListMatrixDirectChats,
     private readonly findSetup: FindMatrixSetup,
+    private readonly botRepository: MatrixBotRepository,
   ) {}
 
-  async execute(props: { userId: string }): Promise<MyMatrixView> {
+  async execute(props: { userId: string; isSystemAdmin: boolean }): Promise<MyMatrixView> {
     const bot = await this.findBot.execute(props.userId);
     const identity = await this.identityRepository.findByUserId(props.userId);
     const chats = await this.listChats.execute(props.userId);
@@ -65,6 +72,7 @@ export class GetMyMatrixQuery implements Query<{ userId: string }, MyMatrixView>
       identity: myMatrixIdentityView(identity),
       chats: chats.map((c) => ({ botId: c.bot.getId(), botUserId: c.bot.userId, workspaces: c.workspaceNames, paused: c.paused })),
       setup: bot ? null : await this.findSetup.execute(props.userId),
+      installationBot: props.isSystemAdmin && !!(await this.botRepository.findInstallation()),
     };
   }
 }

@@ -61,3 +61,25 @@ describe('ensureSavedPasswordStaysWithItsServer', () => {
     expect(() => ensureSavedPasswordStaysWithItsServer({ host: 'other.example.net', user: 'x', password: '' }, { ...stored, password: '' })).not.toThrow();
   });
 });
+
+describe('ensureSavedPasswordStaysWithItsServer: a field left as it was', () => {
+  const noUser = { host: 'smtp.example.com', user: null, password: 'saved-secret' };
+
+  it.each([null, '', undefined, '  '])('keeps the saved password when the user was never typed and still is not (%p)', (user) => {
+    expect(() => ensureSavedPasswordStaysWithItsServer({ host: 'smtp.example.com', user, password: undefined }, noUser)).not.toThrow();
+  });
+
+  it('refuses to keep it when a user is typed where there was none', () => {
+    expect(() => ensureSavedPasswordStaysWithItsServer({ host: 'smtp.example.com', user: 'someone', password: undefined }, noUser)).toThrow(PasswordRequiredError);
+  });
+
+  it('refuses to keep it when the user is cleared', () => {
+    const stored = { host: 'smtp.example.com', user: 'out', password: 'saved-secret' };
+    expect(() => ensureSavedPasswordStaysWithItsServer({ host: 'smtp.example.com', user: null, password: undefined }, stored)).toThrow(PasswordRequiredError);
+  });
+
+  it('refuses to keep it when the host changes, also with an empty user on both sides', () => {
+    expect(() => ensureSavedPasswordStaysWithItsServer({ host: 'smtp.attacker.example', user: null, password: undefined }, noUser)).toThrow(PasswordRequiredError);
+    expect(() => ensureSavedPasswordStaysWithItsServer({ host: null, user: null, password: undefined }, noUser)).toThrow(PasswordRequiredError);
+  });
+});

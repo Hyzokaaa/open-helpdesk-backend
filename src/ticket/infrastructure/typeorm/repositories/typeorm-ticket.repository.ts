@@ -8,7 +8,8 @@ import { TicketDiscardReason } from '../../../domain/enums/ticket-discard-reason
 import { TicketSource } from '../../../domain/enums/ticket-source.enum';
 import { TicketStatus } from '../../../domain/enums/ticket-status.enum';
 import { parseTicketNumber } from '../../../domain/ticket-number';
-import { formatTicketReference, ticketReferenceFormatOf } from '../../../domain/ticket-reference';
+import { CLOSED_STATUSES, QUEUE_STATUSES } from '../../../domain/ticket-status-behaviour';
+import { firstFreeTicketReference, ticketReferenceFormatOf } from '../../../domain/ticket-reference';
 import { WorkspaceTicketReference } from '../../../../workspace/domain/entities/workspace-ticket-reference';
 import {
   TicketFilters,
@@ -17,7 +18,12 @@ import {
 import { TicketModel } from '../models/ticket.model';
 import { inListCondition } from './in-list-condition';
 import { TicketReopen } from '../../../domain/ticket-reopen';
+import { CustomerNotices, cleanCustomerNotices } from '../../../domain/customer-notices';
 import { TagModel } from '../../../../tag/infrastructure/typeorm/models/tag.model';
+
+/** `followsMailbox` in SQL, for a jsonb `customerNotices` column. */
+const FOLLOWS_MAILBOX_SQL = (column: string) =>
+  `COALESCE(${column}->'setBy'->>'by', 'mailbox') = 'mailbox'`;
 
 @Injectable()
 export class TypeOrmTicketRepository implements TicketRepository {
@@ -37,28 +43,38 @@ export class TypeOrmTicketRepository implements TicketRepository {
         [ticket.workspaceId],
       );
 
-      // The reference is fixed now, in the workspace's current format. A number whose reference an
-      // imported ticket already holds is skipped: the number is internal, the reference is what
-      // people see, and it must stay unique.
+      // The reference is fixed now, in the workspace's current format and with the reference the
+      // ticket's organization has now; neither changing later rewrites it. A number whose code an
+      // imported ticket already holds, with or without an organization, is skipped: the number is
+      // internal, the reference is what people see, and its code must stay unique.
       const [settings] = await manager.query(
-        `SELECT style, prefix, secret FROM workspace_ticket_references WHERE "workspaceId" = $1`,
+        `SELECT style, prefix, secret, "includeOrganization" FROM workspace_ticket_references WHERE "workspaceId" = $1`,
         [ticket.workspaceId],
       );
       const format = ticketReferenceFormatOf(settings ? new WorkspaceTicketReference({ workspaceId: ticket.workspaceId, ...settings }) : null);
-      let next = Number(max) + 1;
-      for (;;) {
-        const reference = formatTicketReference(next, format);
-        const [taken] = await manager.query(
-          `SELECT 1 FROM tickets WHERE "workspaceId" = $1 AND reference = $2 LIMIT 1`,
-          [ticket.workspaceId, reference],
-        );
-        if (!taken) {
-          ticket.ticketNumber = next;
-          ticket.reference = reference;
-          break;
-        }
-        next++;
-      }
+      const [organization] = format.includeOrganization && ticket.organizationId
+        ? await manager.query(
+          `SELECT reference FROM organizations WHERE id = $1 AND "workspaceId" = $2 AND "deletedAt" IS NULL`,
+          [ticket.organizationId, ticket.workspaceId],
+        )
+        : [];
+      const free = await firstFreeTicketReference(
+        Number(max) + 1,
+        format,
+        organization?.reference ?? null,
+        async (reference, withoutOrganization) => {
+          // The code under any organization: prefixes and codes are letters and digits only, so the
+          // pattern has no wildcard of its own
+          const code = withoutOrganization.slice(withoutOrganization.indexOf('-') + 1);
+          const [taken] = await manager.query(
+            `SELECT 1 FROM tickets WHERE "workspaceId" = $1 AND (reference = $2 OR reference = $3 OR reference LIKE $4) LIMIT 1`,
+            [ticket.workspaceId, reference, withoutOrganization, `${format.prefix}-%-${code}`],
+          );
+          return !!taken;
+        },
+      );
+      ticket.ticketNumber = free.ticketNumber;
+      ticket.reference = free.reference;
 
       const model = this.toModel(ticket);
       model.tags = ticket.tagIds.map((id) => {
@@ -106,6 +122,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
       if (condition) qb.andWhere(condition.sql, condition.params);
     };
     inList('ticket.status', filters.statuses, 'statuses');
+    inList('ticket.statusId', filters.statusIds, 'statusIds');
     if (filters.excludeStatus) {
       const excluded = filters.excludeStatus.split(',');
       qb.andWhere('ticket.status NOT IN (:...excluded)', { excluded });
@@ -128,9 +145,9 @@ export class TypeOrmTicketRepository implements TicketRepository {
     }
     if (filters.agentUserId) {
       qb.andWhere(
-        '(ticket.assigneeId = :agentUserId OR ticket.status = :openStatus OR ticket.id IN ' +
+        '(ticket.assigneeId = :agentUserId OR ticket.status IN (:...queueStatuses) OR ticket.id IN ' +
         '(SELECT tp."ticketId" FROM ticket_participants tp WHERE tp."userId" = :agentUserId))',
-        { agentUserId: filters.agentUserId, openStatus: 'open' },
+        { agentUserId: filters.agentUserId, queueStatuses: QUEUE_STATUSES },
       );
     }
     // Departments: the ones chosen, those without one, and the caller's own, any of them
@@ -218,6 +235,41 @@ export class TypeOrmTicketRepository implements TicketRepository {
     });
   }
 
+  async setCustomerNoticesOfOpenByMailbox(workspaceId: string, mailboxId: string, notices: CustomerNotices): Promise<number> {
+    const result = await this.repository
+      .createQueryBuilder()
+      .update(TicketModel)
+      .set({
+        // Bound as a parameter: TypeORM's typing of a jsonb column does not accept the value object directly
+        customerNotices: () => 'CAST(:notices AS jsonb)',
+        // A settings change is not activity on the ticket: lists sorted by last update keep their order
+        updatedAt: () => '"updatedAt"',
+      })
+      .where('"workspaceId" = :workspaceId', { workspaceId })
+      .andWhere('"mailboxId" = :mailboxId', { mailboxId })
+      .andWhere('status NOT IN (:...closed)', { closed: CLOSED_STATUSES })
+      .andWhere('"deletedAt" IS NULL')
+      .andWhere(FOLLOWS_MAILBOX_SQL('"customerNotices"'))
+      .setParameter('notices', JSON.stringify(notices))
+      .execute();
+    return result.affected ?? 0;
+  }
+
+  async countOpenByMailbox(workspaceId: string): Promise<Map<string, number>> {
+    // One grouped query for every mailbox of the list; soft-deleted tickets are left out by TypeORM
+    const rows: { mailboxId: string; count: string }[] = await this.repository
+      .createQueryBuilder('ticket')
+      .select('ticket.mailboxId', 'mailboxId')
+      .addSelect('COUNT(*)', 'count')
+      .where('ticket.workspaceId = :workspaceId', { workspaceId })
+      .andWhere('ticket.mailboxId IS NOT NULL')
+      .andWhere('ticket.status NOT IN (:...closed)', { closed: CLOSED_STATUSES })
+      .andWhere(FOLLOWS_MAILBOX_SQL('ticket."customerNotices"'))
+      .groupBy('ticket.mailboxId')
+      .getRawMany();
+    return new Map(rows.map((r) => [r.mailboxId, Number(r.count)]));
+  }
+
   async update(ticket: Ticket): Promise<void> {
     const model = this.toModel(ticket);
     model.tags = ticket.tagIds.map((id) => {
@@ -235,6 +287,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
       description: model.description,
       priority: model.priority as TicketPriority,
       status: model.status as TicketStatus,
+      statusId: model.statusId,
       categoryId: model.categoryId ?? '',
       workspaceId: model.workspaceId,
       reporterId: model.reporterId,
@@ -248,9 +301,12 @@ export class TypeOrmTicketRepository implements TicketRepository {
       reference: model.reference ?? null,
       tagIds: model.tags ? model.tags.map((t) => t.id) : [],
       customFields: model.customFields ?? {},
+      customerNotices: cleanCustomerNotices(model.customerNotices),
       discardReason: model.discardReason as TicketDiscardReason | null,
       firstResponseBreached: model.firstResponseBreached ?? false,
       resolutionBreached: model.resolutionBreached ?? false,
+      slaPausedAt: model.slaPausedAt ?? null,
+      slaPausedSeconds: model.slaPausedSeconds ?? 0,
       aiCache: model.aiCache ?? {},
       departmentId: model.departmentId ?? null,
       organizationId: model.organizationId ?? null,
@@ -258,11 +314,13 @@ export class TypeOrmTicketRepository implements TicketRepository {
       source: model.source as TicketSource,
       registeredById: model.registeredById ?? null,
       mailboxId: model.mailboxId ?? null,
+      receivedAddress: model.receivedAddress ?? null,
       originDate: model.originDate ?? null,
       descriptionEditedAt: model.descriptionEditedAt ?? null,
       firstResolvedAt: model.firstResolvedAt ?? null,
       reopenCount: model.reopenCount ?? 0,
       lastReopen: (model.lastReopen as unknown as TicketReopen | null) ?? null,
+      followUpOfId: model.followUpOfId ?? null,
     });
   }
 
@@ -273,6 +331,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
     model.description = ticket.description;
     model.priority = ticket.priority;
     model.status = ticket.status;
+    model.statusId = ticket.statusId;
     model.categoryId = ticket.categoryId;
     model.workspaceId = ticket.workspaceId;
     model.reporterId = ticket.reporterId;
@@ -283,9 +342,12 @@ export class TypeOrmTicketRepository implements TicketRepository {
     model.ticketNumber = ticket.ticketNumber;
     model.reference = ticket.reference;
     model.customFields = ticket.customFields;
+    model.customerNotices = ticket.customerNotices as unknown as Record<string, unknown>;
     model.discardReason = ticket.discardReason;
     model.firstResponseBreached = ticket.firstResponseBreached;
     model.resolutionBreached = ticket.resolutionBreached;
+    model.slaPausedAt = ticket.slaPausedAt;
+    model.slaPausedSeconds = ticket.slaPausedSeconds;
     model.aiCache = ticket.aiCache;
     model.departmentId = ticket.departmentId;
     model.organizationId = ticket.organizationId;
@@ -293,11 +355,13 @@ export class TypeOrmTicketRepository implements TicketRepository {
     model.source = ticket.source;
     model.registeredById = ticket.registeredById;
     model.mailboxId = ticket.mailboxId;
+    model.receivedAddress = ticket.receivedAddress;
     model.originDate = ticket.originDate;
     model.descriptionEditedAt = ticket.descriptionEditedAt;
     model.firstResolvedAt = ticket.firstResolvedAt;
     model.reopenCount = ticket.reopenCount;
     model.lastReopen = ticket.lastReopen as unknown as Record<string, unknown> | null;
+    model.followUpOfId = ticket.followUpOfId;
     return model;
   }
 }

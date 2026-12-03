@@ -1,3 +1,4 @@
+import { TicketCustomerNotice } from '../../../../src/ticket/domain/enums/ticket-customer-notice.enum';
 import { KeepEmailQuote } from '../../../../src/ticket/domain/services/email-quote-keep';
 import { MockEmailQuoteRepository } from '../../../mocks/mock-email-quote.repository';
 import { EnsureTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-ensure';
@@ -24,6 +25,7 @@ import { MockUserRepository } from '../../../mocks/mock-user.repository';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
 import { MockWorkspaceRepository } from '../../../mocks/mock-workspace.repository';
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 import { MockCommentRepository } from '../../../mocks/mock-comment.repository';
 import { FakeIdGenerator } from '../../../mocks/fake-id-generator';
 import { FakePasswordHasher } from '../../../mocks/fake-password-hasher';
@@ -38,8 +40,10 @@ class MockMailboxRepository implements MailboxRepository {
   async findAllByWorkspaceId(workspaceId: string): Promise<Mailbox[]> { return this.mailboxes.filter((m) => m.workspaceId === workspaceId); }
   async findAllByType(type: MailboxType): Promise<Mailbox[]> { return this.mailboxes.filter((m) => m.type === type); }
   async update(mailbox: Mailbox): Promise<void> { const i = this.mailboxes.findIndex((m) => m.getId() === mailbox.getId()); if (i >= 0) this.mailboxes[i] = mailbox; }
+  async updateSyncState(): Promise<void> {}
+  async updateSendState(): Promise<void> {}
+  async updateSentCopyState(): Promise<void> {}
   async delete(id: string): Promise<void> { this.mailboxes = this.mailboxes.filter((m) => m.getId() !== id); }
-  async findSystemMailbox(): Promise<Mailbox | null> { return this.mailboxes.find((m) => m.workspaceId === null) ?? null; }
 
   seed(mailbox: Mailbox): void { this.mailboxes.push(mailbox); }
 }
@@ -86,7 +90,7 @@ describe('RouteInboundEmail', () => {
     const passwordHasher = new FakePasswordHasher();
     const createUser = new CreateUser(idGenerator, userRepository, passwordHasher);
     const addMember = new AddWorkspaceMember(idGenerator, memberRepository);
-    const createTicket = new CreateTicket(idGenerator, ticketRepository, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()));
+    const createTicket = new CreateTicket(idGenerator, ticketRepository, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog());
     const createComment = new CreateComment(idGenerator, commentRepository);
     quotes = new MockEmailQuoteRepository();
 
@@ -160,6 +164,7 @@ describe('RouteInboundEmail', () => {
       description: 'desc',
       priority: TicketPriority.MEDIUM,
       status: TicketStatus.OPEN,
+      statusId: 'status-seeded',
       categoryId: 'cat-issue',
       workspaceId: 'ws-1',
       reporterId: 'u-existing',
@@ -229,6 +234,19 @@ describe('RouteInboundEmail', () => {
     expect(created!.firstName).toBe('newperson');
   });
 
+  it('gives a new sender the workspace\'s language once an admin picked it, English otherwise', async () => {
+    await service.execute(baseParsedEmail({ fromAddress: 'before@external.com' }));
+    const workspace = (await workspaceRepository.findById('ws-1'))!;
+    workspace.defaultLanguage = 'en-GB';
+    workspace.defaultLanguageChosen = true;
+    await workspaceRepository.update(workspace);
+    await service.execute(baseParsedEmail({ fromAddress: 'after@external.com' }));
+
+    const users = await userRepository.findAll();
+    expect(users.find((u) => u.email === 'before@external.com')!.language).toBe('en');
+    expect(users.find((u) => u.email === 'after@external.com')!.language).toBe('en-GB');
+  });
+
   it('should reject email sent to unknown mailbox address', async () => {
     const result = await service.execute(baseParsedEmail({
       toAddresses: ['unknown@other.com'],
@@ -294,6 +312,7 @@ describe('RouteInboundEmail', () => {
       description: 'desc',
       priority: TicketPriority.MEDIUM,
       status: TicketStatus.OPEN,
+      statusId: 'status-seeded',
       categoryId: 'cat-issue',
       workspaceId: 'ws-1',
       reporterId: 'u-existing',
@@ -311,5 +330,135 @@ describe('RouteInboundEmail', () => {
 
     const commentEvents = eventPublisher.events.filter((e) => e.event === 'comment.created');
     expect(commentEvents).toHaveLength(1);
+  });
+});
+
+describe('RouteInboundEmail with email rules', () => {
+  it('runs every matching rule on a new ticket and says which ones it applied', async () => {
+    const { EvaluateEmailRules } = await import('../../../../src/email-rule/domain/services/email-rule-evaluate');
+    const { EmailRule } = await import('../../../../src/email-rule/domain/entities/email-rule');
+    const idGenerator = new FakeIdGenerator();
+    const mailboxes = new MockMailboxRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const tickets = new MockTicketRepository();
+    const members = new MockWorkspaceMemberRepository();
+    mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+    const rule = (id: string, position: number, values: string[], actions: { type: any; value?: string }[]) => new EmailRule({
+      id, workspaceId: 'ws-1', name: id, position, isActive: true, stopProcessing: false, mailboxIds: [],
+      conditions: [{ allOf: [{ anyOf: [{ field: 'from' as any, operator: 'contains' as any, values }] }] }], actions,
+    });
+    const rules = [
+      rule('Automated', 0, ['noreply@'], [{ type: 'add-tags', value: 'tag-auto' }, { type: 'set-priority', value: 'low' }]),
+      rule('Contoso', 1, ['contoso.example'], [{ type: 'set-priority', value: 'high' }]),
+      rule('Other', 2, ['nobody.example'], [{ type: 'set-priority', value: 'critical' }]),
+    ];
+    const service = new RouteInboundEmail(
+      mailboxes, new MockUserRepository(), members, workspaces, tickets,
+      new CreateUser(idGenerator, new MockUserRepository(), new FakePasswordHasher()),
+      new AddWorkspaceMember(idGenerator, members),
+      new CreateTicket(idGenerator, tickets, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog()),
+      new CreateComment(idGenerator, new MockCommentRepository()),
+      new FakeEventPublisher(),
+      undefined,
+      new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
+    );
+
+    const result = await service.execute(baseParsedEmail({ fromAddress: 'noreply@contoso.example' }));
+
+    expect(result.appliedRules).toEqual([{ id: 'Automated', name: 'Automated' }, { id: 'Contoso', name: 'Contoso' }]);
+    const [ticket] = tickets.getAll();
+    expect(ticket.priority).toBe(TicketPriority.HIGH);
+    expect(ticket.tagIds).toEqual(['tag-auto']);
+  });
+
+  it('applies the new actions: a work status with nobody assigned waits in the queue, the ticket goes quiet, the team is told', async () => {
+    const { EvaluateEmailRules } = await import('../../../../src/email-rule/domain/services/email-rule-evaluate');
+    const { EmailRule } = await import('../../../../src/email-rule/domain/entities/email-rule');
+    const { ApplyEmailRuleEffects } = await import('../../../../src/email-inbound/domain/services/email-rule-effects-apply');
+    const { MockDepartmentMemberRepository } = await import('../../../mocks/mock-department.repository');
+    const { MockProjectRepository } = await import('../../../mocks/mock-project.repository');
+    const { MockTicketParticipantRepository } = await import('../../../mocks/mock-ticket-participant.repository');
+    const { WorkspaceRole } = await import('../../../../src/workspace/domain/enums/workspace-role.enum');
+    const idGenerator = new FakeIdGenerator();
+    const mailboxes = new MockMailboxRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const tickets = new MockTicketRepository();
+    const members = new MockWorkspaceMemberRepository();
+    mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+    members.seed(new WorkspaceMember({ id: 'wm-agent', workspaceId: 'ws-1', userId: 'agent-1', role: WorkspaceRole.AGENT }));
+    const catalog = fakeTicketStatusCatalog();
+    const inProgress = await catalog.defaultFor('ws-1', TicketStatus.IN_PROGRESS);
+    const rules = [new EmailRule({
+      id: 'abuse', workspaceId: 'ws-1', name: 'Abuse', position: 0, isActive: true, stopProcessing: false, mailboxIds: [],
+      conditions: [{ allOf: [{ anyOf: [{ field: 'subject' as any, operator: 'contains' as any, values: ['abuse'] }] }] }],
+      actions: [{ type: 'set-status' as any, value: inProgress.getId() }, { type: 'do-not-email' as any, value: 'ticket' }, { type: 'notify' as any, value: 'user:agent-1' }],
+    })];
+    const notices: any[] = [];
+    const service = new RouteInboundEmail(
+      mailboxes, new MockUserRepository(), members, workspaces, tickets,
+      new CreateUser(idGenerator, new MockUserRepository(), new FakePasswordHasher()),
+      new AddWorkspaceMember(idGenerator, members),
+      new CreateTicket(idGenerator, tickets, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), catalog),
+      new CreateComment(idGenerator, new MockCommentRepository()),
+      new FakeEventPublisher(),
+      undefined,
+      new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      new ApplyEmailRuleEffects(idGenerator, members, new MockDepartmentMemberRepository(), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), new MockTicketParticipantRepository(), { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } }),
+    );
+
+    const result = await service.execute(baseParsedEmail({ fromAddress: 'reporter@isp.example', subject: 'Abuse report' }));
+
+    const [ticket] = tickets.getAll();
+    expect(ticket.status).toBe(TicketStatus.OPEN);
+    expect(ticket.customerNotices).toEqual({ muted: 'all', setBy: { by: 'rule', label: 'Abuse', id: 'abuse', at: expect.any(String) } });
+    expect(notices.map((n) => n.kind)).toEqual(['email-rule-notice', 'email-rule-unassigned']);
+    expect(result.ruleEffects).toMatchObject({ notified: ['agent-1'], emailsStopped: { name: 'Abuse', scope: 'ticket' }, unassignedWork: { statusId: inProgress.getId() } });
+  });
+});
+
+describe('RouteInboundEmail: what the customer receives is copied from the mailbox when the ticket is created', () => {
+  const build = () => {
+    const mailboxes = new MockMailboxRepository();
+    const tickets = new MockTicketRepository();
+    const members = new MockWorkspaceMemberRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const ids = new FakeIdGenerator();
+    const users = new MockUserRepository();
+    const service = new RouteInboundEmail(
+      mailboxes, users, members, workspaces, tickets,
+      new CreateUser(ids, users, new FakePasswordHasher()),
+      new AddWorkspaceMember(ids, members),
+      new CreateTicket(ids, tickets, new EnsureTicketPortalAccess(ids, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog()),
+      new CreateComment(ids, new MockCommentRepository()),
+      new FakeEventPublisher(),
+    );
+    const mailbox = new Mailbox({ id: 'mb-abuse', address: 'abuse@company.com', workspaceId: 'ws-1', isActive: true, customerNotices: { muted: 'all' } });
+    mailboxes.seed(mailbox);
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+    return { service, tickets, mailbox };
+  };
+  const email = (subject: string, fromAddress: string) => baseParsedEmail({ toAddresses: ['abuse@company.com'], subject, fromAddress, mailboxId: 'mb-abuse' });
+
+  it('keeps an existing ticket silent after the mailbox changes, and a new ticket takes the new choice', async () => {
+    const { service, tickets, mailbox } = build();
+    const first = await service.execute(email('Spam run', 'robot@isp.example'));
+    const born = (await tickets.findById(first.ticketId!))!;
+    expect(born.customerNotices).toEqual({ muted: 'all', setBy: { by: 'mailbox', label: 'abuse@company.com', id: 'mb-abuse', at: expect.any(String) } });
+
+    mailbox.customerNotices = { muted: [] };
+
+    expect((await tickets.findById(first.ticketId!))!.customerNotices.muted).toBe('all');
+    const second = await service.execute(email('Real report', 'person@isp.example'));
+    expect((await tickets.findById(second.ticketId!))!.customerNotices).toEqual({ muted: [] });
+  });
+
+  it('copies a list of muted kinds', async () => {
+    const { service, tickets, mailbox } = build();
+    mailbox.customerNotices = { muted: [TicketCustomerNotice.RECEIVED] };
+    const result = await service.execute(email('Hello', 'person@isp.example'));
+    expect((await tickets.findById(result.ticketId!))!.customerNotices).toMatchObject({ muted: ['received'], setBy: { by: 'mailbox' } });
   });
 });

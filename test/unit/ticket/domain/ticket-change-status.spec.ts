@@ -4,6 +4,7 @@ import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
 
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 import { TicketDiscardReason } from '../../../../src/ticket/domain/enums/ticket-discard-reason.enum';
 import { DomainValidationError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 
@@ -18,6 +19,7 @@ describe('ChangeTicketStatus', () => {
       description: 'desc',
       priority: TicketPriority.MEDIUM,
       status: TicketStatus.PENDING,
+      statusId: 'status-seeded',
       categoryId: 'cat-bug',
       workspaceId: 'ws-1',
       reporterId: 'user-1',
@@ -34,7 +36,7 @@ describe('ChangeTicketStatus', () => {
 
   beforeEach(() => {
     repository = new MockTicketRepository();
-    service = new ChangeTicketStatus(repository);
+    service = new ChangeTicketStatus(repository, fakeTicketStatusCatalog());
   });
 
   it('should change status from pending to in-progress', async () => {

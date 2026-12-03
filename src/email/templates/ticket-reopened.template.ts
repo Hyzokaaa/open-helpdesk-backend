@@ -1,10 +1,13 @@
 import { t } from './i18n';
-import { emailLayout, ticketActionHtml } from './base.template';
+import { customSubject, dataTableHtml, emailLayout, formattedTextHtml, headlineHtml, noticeHtml, paragraphsHtml, strongHtml, ticketActionHtml, ticketFooter, ticketRows, workspaceBrand } from './base.template';
 import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
+import type { CustomEmailText } from '../../email-template/domain/email-template-render';
 
 interface Data {
   ticketName: string;
+  /** The ticket's reference (TK-000042); the first row of the data panel. */
+  ticketNumber?: string;
   /** Null when the reader cannot open the ticket (closed portal, no account): they reply by email */
   ticketUrl: string | null;
   workspaceName: string;
@@ -17,30 +20,43 @@ interface Data {
   team?: { reason: string; note: string; previousResolver: string | null };
   /** Whether a reply to this email reaches the ticket (a mailbox reads it). */
   canReply?: boolean;
+  /** The workspace's own wording (see email-template); a part left out keeps the app's text. */
+  custom?: CustomEmailText | null;
+  /** The workspace's footer lines (phone, website, hours), already HTML. */
+  footerExtra?: string[];
   lang: string;
 }
 
 export class TicketReopenedTemplate {
   subject(data: Data): string {
+    if (!data.team && data.custom?.subject) return singleLineText(customSubject(data.custom.subject, data.ticketNumber));
     const key = data.team ? 'ticketReopened.subject' : 'ticketReopened.subjectRequester';
     return singleLineText(`[${data.workspaceName}] ${t(key, data.lang)}: ${data.ticketName}`);
   }
 
   html(data: Data): string {
-    const name = `<strong>${escapeHtml(data.ticketName)}</strong>`;
+    const name = strongHtml(data.ticketName);
     const team = data.team;
+    const workspace = escapeHtml(data.workspaceName);
     const body = team
-      ? `<p style="color: #4b5563;">${t('ticketReopened.body', data.lang, { ticketName: name, name: escapeHtml(data.reopenedBy) })}</p>
-      ${team.previousResolver ? `<p style="color: #4b5563;">${t('ticketReopened.resolvedBy', data.lang, { name: escapeHtml(team.previousResolver) })}</p>` : ''}
-      <div style="margin: 16px 0; padding: 12px 16px; border-left: 3px solid #d97706; background-color: #fffbeb;">
-        <p style="margin: 0 0 6px; color: #92400e; font-weight: bold;">${escapeHtml(t(`reopenReason.${team.reason}`, data.lang))}</p>
-        <p style="margin: 0; color: #4b5563; white-space: pre-wrap;">${escapeHtml(team.note)}</p>
-      </div>`
-      : `<p style="color: #4b5563;">${t('ticketReopened.bodyRequester', data.lang, { ticketName: name })}</p>`;
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${t(team ? 'ticketReopened.title' : 'ticketReopened.titleRequester', data.lang)}</h2>
-      ${body}
-      ${ticketActionHtml(data.lang, data.ticketUrl, !!data.canReply)}`;
-    return emailLayout(data.lang, content, { replyMarker: data.canReply });
+      ? [
+        headlineHtml(t('ticketReopened.title', data.lang), t('ticketReopened.body', data.lang, { ticketName: name, name: escapeHtml(data.reopenedBy) })),
+        team.previousResolver ? paragraphsHtml(t('ticketReopened.resolvedBy', data.lang, { name: escapeHtml(team.previousResolver) })) : '',
+        // Why it was reopened, and the note on what is wrong, as written
+        noticeHtml(`<span style="white-space: pre-wrap;">${escapeHtml(team.note)}</span>`, { label: escapeHtml(t(`reopenReason.${team.reason}`, data.lang)) }),
+      ]
+      : [
+        headlineHtml(data.custom?.headlineHtml ?? t('ticketReopened.titleRequester', data.lang), data.custom?.bodyHtml ? undefined : t('ticketReopened.bodyRequester', data.lang, { ticketName: name })),
+        data.custom?.bodyHtml ? formattedTextHtml(data.custom.bodyHtml) : '',
+      ];
+    return emailLayout(data.lang, [
+      ...body,
+      dataTableHtml(ticketRows(data.lang, data.ticketNumber, data.ticketName)),
+      ticketActionHtml(data.lang, data.ticketUrl, !!data.canReply),
+    ], {
+      replyMarker: data.canReply,
+      brand: workspaceBrand(data.workspaceName),
+      footer: [...ticketFooter(data.lang, data.ticketNumber, team ? t('email.why.team', data.lang, { workspaceName: workspace }) : t('email.why.participant', data.lang)), ...(team ? [] : data.footerExtra ?? [])],
+    });
   }
 }

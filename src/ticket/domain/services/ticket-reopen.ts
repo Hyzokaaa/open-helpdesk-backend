@@ -4,15 +4,17 @@ import { TicketReopenReason } from '../enums/ticket-reopen-reason.enum';
 import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketRepository } from '../repositories/ticket.repository';
 import { TicketReopen } from '../ticket-reopen';
-import { isClosedStatus } from '../ticket-resolution';
 import { settleAssignment } from '../ticket-assignment-rule';
+import { isClosedStatus, isDoneStatus, isQueueStatus } from '../ticket-status-behaviour';
+import { applyStatus } from '../ticket-status-apply';
+import { TicketStatusCatalog, TicketStatusRequest } from '../../../ticket-status/domain/ticket-status-catalog';
+import { WorkspaceTicketStatus } from '../../../ticket-status/domain/entities/workspace-ticket-status';
 import { WorkspaceMemberRepository } from '../../../workspace/domain/repositories/workspace-member.repository';
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
+import { DEFAULT_REOPEN_WINDOW_DAYS, customerReplyReopens } from '../ticket-reopen-window';
 
 /** The team explains a reopen in at least this many characters, so "no" or "wrong" do not pass. */
 export const REOPEN_NOTE_MIN_LENGTH = 20;
-/** How long after it was resolved the requester can still reopen it from the portal. */
-export const REQUESTER_REOPEN_DAYS = 14;
 
 /** Where the team can send a reopened ticket: the queue, or back to somebody's work. */
 export const REOPEN_TARGETS: TicketStatus[] = [TicketStatus.OPEN, TicketStatus.PENDING, TicketStatus.IN_PROGRESS];
@@ -25,24 +27,30 @@ const TEAM_REASONS = [
   TicketReopenReason.OTHER,
 ];
 
-interface ReopenTicketProps {
+interface ReopenTicketProps extends TicketStatusRequest {
   ticketId: string;
   workspaceId: string;
   userId: string;
   /** The requester from the portal, instead of the team. */
   byRequester?: boolean;
+  /**
+   * The customer wrote to it by email: whoever wrote, the reply is the note. Like the requester,
+   * only within the workspace's window; past it the email opens a follow-up instead.
+   */
+  byCustomerReply?: boolean;
+  /** The workspace's window for the customer side, in days. */
+  windowDays?: number;
   reason: TicketReopenReason;
   note: string;
   /** Who takes it; left out, whoever had it (or resolved it). Only the team chooses. */
   assigneeId?: string | null;
-  /** Where it goes back to; left out, In progress. Only the team chooses. */
-  status?: TicketStatus;
   now?: Date;
 }
 
 export interface ReopenTicketResult {
   ticket: Ticket;
   previousStatus: TicketStatus;
+  previousStatusId: string;
   previousAssigneeId: string | null;
   reopen: TicketReopen;
 }
@@ -57,6 +65,7 @@ export class ReopenTicket {
   constructor(
     private readonly repository: TicketRepository,
     private readonly memberRepository: WorkspaceMemberRepository,
+    private readonly statuses: TicketStatusCatalog,
   ) {}
 
   async execute(props: ReopenTicketProps): Promise<ReopenTicketResult> {
@@ -66,13 +75,15 @@ export class ReopenTicket {
 
     const now = props.now ?? new Date();
     const note = props.note?.trim() ?? '';
-    if (props.byRequester) {
-      if (ticket.reporterId !== props.userId) throw new AccessDeniedError('Only the requester can reopen it from the portal');
-      if (ticket.status !== TicketStatus.RESOLVED || !ticket.resolvedAt) {
-        throw new DomainValidationError('Only resolved tickets can be reopened from the portal');
+    const byCustomer = props.byRequester || props.byCustomerReply;
+    if (byCustomer) {
+      if (props.byRequester && ticket.reporterId !== props.userId) throw new AccessDeniedError('Only the requester can reopen it from the portal');
+      if (!isDoneStatus(ticket.status) || !ticket.resolvedAt) {
+        throw new DomainValidationError('Only resolved tickets can be reopened by the customer');
       }
-      if (now.getTime() - ticket.resolvedAt.getTime() > REQUESTER_REOPEN_DAYS * 24 * 3600 * 1000) {
-        throw new DomainValidationError(`It was resolved more than ${REQUESTER_REOPEN_DAYS} days ago; open a new ticket`);
+      const windowDays = props.windowDays ?? DEFAULT_REOPEN_WINDOW_DAYS;
+      if (!customerReplyReopens(ticket, windowDays, now)) {
+        throw new DomainValidationError(`It was resolved more than ${windowDays} days ago; open a new ticket`);
       }
       if (!note) throw new DomainValidationError('Say what is still wrong');
     } else {
@@ -82,30 +93,33 @@ export class ReopenTicket {
       }
     }
 
-    const target = (!props.byRequester && props.status) || TicketStatus.IN_PROGRESS;
+    const chosen = await this.target(ticket.workspaceId, { ...props, byRequester: byCustomer });
+    const target = chosen.behaviour;
     if (!REOPEN_TARGETS.includes(target)) throw new DomainValidationError('A reopened ticket goes back to open, pending or in-progress');
 
     const previousStatus = ticket.status;
+    const previousStatusId = ticket.statusId;
     const previousAssigneeId = ticket.assigneeId;
     // Back to the queue takes nobody unless asked; back to work takes whoever had it
-    const wanted = !props.byRequester && props.assigneeId !== undefined
+    const wanted = !byCustomer && props.assigneeId !== undefined
       ? props.assigneeId
-      : target === TicketStatus.OPEN ? null : ticket.assigneeId ?? ticket.resolvedById;
+      : isQueueStatus(target) ? null : ticket.assigneeId ?? ticket.resolvedById;
     const assigneeId = wanted && (await this.isOnTeam(ticket.workspaceId, wanted)) ? wanted : null;
     // The queue is checked against who was asked for; work against who can take it
-    const status = settleAssignment(target, target === TicketStatus.OPEN ? wanted : assigneeId);
+    const status = settleAssignment(target, isQueueStatus(target) ? wanted : assigneeId);
 
     const reopen: TicketReopen = {
       byId: props.userId,
       at: now.toISOString(),
-      reason: props.byRequester ? TicketReopenReason.REQUESTER : props.reason,
+      reason: props.byRequester ? TicketReopenReason.REQUESTER : props.byCustomerReply ? TicketReopenReason.CUSTOMER_REPLY : props.reason,
       note,
       fromStatus: previousStatus as TicketReopen['fromStatus'],
       previousResolvedById: ticket.resolvedById,
       previousResolvedAt: ticket.resolvedAt ? ticket.resolvedAt.toISOString() : null,
     };
 
-    ticket.status = status;
+    // The status chosen, unless nobody can take it and it falls back to the queue
+    applyStatus(ticket, status === target ? chosen : await this.statuses.defaultFor(ticket.workspaceId, status));
     ticket.assigneeId = assigneeId;
     ticket.resolvedAt = null;
     ticket.resolvedById = null;
@@ -114,7 +128,13 @@ export class ReopenTicket {
     ticket.lastReopen = reopen;
 
     await this.repository.update(ticket);
-    return { ticket, previousStatus, previousAssigneeId, reopen };
+    return { ticket, previousStatus, previousStatusId, previousAssigneeId, reopen };
+  }
+
+  /** Where it goes back to (status or statusId); left out, In progress. Only the team chooses. */
+  async target(workspaceId: string, props: TicketStatusRequest & { byRequester?: boolean }): Promise<WorkspaceTicketStatus> {
+    if (props.byRequester || (!props.status && !props.statusId)) return this.statuses.defaultFor(workspaceId, TicketStatus.IN_PROGRESS);
+    return this.statuses.requested(workspaceId, { status: props.status, statusId: props.statusId });
   }
 
   private async isOnTeam(workspaceId: string, userId: string): Promise<boolean> {

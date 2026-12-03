@@ -20,8 +20,6 @@ export interface PreferencesResponse {
   inAppTicketUnassigned: boolean;
   inAppCommentCreated: boolean;
   inAppTransferRequest: boolean;
-  emailUpgradeAvailable: boolean;
-  inAppUpgradeAvailable: boolean;
   inAppInvitationExpired: boolean;
   inAppUnattendedReply: boolean;
   emailUnattendedReply: boolean;
@@ -54,8 +52,6 @@ const DEFAULTS: PreferencesResponse = {
   inAppTicketUnassigned: true,
   inAppCommentCreated: true,
   inAppTransferRequest: true,
-  emailUpgradeAvailable: true,
-  inAppUpgradeAvailable: true,
   inAppInvitationExpired: true,
   inAppUnattendedReply: true,
   emailUnattendedReply: true,
@@ -95,8 +91,6 @@ export class GetPreferencesQuery implements Query<Props, PreferencesResponse> {
       inAppTicketUnassigned: pref.inAppTicketUnassigned,
       inAppCommentCreated: pref.inAppCommentCreated,
       inAppTransferRequest: pref.inAppTransferRequest,
-      emailUpgradeAvailable: pref.emailUpgradeAvailable,
-      inAppUpgradeAvailable: pref.inAppUpgradeAvailable,
       inAppInvitationExpired: pref.inAppInvitationExpired,
       inAppUnattendedReply: pref.inAppUnattendedReply,
       emailUnattendedReply: pref.emailUnattendedReply,

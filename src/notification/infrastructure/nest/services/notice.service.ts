@@ -12,6 +12,9 @@ import { TypeOrmNotificationRepository } from '../../typeorm/repositories/typeor
 import { TypeOrmNotificationPreferenceRepository } from '../../typeorm/repositories/typeorm-notification-preference.repository';
 import { TypeOrmNoticePreferenceRepository } from '../../typeorm/repositories/typeorm-notice-preference.repository';
 import { NoticeCatalogProvider } from './notice-catalog.provider';
+import { TypeOrmWorkspaceEmailSenderRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-email-sender.repository';
+import { sendWorkspaceEmail } from '../../../../email/domain/resolve-email-sender';
+import { TypeOrmMailboxRepository } from '../../../../mailbox/infrastructure/typeorm/repositories/typeorm-mailbox.repository';
 
 /**
  * Sends notices that are not about a ticket (NoticeKind): what the core's listeners and an
@@ -31,6 +34,9 @@ export class NoticeService implements NoticeSender {
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     @Inject() private readonly events: NestEventPublisher,
     @Inject() private readonly frontendResolver: WorkspaceFrontendResolver,
+    @Inject() private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
+    /** Where a send through the mailbox the workspace sender is linked to notes how it went. */
+    @Inject() private readonly mailboxRepository: TypeOrmMailboxRepository,
   ) {}
 
   send(props: SendNoticeProps): Promise<SentNotice> {
@@ -46,6 +52,7 @@ export class NoticeService implements NoticeSender {
       this.auditLogRepository,
       this.events,
       (workspaceId) => (workspaceId ? this.frontendResolver.resolve(workspaceId) : Promise.resolve(this.frontendResolver.installation())),
+      async (workspaceId, params) => sendWorkspaceEmail(this.emailService, await this.emailSenderRepository.findByWorkspaceId(workspaceId), params, this.mailboxRepository),
     ).execute(props);
   }
 }

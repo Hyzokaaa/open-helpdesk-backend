@@ -1,6 +1,6 @@
-import { emailLayout } from './base.template';
+import { actionButtonHtml, emailLayout, headlineHtml, paragraphsHtml } from './base.template';
 import { t } from './i18n';
-import { escapeAttr, escapeHtml } from '../../shared/domain/sanitize-html';
+import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
 export type WorkspaceLifecycleKind = 'deleted' | 'reminder' | 'restored';
@@ -24,19 +24,17 @@ export class WorkspaceLifecycleTemplate {
   }
 
   html(data: Data): string {
-    const vars = { workspace: escapeHtml(data.workspaceName), date: escapeHtml(data.purgeDate ?? '') };
-    const restore = data.canRestore && data.kind !== 'restored'
-      ? `
-      <p>${t('workspaceLifecycle.restoreHint', data.lang, vars)}</p>
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${escapeAttr(data.restoreUrl)}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">${t('workspaceLifecycle.restoreButton', data.lang)}</a>
-      </div>`
-      : '';
-    const content = `
-      <h2 style="color: #111; margin-top: 0;">${t(`workspaceLifecycle.${data.kind}.title`, data.lang, vars)}</h2>
-      <p>${t(`workspaceLifecycle.${data.kind}.body`, data.lang, vars)}</p>
-      ${restore}
-    `;
-    return emailLayout(data.lang, content);
+    // The day it is erased stands out in bold dark red (danger), never by colour alone
+    const date = data.purgeDate ? `<strong style="color: #B91C1C; font-weight: bold;">${escapeHtml(data.purgeDate)}</strong>` : '';
+    const vars = { workspace: escapeHtml(data.workspaceName), date };
+    const canRestore = data.canRestore && data.kind !== 'restored';
+    return emailLayout(data.lang, [
+      headlineHtml(t(`workspaceLifecycle.${data.kind}.title`, data.lang, vars)),
+      paragraphsHtml(
+        t(`workspaceLifecycle.${data.kind}.body`, data.lang, vars),
+        canRestore ? t('workspaceLifecycle.restoreHint', data.lang, vars) : '',
+      ),
+      canRestore ? actionButtonHtml(data.restoreUrl, t('workspaceLifecycle.restoreButton', data.lang)) : '',
+    ], { footer: [t('email.why.admin', data.lang, { workspaceName: escapeHtml(data.workspaceName) })] });
   }
 }

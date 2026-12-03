@@ -1,4 +1,5 @@
 import { htmlToPlainText } from '../../../shared/domain/sanitize-plain-text';
+import { LocalizedName, nameIn } from '../../../shared/domain/localized-name';
 import { TicketRepository } from '../../../ticket/domain/repositories/ticket.repository';
 import { Ticket } from '../../../ticket/domain/entities/ticket';
 import { ticketReferenceOf } from '../../../ticket/domain/ticket-reference';
@@ -28,12 +29,21 @@ const HISTORICAL_AFTER_MS = 60 * 60 * 1000;
 
 const TEAM_ROLES = new Set<WorkspaceRole>([WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT]);
 
+/** Behaviours, and the names of the statuses when somebody named them (null: worded as the behaviour). */
+export interface StatusMove {
+  oldStatus: string;
+  newStatus: string;
+  /** Read in the room's language; null words the behaviour. */
+  oldStatusName?: LocalizedName | null;
+  newStatusName?: LocalizedName | null;
+}
+
 export type MatrixTicketChange =
   | { event: MatrixNoticeEvent.TICKET_CREATED }
   /** statusChange: the same assignment also moved the status. */
-  | { event: MatrixNoticeEvent.TICKET_ASSIGNED; assigneeId: string | null; statusChange?: { oldStatus: string; newStatus: string } }
+  | { event: MatrixNoticeEvent.TICKET_ASSIGNED; assigneeId: string | null; statusChange?: StatusMove }
   /** assigneeChange: the same status change also moved the assignee. */
-  | { event: MatrixNoticeEvent.STATUS_CHANGED; oldStatus: string; newStatus: string; reopened: boolean; actorId: string | null; assigneeChange?: { newAssigneeId: string | null } }
+  | ({ event: MatrixNoticeEvent.STATUS_CHANGED; reopened: boolean; actorId: string | null; assigneeChange?: { newAssigneeId: string | null } } & StatusMove)
   /** Any comment: told as a customer reply or a team comment depending on who wrote it. */
   | { event: MatrixNoticeEvent.CUSTOMER_REPLY; authorId: string; commentId: string; commentText: string }
   | { event: MatrixNoticeEvent.SLA_BREACHED; target: 'first-response' | 'resolution' };
@@ -154,12 +164,12 @@ export class NotifyMatrixRooms {
       case MatrixNoticeEvent.TICKET_ASSIGNED: {
         const assignee = props.assigneeId ? await this.userRepository.findById(props.assigneeId) : null;
         const headline = assignee ? matrixText(lang, 'assigned', { ref, name: nameOf(assignee) }) : matrixText(lang, 'unassigned', { ref });
-        const status = props.statusChange ? move(lang, props.statusChange.oldStatus, props.statusChange.newStatus) : null;
+        const status = props.statusChange ? move(lang, props.statusChange) : null;
         return { ...base, icon: '👤', headline: status ? `${headline} · ${status}` : headline };
       }
       case MatrixNoticeEvent.STATUS_CHANGED: {
         const actor = props.actorId ? await this.userRepository.findById(props.actorId) : null;
-        const status = move(lang, props.oldStatus, props.newStatus);
+        const status = move(lang, props);
         let headline = matrixText(lang, props.reopened ? 'reopened' : 'status', { ref, move: status });
         if (props.assigneeChange) {
           const assignee = props.assigneeChange.newAssigneeId ? await this.userRepository.findById(props.assigneeChange.newAssigneeId) : null;
@@ -215,8 +225,9 @@ function hears(room: MatrixRoom, change: Change, ticket: Ticket): boolean {
   }
 }
 
-function move(lang: string, from: string, to: string): string {
-  return matrixText(lang, 'move', { from: matrixText(lang, `status.${from}` as never), to: matrixText(lang, `status.${to}` as never) });
+function move(lang: string, change: StatusMove): string {
+  const status = (behaviour: string, name: LocalizedName | null | undefined) => (name ? nameIn(name, lang) : matrixText(lang, `status.${behaviour}` as never));
+  return matrixText(lang, 'move', { from: status(change.oldStatus, change.oldStatusName), to: status(change.newStatus, change.newStatusName) });
 }
 
 function nameOf(user: User): string {

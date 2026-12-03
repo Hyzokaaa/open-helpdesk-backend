@@ -6,6 +6,7 @@ interface Props {
   smtpPort: number;
   smtpUser: string;
   smtpPass: string;
+  smtpPassUnreadable?: boolean;
   smtpFrom: string;
   encryption?: string;
 }
@@ -26,6 +27,8 @@ export class SystemEmailSettings {
   smtpPort: number;
   smtpUser: string;
   smtpPass: string;
+  /** The saved password can no longer be read (the encryption key changed): it has to be entered again. */
+  smtpPassUnreadable: boolean;
   smtpFrom: string;
   encryption: string;
 
@@ -35,6 +38,7 @@ export class SystemEmailSettings {
     this.smtpPort = props.smtpPort;
     this.smtpUser = props.smtpUser;
     this.smtpPass = props.smtpPass;
+    this.smtpPassUnreadable = props.smtpPassUnreadable ?? false;
     this.smtpFrom = props.smtpFrom;
     this.encryption = props.encryption ?? 'tls';
   }

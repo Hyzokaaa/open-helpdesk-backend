@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { TicketPriority } from '../../../../ticket/domain/enums/ticket-priority.enum';
 import { TicketStatus } from '../../../../ticket/domain/enums/ticket-status.enum';
+import { SELECTABLE_STATUSES } from '../../../../ticket/domain/ticket-status-behaviour';
 import { TicketSource } from '../../../../ticket/domain/enums/ticket-source.enum';
 import { TicketDiscardReason } from '../../../../ticket/domain/enums/ticket-discard-reason.enum';
 import { WorkspaceRole } from '../../../../workspace/domain/enums/workspace-role.enum';
@@ -24,8 +25,14 @@ export class ApiTicketListItem {
   @ApiProperty({ enum: TicketPriority, enumName: 'TicketPriority' })
   priority!: TicketPriority;
 
-  @ApiProperty({ enum: TicketStatus, enumName: 'TicketStatus' })
+  @ApiProperty({ enum: SELECTABLE_STATUSES, enumName: 'TicketStatus', description: 'What its status does: `open` is the queue, `pending`, `in-progress` and `waiting` are somebody\'s work (`waiting` stops the SLA clock), `resolved` and `discarded` are closed.' })
   status!: TicketStatus;
+
+  @ApiProperty({ example: ULID, description: 'The workspace status the ticket is in (see `GET /ticket-statuses`); `status` is what it does.' })
+  statusId!: string;
+
+  @ApiProperty({ example: 'Waiting on customer', description: 'The name of that status as written: the one the workspace gave it, or for a built-in status the name it got in the workspace\'s language. Never translated per reader; GET /ticket-statuses gives its translations.' })
+  statusName!: string;
 
   @ApiProperty({ type: String, nullable: true })
   categoryId!: string | null;
@@ -39,7 +46,7 @@ export class ApiTicketListItem {
   @ApiProperty({ type: String, nullable: true })
   assigneeId!: string | null;
 
-  @ApiProperty({ example: 'TK-000042', description: 'Ticket reference, unique per workspace, in its format (sequential like TK-000042 or random like TK-7QX4M2K). Opaque: show it, do not parse it.' })
+  @ApiProperty({ example: 'TK-000042', description: 'Ticket reference, unique per workspace, in its format (sequential like TK-000042 or random like TK-7QX4M2K, with the reference of its organization after the prefix when the workspace adds it: TK-ACME-000042). Opaque: show it, do not parse it.' })
   ticketNumber!: string;
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
@@ -103,8 +110,14 @@ export class ApiTicketDetail {
   @ApiProperty({ enum: TicketPriority, enumName: 'TicketPriority' })
   priority!: TicketPriority;
 
-  @ApiProperty({ enum: TicketStatus, enumName: 'TicketStatus' })
+  @ApiProperty({ enum: SELECTABLE_STATUSES, enumName: 'TicketStatus', description: 'What its status does: `open` is the queue, `pending`, `in-progress` and `waiting` are somebody\'s work (`waiting` stops the SLA clock), `resolved` and `discarded` are closed.' })
   status!: TicketStatus;
+
+  @ApiProperty({ example: ULID, description: 'The workspace status the ticket is in (see `GET /ticket-statuses`); `status` is what it does.' })
+  statusId!: string;
+
+  @ApiProperty({ example: 'Waiting on customer', description: 'The name of that status as written: the one the workspace gave it, or for a built-in status the name it got in the workspace\'s language. Never translated per reader; GET /ticket-statuses gives its translations.' })
+  statusName!: string;
 
   @ApiProperty({ type: String, nullable: true })
   categoryId!: string | null;
@@ -172,6 +185,12 @@ export class ApiTicketDetail {
   @ApiProperty()
   resolutionBreached!: boolean;
 
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Since when the SLA clock is stopped, while the ticket is in a `waiting` status; null while it runs.' })
+  slaPausedAt!: string | null;
+
+  @ApiProperty({ example: 0, description: 'How long the SLA clock was stopped before, in seconds: the first response and resolution deadlines move this much later.' })
+  slaPausedSeconds!: number;
+
   @ApiProperty({ enum: ['full', 'readonly'], description: 'What the key creator may do with this ticket.' })
   accessLevel!: 'full' | 'readonly';
 
@@ -180,6 +199,16 @@ export class ApiTicketDetail {
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   descriptionEditedAt!: string | null;
+
+  @ApiProperty({
+    type: 'object',
+    description: 'Which emails the customer side of the ticket does not get. `muted` is `"all"` (nothing at all) or a list of `received`, `reply`, `status-changed`, `reopened`, `satisfaction-survey`; `setBy` says who decided it (`mailbox`, `rule`, `agent`, `import` or `automatic-sender`, with `label`, `id` and `at`; `automatic-sender` means the email that opened the ticket was written by a machine, such as an out-of-office reply, a bounce or a report from a robot, and its `label` says how that was told: `auto-submitted`, `precedence`, `x-autoreply`, `null-return-path` or `mail-system`), absent when nothing is muted.',
+    example: { muted: ['received'], setBy: { by: 'mailbox', label: 'abuse@example.com', id: ULID, at: '2026-11-28T10:15:00.000Z' } },
+  })
+  customerNotices!: { muted: string[] | 'all'; setBy?: { by: string; label?: string; id?: string; at: string } };
+
+  @ApiProperty({ description: 'Read-only, kept for older integrations: true when `customerNotices.muted` is `"all"`.' })
+  emailsDisabled!: boolean;
 }
 
 /** Mirrors CreateTicketResponse (create-ticket.command.ts). */
@@ -190,7 +219,7 @@ export class ApiCreatedTicket {
   @ApiProperty({ example: 'Cannot log in to the portal' })
   name!: string;
 
-  @ApiProperty({ enum: TicketStatus, enumName: 'TicketStatus', example: TicketStatus.OPEN })
+  @ApiProperty({ enum: SELECTABLE_STATUSES, enumName: 'TicketStatus', example: TicketStatus.OPEN })
   status!: TicketStatus;
 }
 
@@ -204,6 +233,9 @@ export class ApiReopenedTicket {
 
   @ApiProperty({ enum: [TicketStatus.OPEN, TicketStatus.PENDING, TicketStatus.IN_PROGRESS], description: 'The `status` asked for (`in-progress` when left out), with whoever had it; `open` (the queue) when asked for, or when nobody on the team can take it.' })
   status!: TicketStatus;
+
+  @ApiProperty({ example: ULID, description: 'The workspace status it went back to.' })
+  statusId!: string;
 
   @ApiProperty({ type: String, nullable: true, example: ULID })
   assigneeId!: string | null;
@@ -224,6 +256,39 @@ export class ApiUpdatedTicket {
 
   @ApiPropertyOptional({ type: String, nullable: true, description: 'Present when name, description, priority, category, tags or custom fields were sent.' })
   categoryId?: string | null;
+}
+
+/** A status of the workspace's tickets (GET /ticket-statuses). */
+export class ApiTicketStatus {
+  @ApiProperty({ example: ULID })
+  id!: string;
+
+  @ApiProperty({ example: 'Pending approval', description: "Its name as written, in the workspace's language for the built-in ones. The same name is in `statusName` on tickets and webhooks." })
+  name!: string;
+
+  @ApiProperty({
+    type: 'object', additionalProperties: { type: 'string' }, example: { en: 'Waiting on customer', es: 'Esperando al cliente' },
+    description: 'What it is called in other languages, by language code. A built-in status has one for each language the app is written in, until somebody renames it; one the workspace created has none and reads the same in every language.',
+  })
+  translations!: Record<string, string>;
+
+  @ApiProperty({ enum: SELECTABLE_STATUSES, enumName: 'TicketStatus', description: 'What a ticket in it does; it never changes. Every behaviour has at least one active status, and one default.' })
+  behaviour!: TicketStatus;
+
+  @ApiProperty({ example: 'purple', description: 'A palette token: red, yellow, green, blue, purple, pink, teal, orange or gray.' })
+  color!: string;
+
+  @ApiProperty({ example: 3, description: 'Its place in the workspace\'s order.' })
+  position!: number;
+
+  @ApiProperty({ description: 'The status a ticket takes when only the behaviour (`status`) is sent.' })
+  isDefault!: boolean;
+
+  @ApiProperty({ description: 'A deactivated status cannot be chosen; tickets in it keep it.' })
+  isActive!: boolean;
+
+  @ApiProperty({ description: 'One every workspace starts with: it can be renamed or deactivated, not deleted.' })
+  isBuiltIn!: boolean;
 }
 
 /** Mirrors CommentListItem (list-ticket-comments.query.ts) as the public API returns it, without author summaries. */
@@ -295,6 +360,38 @@ export class ApiMember {
 
   @ApiProperty({ enum: WorkspaceRole, enumName: 'WorkspaceRole' })
   role!: WorkspaceRole;
+}
+
+/** Mirrors OrganizationSummary (organization-summary.ts). */
+export class ApiOrganization {
+  @ApiProperty({ example: ULID })
+  id!: string;
+
+  @ApiProperty({ example: 'AVM Storage & Shipping Ltd' })
+  name!: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'AVM', description: 'Short code, unique in the workspace: 1 to 10 upper-case letters or digits. Null when the organization has none. Ticket references can carry it (TK-AVM-000042).' })
+  reference!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Storage and shipping customer' })
+  description!: string | null;
+
+  @ApiProperty({ type: [String], example: ['avm.example'], description: 'Email domains whose senders join the organization.' })
+  domains!: string[];
+}
+
+export class ApiOrganizationPage {
+  @ApiProperty({ type: [ApiOrganization] })
+  items!: ApiOrganization[];
+
+  @ApiProperty({ example: 12, description: 'Total matching organizations across all pages.' })
+  total!: number;
+
+  @ApiProperty({ example: 1 })
+  page!: number;
+
+  @ApiProperty({ example: 20 })
+  limit!: number;
 }
 
 class ApiExchangedUser {

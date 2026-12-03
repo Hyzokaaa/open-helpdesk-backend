@@ -5,6 +5,9 @@ import { TransferRequestStatus } from '../enums/transfer-request-status.enum';
 import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketRepository } from '../repositories/ticket.repository';
 import { TransferRequestRepository } from '../repositories/transfer-request.repository';
+import { isQueueStatus } from '../ticket-status-behaviour';
+import { applyStatus } from '../ticket-status-apply';
+import { TicketStatusCatalog } from '../../../ticket-status/domain/ticket-status-catalog';
 
 interface AcceptTransferRequestProps {
   requestId: string;
@@ -23,6 +26,7 @@ export class AcceptTransferRequest {
   constructor(
     private readonly transferRequestRepository: TransferRequestRepository,
     private readonly ticketRepository: TicketRepository,
+    private readonly statuses: TicketStatusCatalog,
   ) {}
 
   async execute(props: AcceptTransferRequestProps): Promise<AcceptResult> {
@@ -48,8 +52,8 @@ export class AcceptTransferRequest {
     }
 
     ticket.assigneeId = request.targetUserId;
-    if (ticket.status === TicketStatus.OPEN) {
-      ticket.status = TicketStatus.PENDING;
+    if (isQueueStatus(ticket.status)) {
+      applyStatus(ticket, await this.statuses.defaultFor(ticket.workspaceId, TicketStatus.PENDING));
     }
     await this.ticketRepository.update(ticket);
 

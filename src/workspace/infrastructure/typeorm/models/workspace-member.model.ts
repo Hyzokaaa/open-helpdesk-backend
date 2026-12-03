@@ -1,3 +1,4 @@
+import { EmailsDisabledReason } from '../../../domain/entities/workspace-member';
 import {
   Column,
   CreateDateColumn,
@@ -36,6 +37,23 @@ export class WorkspaceMemberModel {
 
   @Column({ type: 'varchar', nullable: true })
   organizationId!: string | null;
+
+  @Column({ default: false })
+  emailsDisabled!: boolean;
+
+  @Column({ type: 'jsonb', nullable: true, default: null })
+  emailsDisabledReason!: EmailsDisabledReason | null;
+
+  /** Suspended in this workspace: no access and no emails from it, until let back in. */
+  @Column({ default: false })
+  suspended!: boolean;
+
+  /** TicketCustomerNotice values this workspace does not email them. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  mutedCustomerNotices!: string[];
+
+  @Column({ type: 'text', nullable: true })
+  notes!: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

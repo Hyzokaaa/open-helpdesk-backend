@@ -2,13 +2,18 @@ import { UserRepository } from '../../../user/domain/repositories/user.repositor
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
 import { WorkspaceMemberRepository } from '../../../workspace/domain/repositories/workspace-member.repository';
 import { NoticeCatalog, isMandatory, isNoticeChannelOn } from '../notice-catalog';
-import { NOTICE_CHANNELS, NoticeChannel, NoticeKind, NoticeText } from '../notice-kind';
+import { NOTICE_CHANNELS, NoticeAudience, NoticeChannel, NoticeKind, NoticeText } from '../notice-kind';
 import { NoticePreferenceRepository } from '../repositories/notice-preference.repository';
 
 export interface NoticeSetting {
   key: string;
   label: NoticeText;
   description: NoticeText;
+  /** As an admin reads them on someone else's page, when they differ. */
+  labelOther?: NoticeText;
+  descriptionOther?: NoticeText;
+  /** Whom it is for: an installation's notice goes on Matrix only by the installation's bot. */
+  audience: NoticeAudience;
   channels: Record<NoticeChannel, { enabled: boolean; mandatory: boolean }>;
 }
 
@@ -42,6 +47,9 @@ export class FindNoticePreferences {
       key: kind.key,
       label: kind.label,
       description: kind.description,
+      ...(kind.labelOther ? { labelOther: kind.labelOther } : {}),
+      ...(kind.descriptionOther ? { descriptionOther: kind.descriptionOther } : {}),
+      audience: kind.audience,
       channels: Object.fromEntries(NOTICE_CHANNELS.map((channel) => [
         channel,
         { enabled: isNoticeChannelOn(kind, channel, chosen), mandatory: isMandatory(kind, channel) },

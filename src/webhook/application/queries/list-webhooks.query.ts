@@ -14,6 +14,8 @@ export interface WebhookListItem {
   url: string;
   events: string[];
   isActive: boolean;
+  /** Its secret was saved encrypted and the key changed: nothing is sent until it is created again. */
+  secretUnreadable: boolean;
   createdAt: Date | null;
 }
 
@@ -37,6 +39,7 @@ export class ListWebhooksQuery implements Query<Props, WebhookListItem[]> {
       url: w.url,
       events: w.events,
       isActive: w.isActive,
+      secretUnreadable: w.secretUnreadable,
       createdAt: w.createdAt,
     }));
   }

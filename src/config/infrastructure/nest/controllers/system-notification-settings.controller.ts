@@ -16,6 +16,7 @@ import { AuditLevel } from '../../../../audit-log/domain/enums/audit-level.enum'
 import { AccessDeniedError } from '../../../../shared/domain/errors';
 import { SystemNotificationSettings } from '../../../domain/entities/system-notification-settings';
 import { TypeOrmSystemNotificationSettingsRepository } from '../../typeorm/repositories/typeorm-system-notification-settings.repository';
+import { UpdateSystemNotificationSettingsRequest } from '../dto/update-system-notification-settings.request';
 
 @Controller('admin')
 export class SystemNotificationSettingsController {
@@ -34,48 +35,38 @@ export class SystemNotificationSettingsController {
     this.ensureAdmin(user);
     let settings = await this.repository.find();
     if (!settings) {
-      settings = new SystemNotificationSettings({
-        id: this.idGenerator.create(),
-        upgradeEnabled: true,
-        upgradeEmail: true,
-        upgradeInApp: true,
-        lastNotifiedVersion: null,
-      });
+      settings = SystemNotificationSettings.defaults(this.idGenerator.create());
       await this.repository.save(settings);
     }
     return {
       upgradeEnabled: settings.upgradeEnabled,
       upgradeEmail: settings.upgradeEmail,
       upgradeInApp: settings.upgradeInApp,
+      upgradeMatrix: settings.upgradeMatrix,
     };
   }
 
   @Put('notification-settings')
   async update(
-    @Body() body: { upgradeEnabled?: boolean; upgradeEmail?: boolean; upgradeInApp?: boolean },
+    @Body() body: UpdateSystemNotificationSettingsRequest,
     @CurrentUser() user: AuthUser,
   ) {
     this.ensureAdmin(user);
 
     let settings = await this.repository.find();
     if (!settings) {
-      settings = new SystemNotificationSettings({
-        id: this.idGenerator.create(),
-        upgradeEnabled: true,
-        upgradeEmail: true,
-        upgradeInApp: true,
-        lastNotifiedVersion: null,
-      });
+      settings = SystemNotificationSettings.defaults(this.idGenerator.create());
     }
 
-    const before = { upgradeEnabled: settings.upgradeEnabled, upgradeEmail: settings.upgradeEmail, upgradeInApp: settings.upgradeInApp };
+    const before = { upgradeEnabled: settings.upgradeEnabled, upgradeEmail: settings.upgradeEmail, upgradeInApp: settings.upgradeInApp, upgradeMatrix: settings.upgradeMatrix };
     if (body.upgradeEnabled !== undefined) settings.upgradeEnabled = body.upgradeEnabled;
     if (body.upgradeEmail !== undefined) settings.upgradeEmail = body.upgradeEmail;
     if (body.upgradeInApp !== undefined) settings.upgradeInApp = body.upgradeInApp;
+    if (body.upgradeMatrix !== undefined) settings.upgradeMatrix = body.upgradeMatrix;
 
     await this.repository.save(settings);
 
-    const after = { upgradeEnabled: settings.upgradeEnabled, upgradeEmail: settings.upgradeEmail, upgradeInApp: settings.upgradeInApp };
+    const after = { upgradeEnabled: settings.upgradeEnabled, upgradeEmail: settings.upgradeEmail, upgradeInApp: settings.upgradeInApp, upgradeMatrix: settings.upgradeMatrix };
     await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
       action: AuditAction.SYSTEM_NOTIFICATION_SETTINGS_UPDATED,
       entityType: 'system',

@@ -1,10 +1,12 @@
 import { t } from './i18n';
-import { emailLayout, buttonHtml } from './base.template';
+import { buttonHtml, dataTableHtml, EmailTone, emailLayout, headlineHtml, pillHtml, strongHtml, ticketFooter, ticketRows, workspaceBrand } from './base.template';
 import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
 interface CreatedData {
   ticketName: string;
+  /** The ticket's reference (TK-000042); the first row of the data panel. */
+  ticketNumber?: string;
   ticketUrl: string;
   requesterName: string;
   workspaceName: string;
@@ -13,11 +15,15 @@ interface CreatedData {
 
 interface ResolvedData {
   ticketName: string;
+  /** The ticket's reference (TK-000042); the first row of the data panel. */
+  ticketNumber?: string;
   ticketUrl: string;
   resolution: 'accepted' | 'rejected' | 'cancelled';
   workspaceName: string;
   lang: string;
 }
+
+const RESOLUTION_TONE: Record<ResolvedData['resolution'], EmailTone> = { accepted: 'success', rejected: 'danger', cancelled: 'neutral' };
 
 export class TransferRequestTemplate {
   createdSubject(data: CreatedData): string {
@@ -25,12 +31,15 @@ export class TransferRequestTemplate {
   }
 
   createdHtml(data: CreatedData): string {
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${t('transferRequest.title', data.lang)}</h2>
-      <p style="color: #4b5563;">${t('transferRequest.body', data.lang, { requesterName: `<strong>${escapeHtml(data.requesterName)}</strong>`, workspaceName: `<strong>${escapeHtml(data.workspaceName)}</strong>` })}</p>
-      <p style="color: #1f2937; font-weight: bold; font-size: 16px; margin: 20px 0;">${escapeHtml(data.ticketName)}</p>
-      ${buttonHtml(data.lang, data.ticketUrl)}`;
-    return emailLayout(data.lang, content);
+    const workspace = escapeHtml(data.workspaceName);
+    return emailLayout(data.lang, [
+      headlineHtml(t('transferRequest.title', data.lang), t('transferRequest.body', data.lang, { requesterName: strongHtml(data.requesterName), workspaceName: workspace })),
+      dataTableHtml(ticketRows(data.lang, data.ticketNumber, data.ticketName)),
+      buttonHtml(data.lang, data.ticketUrl),
+    ], {
+      brand: workspaceBrand(data.workspaceName),
+      footer: ticketFooter(data.lang, data.ticketNumber, t('email.why.team', data.lang, { workspaceName: workspace })),
+    });
   }
 
   resolvedSubject(data: ResolvedData): string {
@@ -38,10 +47,20 @@ export class TransferRequestTemplate {
   }
 
   resolvedHtml(data: ResolvedData): string {
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${t(`transferResolved.title.${data.resolution}`, data.lang)}</h2>
-      <p style="color: #4b5563;">${t(`transferResolved.body.${data.resolution}`, data.lang, { ticketName: `<strong>${escapeHtml(data.ticketName)}</strong>`, workspaceName: `<strong>${escapeHtml(data.workspaceName)}</strong>` })}</p>
-      ${buttonHtml(data.lang, data.ticketUrl)}`;
-    return emailLayout(data.lang, content);
+    const workspace = escapeHtml(data.workspaceName);
+    return emailLayout(data.lang, [
+      headlineHtml(
+        t(`transferResolved.title.${data.resolution}`, data.lang),
+        t(`transferResolved.body.${data.resolution}`, data.lang, { ticketName: strongHtml(data.ticketName), workspaceName: workspace }),
+      ),
+      dataTableHtml([
+        ...ticketRows(data.lang, data.ticketNumber, data.ticketName),
+        { label: t('email.fieldStatus', data.lang), value: pillHtml(t(`transferResolved.status.${data.resolution}`, data.lang), RESOLUTION_TONE[data.resolution]) },
+      ]),
+      buttonHtml(data.lang, data.ticketUrl),
+    ], {
+      brand: workspaceBrand(data.workspaceName),
+      footer: ticketFooter(data.lang, data.ticketNumber, t('email.why.team', data.lang, { workspaceName: workspace })),
+    });
   }
 }

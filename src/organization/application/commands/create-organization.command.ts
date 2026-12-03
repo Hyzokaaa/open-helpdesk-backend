@@ -7,6 +7,7 @@ interface Props {
   name: string;
   description: string | null;
   domains: string[];
+  reference: string | null;
   workspaceId: string;
   userId: string;
   isSystemAdmin: boolean;
@@ -17,6 +18,7 @@ export interface CreateOrganizationResponse {
   name: string;
   description: string | null;
   domains: string[];
+  reference: string | null;
 }
 
 export class CreateOrganizationCommand implements Command<Props, CreateOrganizationResponse> {
@@ -37,9 +39,10 @@ export class CreateOrganizationCommand implements Command<Props, CreateOrganizat
       name: props.name,
       description: props.description,
       domains: props.domains,
+      reference: props.reference,
       workspaceId: props.workspaceId,
     });
 
-    return { id: org.getId(), name: org.name, description: org.description, domains: org.domains };
+    return { id: org.getId(), name: org.name, description: org.description, domains: org.domains, reference: org.reference };
   }
 }

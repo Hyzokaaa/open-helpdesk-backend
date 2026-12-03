@@ -1,4 +1,5 @@
 import { NoticeText } from './notice-kind';
+import { LocalizedName } from '../../shared/domain/localized-name';
 
 /** What a personal Matrix notice tells; the Matrix module words it in each user's language. */
 export type MatrixPersonalNoticeKind =
@@ -21,8 +22,11 @@ export interface MatrixPersonalNotice {
   kind: MatrixPersonalNoticeKind;
   /** Who did it, when the notice names them (a comment's author, who asks for a transfer). */
   actorName?: string;
+  /** Behaviours, and the names of the statuses, read in each user's language (null: worded as the behaviour). */
   oldStatus?: string;
   newStatus?: string;
+  oldStatusName?: LocalizedName | null;
+  newStatusName?: LocalizedName | null;
 }
 
 /** The users whose preferences ask for it on Matrix; the Matrix module sends it to each one's direct chat. */

@@ -1,3 +1,6 @@
+import { DepartmentModule } from '../department/department.module';
+import { CustomFieldModule } from '../custom-field/custom-field.module';
+import { NoticeModule } from '../notification/notice.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SharedModule } from '../shared/shared.module';
@@ -17,7 +20,7 @@ import { ProcessedEmailModel } from './infrastructure/typeorm/models/processed-e
 import { ProcessedEmailRepository } from './infrastructure/typeorm/repositories/processed-email.repository';
 
 @Module({
-  imports: [SharedModule, AuditLogModule, MailboxModule, UserModule, WorkspaceModule, TicketModule, CommentModule, AttachmentModule, EmailRuleModule, OrganizationModule, ProjectModule, TypeOrmModule.forFeature([ProcessedEmailModel])],
+  imports: [SharedModule, AuditLogModule, MailboxModule, UserModule, WorkspaceModule, TicketModule, CommentModule, AttachmentModule, EmailRuleModule, OrganizationModule, ProjectModule, DepartmentModule, CustomFieldModule, NoticeModule, TypeOrmModule.forFeature([ProcessedEmailModel])],
   controllers: [MailboxImportController],
   providers: [ImapPollingService, ProcessedEmailRepository],
 })

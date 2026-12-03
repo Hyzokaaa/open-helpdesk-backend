@@ -3,6 +3,7 @@ import { StatusChangedEvent, TicketAssignedEvent } from '../../../email/domain/e
 import { Command } from '../../../shared/domain/command';
 import { TicketStatus } from '../../domain/enums/ticket-status.enum';
 import { PickupTicket } from '../../domain/services/ticket-pickup';
+import { TicketStatusRequest } from '../../../ticket-status/domain/ticket-status-catalog';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
 import { CreateAuditLogEntry } from '../../../audit-log/domain/services/audit-log-create';
@@ -10,11 +11,10 @@ import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 
-interface Props {
+interface Props extends TicketStatusRequest {
   ticketId: string;
   workspaceId: string;
   userId: string;
-  status?: TicketStatus;
   isSystemAdmin: boolean;
   workspaceName?: string;
   workspaceSlug?: string;
@@ -23,6 +23,7 @@ interface Props {
 export interface PickupTicketResponse {
   id: string;
   status: string;
+  statusId: string;
   assigneeId: string | null;
 }
 
@@ -42,11 +43,12 @@ export class PickupTicketCommand implements Command<Props, PickupTicketResponse>
       isSystemAdmin: props.isSystemAdmin,
     });
 
-    const ticket = await this.pickupTicket.execute({
+    const { ticket, previousStatusId } = await this.pickupTicket.execute({
       ticketId: props.ticketId,
       workspaceId: props.workspaceId,
       userId: props.userId,
       status: props.status,
+      statusId: props.statusId,
     });
 
     // A pickup is a status change and an assignment: it tells people, webhooks and open screens
@@ -56,6 +58,8 @@ export class PickupTicketCommand implements Command<Props, PickupTicketResponse>
       ticketName: ticket.name,
       oldStatus: TicketStatus.OPEN,
       newStatus: ticket.status,
+      oldStatusId: previousStatusId,
+      newStatusId: ticket.statusId,
       changedById: props.userId,
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName ?? '',
@@ -88,6 +92,6 @@ export class PickupTicketCommand implements Command<Props, PickupTicketResponse>
       metadata: { ticketName: ticket.name },
     });
 
-    return { id: ticket.getId(), status: ticket.status, assigneeId: ticket.assigneeId };
+    return { id: ticket.getId(), status: ticket.status, statusId: ticket.statusId, assigneeId: ticket.assigneeId };
   }
 }

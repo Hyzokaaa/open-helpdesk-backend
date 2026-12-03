@@ -1,6 +1,8 @@
 import { PaginatedResult } from '../../src/shared/domain/paginated-result';
 import { Ticket } from '../../src/ticket/domain/entities/ticket';
 import { TicketFilters, TicketRepository } from '../../src/ticket/domain/repositories/ticket.repository';
+import { CustomerNotices, followsMailbox } from '../../src/ticket/domain/customer-notices';
+import { isClosedStatus } from '../../src/ticket/domain/ticket-status-behaviour';
 
 export class MockTicketRepository implements TicketRepository {
   private tickets: Ticket[] = [];
@@ -40,6 +42,24 @@ export class MockTicketRepository implements TicketRepository {
     return this.tickets.filter(
       (t) => t.workspaceId === workspaceId && t.createdAt && t.createdAt >= since,
     ).length;
+  }
+
+  async setCustomerNoticesOfOpenByMailbox(workspaceId: string, mailboxId: string, notices: CustomerNotices): Promise<number> {
+    const open = this.openOf(workspaceId).filter((t) => t.mailboxId === mailboxId && followsMailbox(t.customerNotices));
+    for (const ticket of open) ticket.customerNotices = { ...notices };
+    return open.length;
+  }
+
+  async countOpenByMailbox(workspaceId: string): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    for (const ticket of this.openOf(workspaceId)) {
+      if (ticket.mailboxId && followsMailbox(ticket.customerNotices)) counts.set(ticket.mailboxId, (counts.get(ticket.mailboxId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  private openOf(workspaceId: string): Ticket[] {
+    return this.tickets.filter((t) => t.workspaceId === workspaceId && !t.deletedAt && !isClosedStatus(t.status));
   }
 
   getAll(): Ticket[] {

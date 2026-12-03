@@ -5,6 +5,7 @@ import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-prior
 
 import { AccessDeniedError } from '../../../../src/shared/domain/errors';
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 
 function makeTicket(overrides: Partial<{ assigneeId: string | null; reporterId: string }> = {}) {
   return new Ticket({
@@ -13,6 +14,7 @@ function makeTicket(overrides: Partial<{ assigneeId: string | null; reporterId: 
     description: '',
     priority: TicketPriority.MEDIUM,
     status: TicketStatus.IN_PROGRESS,
+    statusId: 'status-seeded',
     categoryId: 'cat-issue',
     workspaceId: 'ws-1',
     reporterId: overrides.reporterId ?? 'creator-1',
@@ -37,7 +39,7 @@ describe('TransferTicket', () => {
 
   beforeEach(() => {
     repository = new MockTicketRepository();
-    service = new TransferTicket(repository);
+    service = new TransferTicket(repository, fakeTicketStatusCatalog());
   });
 
   it('should transfer when user is the assignee', async () => {

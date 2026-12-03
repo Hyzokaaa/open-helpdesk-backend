@@ -3,6 +3,7 @@ import { TicketRepository } from '../../../ticket/domain/repositories/ticket.rep
 import { TicketParticipantRepository } from '../../../ticket/domain/repositories/ticket-participant.repository';
 import { CommentRepository } from '../../../comment/domain/repositories/comment.repository';
 import { ThreadIds } from '../../../email/domain/ticket-email-thread';
+import { subjectTicketReferences } from '../subject-ticket-references';
 
 interface FindRepliedTicketProps {
   thread: ThreadIds;
@@ -11,9 +12,6 @@ interface FindRepliedTicketProps {
   /** Who wrote the email, already resolved to a user. */
   senderId: string;
 }
-
-/** A reference as people write it in a subject: prefix, dash, counter or code (TK-000042, ACME-7QX4M2K). */
-const SUBJECT_REFERENCE = /\b([A-Z0-9]{1,10}-[A-Z0-9]{3,12})\b/gi;
 
 /**
  * The ticket an inbound email replies to, or null when it starts a new conversation.
@@ -46,8 +44,8 @@ export class FindRepliedTicket {
       }
     }
 
-    for (const [, reference] of props.subject.matchAll(SUBJECT_REFERENCE)) {
-      const ticket = await this.ticketRepository.findByReference(props.workspaceId, reference.toUpperCase());
+    for (const reference of subjectTicketReferences(props.subject)) {
+      const ticket = await this.ticketRepository.findByReference(props.workspaceId, reference);
       if (ticket && (await this.takesPart(ticket, props.senderId))) return ticket;
     }
     return null;

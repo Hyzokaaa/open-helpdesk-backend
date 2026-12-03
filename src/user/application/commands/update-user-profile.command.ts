@@ -9,6 +9,7 @@ interface Props {
   theme?: string;
   dateFormat?: string;
   timezone?: string;
+  ticketOpenMode?: unknown;
 }
 
 export interface UpdateUserProfileResponse {
@@ -18,6 +19,7 @@ export interface UpdateUserProfileResponse {
   theme: string;
   dateFormat: string;
   timezone: string;
+  ticketOpenMode: string | null;
 }
 
 export class UpdateUserProfileCommand implements Command<Props, UpdateUserProfileResponse> {
@@ -32,6 +34,7 @@ export class UpdateUserProfileCommand implements Command<Props, UpdateUserProfil
       theme: props.theme,
       dateFormat: props.dateFormat,
       timezone: props.timezone,
+      ticketOpenMode: props.ticketOpenMode,
     });
 
     return {
@@ -41,6 +44,7 @@ export class UpdateUserProfileCommand implements Command<Props, UpdateUserProfil
       theme: user.theme,
       dateFormat: user.dateFormat,
       timezone: user.timezone,
+      ticketOpenMode: user.ticketOpenMode,
     };
   }
 }

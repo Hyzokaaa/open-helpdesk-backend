@@ -10,6 +10,9 @@ export interface WorkspaceExportUser {
   isActive?: boolean;
   /** Source organization of the membership. Since 1.15. */
   organizationId?: string | null;
+  /** The workspace stopped emailing this member (a contact), and who did. Since 1.41. */
+  emailsDisabled?: boolean;
+  emailsDisabledReason?: { by: 'rule'; ruleId: string; ruleName: string } | { by: 'admin'; userId: string; userName: string } | null;
 }
 
 /**
@@ -41,6 +44,8 @@ export interface WorkspaceExportOrganization {
   description: string | null;
   notes: string | null;
   domains: string[];
+  /** Short code, unique in the workspace; null or absent when it has none. Since 1.41. */
+  reference?: string | null;
   createdAt: string;
   /** The logo image, null when the organization has none. Since 1.16. */
   logoFile?: WorkspaceExportFile | null;
@@ -71,6 +76,9 @@ export interface WorkspaceExportCategory {
   /** Identity across workspaces: the id this entity had where it was first created. Since 1.17. */
   originId?: string;
   name: string;
+  /** The language the name is written in, and what it is called in others. Since 1.41. */
+  nameLanguage?: string | null;
+  translations?: Record<string, string>;
   slug: string;
   color: string;
   createdAt: string;
@@ -144,8 +152,40 @@ export interface WorkspaceExportTicket {
     previousResolvedByEmail: string | null;
     previousResolvedAt: string | null;
   } | null;
+  /** Source id of its workspace status, resolved against `ticketStatuses`; absent before 1.41 (the behaviour's default applies). */
+  statusId?: string;
+  /** Since 1.41: the SLA clock stopped while the ticket waits, and how long it was stopped before. */
+  slaPausedAt?: string | null;
+  slaPausedSeconds?: number;
+  /**
+   * Since 1.41: which emails its customer side does not get (CustomerNotices). Absent in older
+   * files: nothing muted, unless `emailsDisabled` (a rule stopped them all) says otherwise.
+   */
+  customerNotices?: { muted: string[] | 'all'; setBy?: { by: string; label?: string; id?: string; at: string } };
+  /** Files made between 1.33 and 1.40 never carried it; kept only to read such a file if one has it. */
+  emailsDisabled?: boolean;
+  /** The address of its mailbox the opening email was sent to. Since 1.41. */
+  receivedAddress?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+/** A status of the workspace's tickets. Since 1.41. */
+export interface WorkspaceExportTicketStatus {
+  id: string;
+  /** What its tickets do (open, pending, in-progress, waiting, resolved, discarded); never changes. */
+  behaviour: string;
+  /** Null only in an older file, for a built-in status nobody renamed. */
+  name: string | null;
+  /** The language the name is written in, and what it is called in others: a built-in status nobody renamed has them. */
+  nameLanguage?: string | null;
+  translations?: Record<string, string>;
+  color: string;
+  position: number;
+  isDefault: boolean;
+  isActive: boolean;
+  /** One every workspace starts with: it maps onto the target's built-in status of its behaviour. */
+  isSystem: boolean;
 }
 
 export interface WorkspaceExportComment {
@@ -316,9 +356,27 @@ export interface WorkspaceExportMailbox {
   pollInterval: number | null;
   addressMode: string;
   acceptedAddresses: string[];
-  autoReply: boolean;
+  /** Before 1.41: false meant no confirmation to customers (read as `customerNotices: { muted: ['received'] }`). */
+  autoReply?: boolean;
+  /** Since 1.41: the template for the tickets it opens; absent, see autoReply. */
+  customerNotices?: { muted: string[] | 'all' };
+  /** Since 1.41: mail before this moment is never read; null reads everything. */
+  readFrom?: string | null;
   postProcessAction: string;
   postProcessFolder: string | null;
+  /** How replies to its tickets go out (MailboxSendMode). Since 1.41; absent means as the workspace. */
+  sendMode?: string;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpUser?: string | null;
+  /** Only in an export with credentials. */
+  smtpPass?: string | null;
+  smtpEncryption?: string | null;
+  fromName?: string | null;
+  /** Since 1.41: it saves a copy of what it sends in its Sent folder; absent means it does not. */
+  saveSentCopy?: boolean;
+  /** Since 1.41: the folder those copies go to; null or absent detects it. */
+  sentFolder?: string | null;
 }
 
 /** Since 1.18. Action values name source ids (department, category, tags, user, organization). */
@@ -329,7 +387,13 @@ export interface WorkspaceExportEmailRule {
   name: string;
   position: number;
   isActive: boolean;
-  conditions: { field: string; operator: string; value: string }[];
+  /**
+   * Since 1.41: condition sets (any set matches; within a set all lines; within a line any
+   * condition; within a condition any value). Older files have the flat list, all required.
+   */
+  conditions: { allOf: { anyOf: { field: string; operator: string; values: string[] }[] }[] }[] | { field: string; operator: string; value: string }[];
+  /** Since 1.41: when the rule matches, the rules below it do not run. Older files: true. */
+  stopProcessing?: boolean;
   actions: { type: string; value?: string }[];
   /** Origin ids of the mailboxes the rule is limited to; empty means every mailbox. */
   mailboxOriginIds: string[];
@@ -346,6 +410,11 @@ export interface WorkspaceExportEmailSender {
   encryption: string;
   fromName: string | null;
   fromEmail: string | null;
+  /**
+   * Since 1.41: the sender sends as this mailbox (its origin id), with that mailbox's server. The
+   * fields above are then a copy of that server, for an import that cannot link it.
+   */
+  mailboxOriginId?: string | null;
 }
 
 /** Since 1.18. The import always creates webhooks inactive. */
@@ -378,6 +447,29 @@ export interface WorkspaceExportTicketReference {
   style: string;
   prefix: string;
   secret: string | null;
+  /** Whether new tickets carry their organization's reference; absent means no. Since 1.41. */
+  includeOrganization?: boolean;
+}
+
+/** One language of one customer email, as the workspace or one of its addresses wrote it. Since 1.41. */
+export interface WorkspaceExportEmailTemplate {
+  kind: string;
+  lang: string;
+  /** Origin id of the address whose own text it is; null for the workspace's. */
+  mailboxOriginId: string | null;
+  subject: string | null;
+  headline: string | null;
+  body: string | null;
+  before: string | null;
+  after: string | null;
+}
+
+/** The wording of the workspace's customer emails and their footer. Since 1.41. */
+export interface WorkspaceExportEmailTemplates {
+  templates: WorkspaceExportEmailTemplate[];
+  footer: { phone: string | null; website: string | null; hours: Record<string, string> };
+  /** Origin ids of the addresses that use their own texts. */
+  mailboxOriginIdsWithOwnTemplates: string[];
 }
 
 export interface WorkspaceExportData {
@@ -425,6 +517,10 @@ export interface WorkspaceExportData {
   analytics: WorkspaceExportAnalytics | null;
   /** Null when the file predates 1.20 (the default format applies). */
   ticketReference: WorkspaceExportTicketReference | null;
+  /** Since 1.41; absent in older files, whose tickets take the behaviour's default status. */
+  ticketStatuses?: WorkspaceExportTicketStatus[];
+  /** Since 1.41; absent or null when the workspace wrote none of its emails and has no footer. */
+  emailTemplates?: WorkspaceExportEmailTemplates | null;
   /** True when the export carries passwords and secrets (mailboxes, email sender, webhooks). Since 1.18. */
   credentialsIncluded: boolean;
   /** Files the source storage no longer had when this export was made. Since 1.16. */

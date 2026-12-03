@@ -35,7 +35,7 @@ class InMemoryCommentEditRepository implements CommentEditRepository {
 
 function makeTicket(id: string, workspaceId: string) {
   return new Ticket({
-    id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING,
+    id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING, statusId: 'status-seeded',
     categoryId: 'cat', workspaceId, reporterId: 'reporter', assigneeId: null, ticketNumber: 1,
     tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
     createdAt: null, deletedAt: null,

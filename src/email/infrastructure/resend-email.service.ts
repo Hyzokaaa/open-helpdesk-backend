@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { outgoingHeaders } from '../domain/auto-submitted';
 import { ConfigService } from '@nestjs/config';
 import {
   EmailService,
@@ -45,7 +46,7 @@ export class ResendEmailService implements EmailService {
     let lastErrorCode: string | undefined;
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
       try {
-        const headers: Record<string, string> = {};
+        const headers: Record<string, string> = outgoingHeaders(params.headers);
         if (params.messageId) headers['Message-ID'] = params.messageId;
         if (params.inReplyTo) headers['In-Reply-To'] = params.inReplyTo;
         if (params.references) headers['References'] = params.references;

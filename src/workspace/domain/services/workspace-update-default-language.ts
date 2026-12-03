@@ -1,15 +1,19 @@
 import { DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
 import { WorkspaceRepository } from '../repositories/workspace.repository';
+import { APP_LANGUAGES } from '../../../shared/domain/app-languages';
 
-/** The languages emails are written in */
-export const EMAIL_LANGUAGES = ['en', 'es'] as const;
+/** The languages emails are written in: those of the app */
+export const EMAIL_LANGUAGES = APP_LANGUAGES;
 
 interface Props {
   workspaceId: string;
   language: string;
 }
 
-/** Sets the language of emails to people without an account yet, such as a new invitee. */
+/**
+ * Sets the workspace's default language, as picked by an admin: from now on it leads the portal,
+ * the sign-in page on its domain and new users too, besides invitations and Matrix rooms.
+ */
 export class UpdateWorkspaceDefaultLanguage {
   constructor(private readonly repository: WorkspaceRepository) {}
 
@@ -22,6 +26,7 @@ export class UpdateWorkspaceDefaultLanguage {
 
     const before = workspace.defaultLanguage;
     workspace.defaultLanguage = props.language;
+    workspace.defaultLanguageChosen = true;
     await this.repository.update(workspace);
     return { before, after: props.language };
   }

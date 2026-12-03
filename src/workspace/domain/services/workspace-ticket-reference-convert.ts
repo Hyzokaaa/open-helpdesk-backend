@@ -26,14 +26,17 @@ export class ConvertTicketReferences {
     const workspace = await this.workspaceRepository.findById(props.workspaceId);
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
 
-    if (normalizeName(props.confirmName) !== normalizeName(workspace.name)) {
-      throw new DomainValidationError('Type the name of the workspace to confirm');
-    }
+    ensureWorkspaceNameTyped(props.confirmName, workspace.name);
 
     const format = ticketReferenceFormatOf(await this.referenceRepository.findByWorkspaceId(props.workspaceId));
     const converted = await this.rewriter.rewriteAll(props.workspaceId, format);
     return { converted, format };
   }
+}
+
+/** A conversion is confirmed by typing the workspace's name, ignoring case and extra spaces. */
+export function ensureWorkspaceNameTyped(typed: string | null | undefined, name: string): void {
+  if (normalizeName(typed) !== normalizeName(name)) throw new DomainValidationError('Type the name of the workspace to confirm');
 }
 
 function normalizeName(name: string | null | undefined): string {

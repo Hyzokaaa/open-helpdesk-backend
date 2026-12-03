@@ -2,7 +2,7 @@ import { IdGenerator } from '../../../shared/domain/id-generator';
 import { NotificationPreference } from '../entities/notification-preference';
 import { NotificationPreferenceRepository } from '../repositories/notification-preference.repository';
 
-interface UpdatePreferenceProps {
+export interface UpdatePreferenceProps {
   userId: string;
   emailEnabled?: boolean;
   inAppEnabled?: boolean;
@@ -18,8 +18,6 @@ interface UpdatePreferenceProps {
   inAppTicketUnassigned?: boolean;
   inAppCommentCreated?: boolean;
   inAppTransferRequest?: boolean;
-  emailUpgradeAvailable?: boolean;
-  inAppUpgradeAvailable?: boolean;
   inAppInvitationExpired?: boolean;
   inAppUnattendedReply?: boolean;
   emailUnattendedReply?: boolean;
@@ -64,8 +62,6 @@ export class UpdateNotificationPreference {
         inAppTicketUnassigned: true,
         inAppCommentCreated: true,
         inAppTransferRequest: true,
-        emailUpgradeAvailable: true,
-        inAppUpgradeAvailable: true,
         inAppInvitationExpired: true,
         inAppUnattendedReply: true,
         emailUnattendedReply: true,
@@ -98,8 +94,6 @@ export class UpdateNotificationPreference {
     if (props.inAppTicketUnassigned !== undefined) pref.inAppTicketUnassigned = props.inAppTicketUnassigned;
     if (props.inAppCommentCreated !== undefined) pref.inAppCommentCreated = props.inAppCommentCreated;
     if (props.inAppTransferRequest !== undefined) pref.inAppTransferRequest = props.inAppTransferRequest;
-    if (props.emailUpgradeAvailable !== undefined) pref.emailUpgradeAvailable = props.emailUpgradeAvailable;
-    if (props.inAppUpgradeAvailable !== undefined) pref.inAppUpgradeAvailable = props.inAppUpgradeAvailable;
     if (props.inAppInvitationExpired !== undefined) pref.inAppInvitationExpired = props.inAppInvitationExpired;
     if (props.inAppUnattendedReply !== undefined) pref.inAppUnattendedReply = props.inAppUnattendedReply;
     if (props.emailUnattendedReply !== undefined) pref.emailUnattendedReply = props.emailUnattendedReply;

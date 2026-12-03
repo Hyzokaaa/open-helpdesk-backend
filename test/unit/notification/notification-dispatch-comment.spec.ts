@@ -20,7 +20,7 @@ const prefs = (userId: string, overrides: Partial<ConstructorParameters<typeof N
   id: `pref-${userId}`, userId, emailEnabled: true, inAppEnabled: true,
   emailTicketCreated: true, emailTicketAssigned: true, emailStatusChanged: true, emailCommentCreated: true, emailCsatSurvey: true, emailTransferRequest: true,
   inAppTicketCreated: true, inAppTicketAssigned: true, inAppStatusChanged: true, inAppTicketUnassigned: true, inAppCommentCreated: true, inAppTransferRequest: true,
-  emailUpgradeAvailable: true, inAppUpgradeAvailable: true, bellUnreadOnly: false, ...overrides,
+  bellUnreadOnly: false, ...overrides,
 });
 
 describe('Telling of a new comment with mentions', () => {

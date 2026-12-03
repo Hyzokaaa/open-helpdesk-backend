@@ -10,7 +10,7 @@ describe('MatrixNoticeService', () => {
   const service = (findByWorkspaceId: (id: string) => Promise<unknown[]>) => {
     const rooms = { findByWorkspaceId: jest.fn(findByWorkspaceId) };
     const none = {} as any;
-    const instance = new MatrixNoticeService(none, none, none, none, rooms as any, none, none, none, none, none, none, none, none, none, none);
+    const instance = new MatrixNoticeService(none, none, none, none, rooms as any, none, none, none, none, none, none, none, none, none, none, none);
     return { instance, rooms };
   };
 

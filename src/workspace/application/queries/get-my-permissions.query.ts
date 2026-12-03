@@ -28,7 +28,7 @@ export class GetMyPermissionsQuery implements Query<Props, MyPermissionsResponse
     if (props.isSystemAdmin) {
       return { permissions: getPermissionsForRole(WorkspaceRole.ADMIN), role };
     }
-    if (!member) return { permissions: [], role };
+    if (!member || member.suspended) return { permissions: [], role };
     return { permissions: getPermissionsForRole(member.role), role };
   }
 }

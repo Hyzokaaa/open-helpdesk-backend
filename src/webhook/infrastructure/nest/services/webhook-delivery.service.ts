@@ -5,10 +5,20 @@ import { TypeOrmWebhookRepository } from '../../typeorm/repositories/typeorm-web
 import { webhookUrlHost } from '../../../domain/webhook-url-host';
 import { privateNetworkUrlsAllowed } from '../../../../shared/infrastructure/private-network';
 import { publicHttpRequest } from '../../../../shared/infrastructure/public-http-request';
+import { TypeOrmWorkspaceTicketStatusRepository } from '../../../../ticket-status/infrastructure/typeorm/repositories/typeorm-workspace-ticket-status.repository';
+import { publicStatusName } from '../../../../ticket-status/domain/ticket-status-public-name';
 
 interface BaseEvent {
   workspaceId: string;
   [key: string]: unknown;
+}
+
+/** A change between two workspace statuses: behaviours and ids. */
+interface StatusMove {
+  oldStatus: string;
+  newStatus: string;
+  oldStatusId?: string;
+  newStatusId?: string;
 }
 
 @Injectable()
@@ -20,6 +30,7 @@ export class WebhookDeliveryService {
 
   constructor(
     private readonly webhookRepository: TypeOrmWebhookRepository,
+    private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
   ) {}
 
   @OnEvent('ticket.created')
@@ -28,15 +39,27 @@ export class WebhookDeliveryService {
   }
 
   @OnEvent('ticket.statusChanged')
-  async onTicketStatusChanged(event: BaseEvent & { quiet?: boolean; assigneeChange?: unknown }): Promise<void> {
+  async onTicketStatusChanged(event: BaseEvent & StatusMove & { quiet?: boolean; assigneeChange?: unknown; formerStatusName?: string }): Promise<void> {
     // quiet and assigneeChange only steer our own notifications; they are not part of the webhook payload
-    const { quiet: _quiet, assigneeChange: _assigneeChange, ...data } = event;
-    await this.deliver('ticket.statusChanged', data);
+    const { quiet: _quiet, assigneeChange: _assigneeChange, formerStatusName, ...data } = event;
+    const names = await this.statusNames(event);
+    // The status it left was deleted along the change: its name came with the event
+    if (formerStatusName) names.oldStatusName = formerStatusName;
+    await this.deliver('ticket.statusChanged', { ...data, ...names });
   }
 
   @OnEvent('ticket.reopened')
-  async onTicketReopened(event: BaseEvent): Promise<void> {
-    await this.deliver('ticket.reopened', event);
+  async onTicketReopened(event: BaseEvent & StatusMove): Promise<void> {
+    await this.deliver('ticket.reopened', { ...event, ...(await this.statusNames(event)) });
+  }
+
+  /** The names of the statuses a ticket moved between, as the API gives them (never translated). */
+  private async statusNames(event: StatusMove): Promise<{ oldStatusName: string; newStatusName: string }> {
+    const name = async (id: string | undefined, behaviour: string) => {
+      const status = id ? await this.ticketStatusRepository.findById(id) : null;
+      return publicStatusName(status ?? { name: null, behaviour });
+    };
+    return { oldStatusName: await name(event.oldStatusId, event.oldStatus), newStatusName: await name(event.newStatusId, event.newStatus) };
   }
 
   @OnEvent('ticket.assigned')
@@ -69,6 +92,10 @@ export class WebhookDeliveryService {
       );
 
       for (const webhook of webhooks) {
+        if (webhook.secretUnreadable) {
+          this.logger.warn(`Webhook ${webhook.getId()} skipped: its signing secret can no longer be read (the encryption key changed); create it again`);
+          continue;
+        }
         this.sendWebhook(webhook.url, webhook.secret, eventType, data).catch((err) => {
           // Only the host: some URLs carry their secret in the path (Slack, Discord)
           this.logger.warn(`Webhook delivery failed for ${webhook.getId()} to ${webhookUrlHost(webhook.url)}: ${err.message}`);

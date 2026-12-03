@@ -8,6 +8,7 @@ import { CommentModule } from '../comment/comment.module';
 import { UserModule } from '../user/user.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { CustomFieldModule } from '../custom-field/custom-field.module';
+import { OrganizationModule } from '../organization/organization.module';
 import { ApiController } from './infrastructure/nest/controllers/api.controller';
 
 @Module({
@@ -21,6 +22,7 @@ import { ApiController } from './infrastructure/nest/controllers/api.controller'
     CustomFieldModule,
     ProjectModule,
     TagModule,
+    OrganizationModule,
   ],
   controllers: [ApiController],
 })

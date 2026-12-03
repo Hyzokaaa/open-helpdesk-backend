@@ -3,11 +3,13 @@ import {
   CreateDateColumn,
   Entity,
   JoinColumn,
+  ManyToOne,
   OneToOne,
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { WorkspaceModel } from './workspace.model';
+import { MailboxModel } from '../../../../mailbox/infrastructure/typeorm/models/mailbox.model';
 
 @Entity('workspace_email_senders')
 export class WorkspaceEmailSenderModel {
@@ -44,6 +46,17 @@ export class WorkspaceEmailSenderModel {
 
   @Column({ type: 'varchar', nullable: true })
   fromEmail!: string | null;
+
+  /**
+   * The workspace mailbox it sends as (with that mailbox's server); null: the server above. Deleting
+   * the mailbox turns the sender into a copy of its server first (DeleteMailbox); SET NULL only
+   * keeps the row should a mailbox go some other way.
+   */
+  @ManyToOne(() => MailboxModel, { nullable: true, onDelete: 'SET NULL' })
+  mailbox!: MailboxModel | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  mailboxId!: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

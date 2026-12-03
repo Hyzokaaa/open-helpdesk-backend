@@ -4,6 +4,7 @@ import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-prior
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
 import { FakeIdGenerator } from '../../../mocks/fake-id-generator';
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 import { MockTicketPortalAccessRepository } from '../../../mocks/mock-ticket-portal-access.repository';
 import { EnsureTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-ensure';
 
@@ -17,7 +18,7 @@ describe('CreateTicket', () => {
     repository = new MockTicketRepository();
     idGenerator = new FakeIdGenerator();
     accesses = new MockTicketPortalAccessRepository();
-    service = new CreateTicket(idGenerator, repository, new EnsureTicketPortalAccess(idGenerator, accesses));
+    service = new CreateTicket(idGenerator, repository, new EnsureTicketPortalAccess(idGenerator, accesses), fakeTicketStatusCatalog());
   });
 
   it('should create a ticket with open status', async () => {

@@ -8,6 +8,7 @@ import { AccountModule } from '../account/account.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { MailboxModule } from '../mailbox/mailbox.module';
 import { ProjectModule } from '../project/project.module';
+import { TicketStatusModule } from '../ticket-status/ticket-status.module';
 import { WorkspaceModel } from './infrastructure/typeorm/models/workspace.model';
 import { WorkspaceMemberModel } from './infrastructure/typeorm/models/workspace-member.model';
 import { WorkspaceInvitationModel } from './infrastructure/typeorm/models/workspace-invitation.model';
@@ -34,6 +35,7 @@ import { CustomDomainCheckScheduler } from './infrastructure/nest/services/custo
 import { InvitationExpiryScheduler } from './infrastructure/nest/services/invitation-expiry.scheduler';
 import { NotificationModule } from '../notification/notification.module';
 import { WorkspaceTicketReferenceModel } from './infrastructure/typeorm/models/workspace-ticket-reference.model';
+import { AdminUserController } from './infrastructure/nest/controllers/admin-user.controller';
 import { TypeOrmWorkspaceTicketReferenceRepository } from './infrastructure/typeorm/repositories/typeorm-workspace-ticket-reference.repository';
 
 @Module({
@@ -45,9 +47,10 @@ import { TypeOrmWorkspaceTicketReferenceRepository } from './infrastructure/type
     NotificationModule,
     MailboxModule,
     forwardRef(() => ProjectModule),
+    TicketStatusModule,
     TypeOrmModule.forFeature([WorkspaceModel, WorkspaceMemberModel, WorkspaceInvitationModel, WorkspaceEmailSenderModel, WorkspaceCreationSettingsModel, WorkspaceImportLinkModel, WorkspaceAnalyticsSettingsModel, WorkspaceTicketReferenceModel]),
   ],
-  controllers: [WorkspaceController, WorkspaceInvitationController, WorkspaceImportController, InvitationPublicController, DomainCheckController, WorkspaceCreationSettingsController, WorkspaceAnalyticsController],
+  controllers: [AdminUserController, WorkspaceController, WorkspaceInvitationController, WorkspaceImportController, InvitationPublicController, DomainCheckController, WorkspaceCreationSettingsController, WorkspaceAnalyticsController],
   providers: [NodeMailDnsLookup, TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, WorkspacePurgeScheduler, CustomDomainCheckScheduler, InvitationExpiryScheduler, TypeOrmWorkspaceTicketReferenceRepository],
   exports: [TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, TypeOrmWorkspaceTicketReferenceRepository],
 })

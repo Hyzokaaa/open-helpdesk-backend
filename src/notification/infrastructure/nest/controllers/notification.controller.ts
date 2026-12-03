@@ -1,3 +1,4 @@
+import { workspaceSlugsOf } from '../../../domain/notification-scope';
 import {
   Body,
   Controller,
@@ -41,9 +42,11 @@ export class NotificationController {
   list(
     @CurrentUser() user: AuthUser,
     @Query('unreadOnly') unreadOnly: string,
+    @Query('before') before?: string,
+    @Query('workspaces') workspaces?: string,
   ) {
     const query = new ListNotificationsQuery(this.notificationRepository, this.noticeCatalog.catalog);
-    return query.execute({ userId: user.userId, unreadOnly: unreadOnly === 'true' });
+    return query.execute({ userId: user.userId, unreadOnly: unreadOnly === 'true', before, workspaceSlugs: workspaceSlugsOf(workspaces) });
   }
 
   @Patch(':id/read')
@@ -55,9 +58,18 @@ export class NotificationController {
     return { success: true };
   }
 
+  @Patch(':id/unread')
+  async markAsUnread(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    await this.notificationRepository.markAsUnread(id, user.userId);
+    return { success: true };
+  }
+
   @Patch('read-all')
-  async markAllAsRead(@CurrentUser() user: AuthUser) {
-    await this.notificationRepository.markAllAsRead(user.userId);
+  async markAllAsRead(@CurrentUser() user: AuthUser, @Query('workspaces') workspaces?: string) {
+    await this.notificationRepository.markAllAsRead(user.userId, workspaceSlugsOf(workspaces));
     return { success: true };
   }
 

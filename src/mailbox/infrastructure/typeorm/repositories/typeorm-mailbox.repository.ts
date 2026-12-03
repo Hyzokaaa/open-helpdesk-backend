@@ -1,16 +1,21 @@
+import { MailboxSendMode } from '../../../domain/enums/mailbox-send-mode.enum';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Mailbox } from '../../../domain/entities/mailbox';
-import { MailboxRepository } from '../../../domain/repositories/mailbox.repository';
+import { MailboxRepository, MailboxSyncState } from '../../../domain/repositories/mailbox.repository';
 import { MailboxType } from '../../../domain/enums/mailbox-type.enum';
 import { MailboxModel } from '../models/mailbox.model';
+import { EnvSecretCipher } from '../../../../shared/infrastructure/aes-secret-cipher';
+import { readStoredSecret, writeStoredSecret } from '../../../../shared/domain/stored-secret';
+import { cleanCustomerNotices } from '../../../../ticket/domain/customer-notices';
 
 @Injectable()
 export class TypeOrmMailboxRepository implements MailboxRepository {
   constructor(
     @InjectRepository(MailboxModel)
     private readonly repository: Repository<MailboxModel>,
+    private readonly cipher: EnvSecretCipher,
   ) {}
 
   async create(mailbox: Mailbox): Promise<void> {
@@ -50,9 +55,16 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
     await this.repository.save(model);
   }
 
-  async findSystemMailbox(): Promise<Mailbox | null> {
-    const model = await this.repository.findOne({ where: { workspaceId: IsNull() } });
-    return model ? this.toDomain(model) : null;
+  async updateSyncState(id: string, state: MailboxSyncState): Promise<void> {
+    await this.repository.update(id, state);
+  }
+
+  async updateSendState(id: string, state: { lastSendError: string | null; lastSendErrorAt: Date | null }): Promise<void> {
+    await this.repository.update(id, state);
+  }
+
+  async updateSentCopyState(id: string, state: { lastSentCopyError: string | null; lastSentCopyErrorAt: Date | null }): Promise<void> {
+    await this.repository.update(id, state);
   }
 
   async delete(id: string): Promise<void> {
@@ -60,6 +72,8 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
   }
 
   private toDomain(model: MailboxModel): Mailbox {
+    const imapPass = readStoredSecret(this.cipher, model.imapPass);
+    const smtpPass = readStoredSecret(this.cipher, model.smtpPass);
     return new Mailbox({
       id: model.id,
       address: model.address,
@@ -69,7 +83,8 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
       imapHost: model.imapHost,
       imapPort: model.imapPort,
       imapUser: model.imapUser,
-      imapPass: model.imapPass,
+      imapPass: imapPass.value,
+      imapPassUnreadable: imapPass.unreadable,
       imapTls: model.imapTls,
       encryption: model.encryption,
       imapFolder: model.imapFolder,
@@ -79,9 +94,28 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
       lastError: model.lastError,
       addressMode: model.addressMode,
       acceptedAddresses: model.acceptedAddresses,
-      autoReply: model.autoReply,
+      // A template: only what is muted, never who set it
+      customerNotices: { muted: cleanCustomerNotices(model.customerNotices).muted },
+      readFrom: model.readFrom ?? null,
+      pausedAt: model.pausedAt ?? null,
       postProcessAction: model.postProcessAction,
       postProcessFolder: model.postProcessFolder,
+      sendMode: (model.sendMode as MailboxSendMode) ?? MailboxSendMode.WORKSPACE,
+      smtpHost: model.smtpHost,
+      smtpPort: model.smtpPort,
+      smtpUser: model.smtpUser,
+      smtpPass: smtpPass.value,
+      smtpPassUnreadable: smtpPass.unreadable,
+      smtpEncryption: model.smtpEncryption,
+      fromName: model.fromName,
+      lastSendError: model.lastSendError,
+      lastSendErrorAt: model.lastSendErrorAt,
+      catchAllRemoved: model.catchAllRemoved ?? false,
+      replyFromAlias: model.replyFromAlias ?? true,
+      saveSentCopy: model.saveSentCopy ?? false,
+      sentFolder: model.sentFolder ?? null,
+      lastSentCopyError: model.lastSentCopyError ?? null,
+      lastSentCopyErrorAt: model.lastSentCopyErrorAt ?? null,
     });
   }
 
@@ -95,7 +129,8 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
     model.imapHost = mailbox.imapHost;
     model.imapPort = mailbox.imapPort;
     model.imapUser = mailbox.imapUser;
-    model.imapPass = mailbox.imapPass;
+    // An unreadable password nobody replaced stays as it was saved, in case the old key comes back
+    if (!(mailbox.imapPassUnreadable && !mailbox.imapPass)) model.imapPass = writeStoredSecret(this.cipher, mailbox.imapPass);
     model.imapTls = mailbox.imapTls;
     model.encryption = mailbox.encryption;
     model.imapFolder = mailbox.imapFolder;
@@ -105,9 +140,26 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
     model.lastError = mailbox.lastError;
     model.addressMode = mailbox.addressMode;
     model.acceptedAddresses = mailbox.acceptedAddresses;
-    model.autoReply = mailbox.autoReply;
+    model.customerNotices = { muted: mailbox.customerNotices.muted };
+    model.readFrom = mailbox.readFrom;
+    model.pausedAt = mailbox.pausedAt;
     model.postProcessAction = mailbox.postProcessAction;
     model.postProcessFolder = mailbox.postProcessFolder;
+    model.sendMode = mailbox.sendMode;
+    model.smtpHost = mailbox.smtpHost;
+    model.smtpPort = mailbox.smtpPort;
+    model.smtpUser = mailbox.smtpUser;
+    if (!(mailbox.smtpPassUnreadable && !mailbox.smtpPass)) model.smtpPass = writeStoredSecret(this.cipher, mailbox.smtpPass);
+    model.smtpEncryption = mailbox.smtpEncryption;
+    model.fromName = mailbox.fromName;
+    model.lastSendError = mailbox.lastSendError;
+    model.lastSendErrorAt = mailbox.lastSendErrorAt;
+    model.catchAllRemoved = mailbox.catchAllRemoved;
+    model.replyFromAlias = mailbox.replyFromAlias;
+    model.saveSentCopy = mailbox.saveSentCopy;
+    model.sentFolder = mailbox.sentFolder;
+    model.lastSentCopyError = mailbox.lastSentCopyError;
+    model.lastSentCopyErrorAt = mailbox.lastSentCopyErrorAt;
     return model;
   }
 }

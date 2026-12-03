@@ -1,12 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PrivateNetworkUrlError, privateNetworkUrlsAllowed } from '../../../shared/infrastructure/private-network';
 import { publicHttpRequest } from '../../../shared/infrastructure/public-http-request';
-import { MatrixApiError, MatrixClient, MatrixLogin, MatrixMessageContent } from '../../domain/matrix-client';
+import { MatrixApiError, MatrixClient, MatrixLogin, MatrixMessageContent, parseMxcUri } from '../../domain/matrix-client';
 import { TypeOrmMatrixBotRepository } from '../typeorm/repositories/typeorm-matrix-bot.repository';
+import { matrixFetchFailure } from './matrix-fetch-failure';
 
 const TIMEOUT_MS = 10_000;
 /** A file of up to 10 MB may take longer than a message over a slow link. */
 const UPLOAD_TIMEOUT_MS = 60_000;
+/** Profile pictures are fetched while someone waits on their settings: a slow server gives up sooner. */
+const AVATAR_TIMEOUT_MS = 5_000;
 /** How long the installation bot's server is remembered as the one never limited. */
 const TRUSTED_HOST_TTL_MS = 60_000;
 
@@ -18,7 +21,7 @@ interface Exchange {
 
 interface Answer {
   status: number;
-  text: string;
+  body: Buffer;
   header(name: string): string | null;
 }
 
@@ -37,11 +40,35 @@ export class HttpMatrixClient implements MatrixClient {
     try {
       const answer = await this.exchange(`https://${serverName}/.well-known/matrix/client`, { method: 'GET' }, TIMEOUT_MS);
       if (answer.status < 200 || answer.status >= 300) return null;
-      const body = JSON.parse(answer.text) as { 'm.homeserver'?: { base_url?: string } };
+      const body = JSON.parse(answer.body.toString('utf8')) as { 'm.homeserver'?: { base_url?: string } };
       const url = body['m.homeserver']?.base_url;
       return typeof url === 'string' && /^https?:\/\//.test(url) ? url.replace(/\/+$/, '') : null;
     } catch {
       return null;
+    }
+  }
+
+  async discoverFederationHost(serverName: string): Promise<string | null> {
+    try {
+      const answer = await this.exchange(`https://${serverName}/.well-known/matrix/server`, { method: 'GET' }, TIMEOUT_MS);
+      if (answer.status < 200 || answer.status >= 300) return null;
+      const server = (JSON.parse(answer.body.toString('utf8')) as { 'm.server'?: unknown })['m.server'];
+      if (typeof server !== 'string') return null;
+      // host[:port]; the port is federation's, not the client API's
+      const host = server.trim().replace(/:\d+$/, '');
+      return /^[A-Za-z0-9.-]+$/.test(host) ? `https://${host}` : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async isHomeserver(homeserverUrl: string): Promise<boolean> {
+    try {
+      const answer = await this.exchange(`${homeserverUrl.replace(/\/+$/, '')}/_matrix/client/versions`, { method: 'GET' }, TIMEOUT_MS);
+      if (answer.status < 200 || answer.status >= 300) return false;
+      return Array.isArray((JSON.parse(answer.body.toString('utf8')) as { versions?: unknown }).versions);
+    } catch {
+      return false;
     }
   }
 
@@ -154,6 +181,53 @@ export class HttpMatrixClient implements MatrixClient {
     return body.content_uri;
   }
 
+  async profileAvatarUrl(homeserverUrl: string, accessToken: string, userId: string): Promise<string | null> {
+    const url = `${homeserverUrl.replace(/\/+$/, '')}/_matrix/client/v3/profile/${encodeURIComponent(userId)}/avatar_url`;
+    try {
+      const body = await this.request<{ avatar_url?: unknown }>(url, { method: 'GET', headers: { authorization: `Bearer ${accessToken}` } }, AVATAR_TIMEOUT_MS);
+      return typeof body.avatar_url === 'string' && body.avatar_url ? body.avatar_url : null;
+    } catch (error) {
+      // No picture set, or no such profile
+      if (error instanceof MatrixApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async downloadMedia(homeserverUrl: string, accessToken: string, mxcUri: string, maxBytes: number): Promise<Buffer> {
+    const media = parseMxcUri(mxcUri);
+    if (!media) throw new MatrixApiError(400, null, `Not a Matrix media address: ${mxcUri}`);
+    const path = `download/${encodeURIComponent(media.server)}/${encodeURIComponent(media.mediaId)}`;
+    const base = homeserverUrl.replace(/\/+$/, '');
+    const init: Exchange = { method: 'GET', headers: { authorization: `Bearer ${accessToken}` } };
+    try {
+      return await this.download(`${base}/_matrix/client/v1/media/${path}`, init, maxBytes);
+    } catch (error) {
+      // A server from before authenticated media (Matrix 1.11) does not know the endpoint
+      const unknownEndpoint = error instanceof MatrixApiError
+        && (error.errcode === 'M_UNRECOGNIZED' || ((error.status === 404 || error.status === 405) && error.errcode === null));
+      if (!unknownEndpoint) throw error;
+      return this.download(`${base}/_matrix/media/v3/${path}`, init, maxBytes);
+    }
+  }
+
+  private async download(url: string, init: Exchange, maxBytes: number): Promise<Buffer> {
+    let answer: Answer;
+    try {
+      answer = await this.exchange(url, init, AVATAR_TIMEOUT_MS, maxBytes);
+    } catch (error) {
+      if (error instanceof PrivateNetworkUrlError) throw new MatrixApiError(-1, 'OHD_PRIVATE_NETWORK', error.message);
+      throw new MatrixApiError(0, null, matrixFetchFailure(url, error));
+    }
+    if (answer.status >= 200 && answer.status < 300) return answer.body;
+    let json: { errcode?: string; error?: string } = {};
+    try {
+      json = JSON.parse(answer.body.toString('utf8'));
+    } catch {
+      // Not JSON: the status says what happened
+    }
+    throw new MatrixApiError(answer.status, json.errcode ?? null, json.error ?? `HTTP ${answer.status}`);
+  }
+
   private async call<T>(homeserverUrl: string, method: string, path: string, accessToken: string | null, body?: unknown): Promise<T> {
     return this.request<T>(`${homeserverUrl.replace(/\/+$/, '')}/_matrix/client/v3${path}`, {
       method,
@@ -171,11 +245,11 @@ export class HttpMatrixClient implements MatrixClient {
       answer = await this.exchange(url, init, timeoutMs);
     } catch (error) {
       if (error instanceof PrivateNetworkUrlError) throw new MatrixApiError(-1, 'OHD_PRIVATE_NETWORK', error.message);
-      throw new MatrixApiError(0, null, `The Matrix server did not answer: ${(error as Error).message}`);
+      throw new MatrixApiError(0, null, matrixFetchFailure(url, error));
     }
     let json: { errcode?: string; error?: string; retry_after_ms?: number } = {};
     try {
-      json = JSON.parse(answer.text);
+      json = JSON.parse(answer.body.toString('utf8'));
     } catch {
       // Not JSON: the status says what happened
     }
@@ -186,19 +260,23 @@ export class HttpMatrixClient implements MatrixClient {
     return json as T;
   }
 
-  /** One request, never following a redirect (it could take the token to another server). */
-  private async exchange(url: string, init: Exchange, timeoutMs: number): Promise<Answer> {
+  /**
+   * One request, never following a redirect (it could take the token to another server). With
+   * maxBytes, a longer answer fails rather than fill the memory.
+   */
+  private async exchange(url: string, init: Exchange, timeoutMs: number, maxBytes?: number): Promise<Answer> {
     if (await this.limited(url)) {
-      const response = await publicHttpRequest(url, { ...init, timeoutMs });
+      const response = await publicHttpRequest(url, { ...init, timeoutMs, ...(maxBytes !== undefined && { maxBytes }) });
       if (response.status >= 300 && response.status < 400) throw new Error('the server answered with a redirect');
       return {
         status: response.status,
-        text: response.body.toString('utf8'),
+        body: response.body,
         header: (name) => [response.headers[name.toLowerCase()]].flat()[0] ?? null,
       };
     }
     const response = await fetch(url, { ...init, body: init.body as BodyInit | undefined, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
-    return { status: response.status, text: await response.text(), header: (name) => response.headers.get(name) };
+    const body = maxBytes === undefined ? Buffer.from(await response.arrayBuffer()) : await readAtMost(response, maxBytes);
+    return { status: response.status, body, header: (name) => response.headers.get(name) };
   }
 
   /** Whether this URL may only reach public addresses: any server but the installation bot's, when the installation asks. */
@@ -214,4 +292,27 @@ export class HttpMatrixClient implements MatrixClient {
     this.trustedHost = { host, until: Date.now() + TRUSTED_HOST_TTL_MS };
     return host;
   }
+}
+
+/** The body of a response, failing as soon as it passes maxBytes instead of reading it all. */
+async function readAtMost(response: Response, maxBytes: number): Promise<Buffer> {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel();
+    throw new Error(`The answer is larger than ${maxBytes} bytes`);
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error(`The answer is larger than ${maxBytes} bytes`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
 }

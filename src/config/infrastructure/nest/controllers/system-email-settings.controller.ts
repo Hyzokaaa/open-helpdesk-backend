@@ -50,6 +50,8 @@ export class SystemEmailSettingsController {
         smtpPort: settings.smtpPort,
         smtpUser: settings.smtpUser,
         hasPassword: !!settings.smtpPass,
+        // Saved encrypted, but the key changed: it has to be typed again
+        passwordUnreadable: settings.smtpPassUnreadable,
         smtpFrom: settings.smtpFrom,
         encryption: settings.encryption,
       } : null,

@@ -4,6 +4,7 @@ import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
 
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 import { EntityNotFoundError } from '../../../../src/shared/domain/errors';
 
 describe('AssignTicket', () => {
@@ -12,11 +13,11 @@ describe('AssignTicket', () => {
 
   beforeEach(() => {
     repository = new MockTicketRepository();
-    service = new AssignTicket(repository);
+    service = new AssignTicket(repository, fakeTicketStatusCatalog());
 
     repository.create(new Ticket({
       id: 'ticket-1', name: 'T', description: '', priority: TicketPriority.LOW,
-      status: TicketStatus.PENDING, categoryId: 'cat-bug', workspaceId: 'ws-1',
+      status: TicketStatus.PENDING, statusId: 'status-seeded', categoryId: 'cat-bug', workspaceId: 'ws-1',
       reporterId: 'u-1', assigneeId: null, resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null, tagIds: [],
       customFields: {}, discardReason: null,
     }));

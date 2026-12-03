@@ -1,10 +1,17 @@
-export interface ChangelogFeature {
+/**
+ * A changelog text. 'en-GB' is there only when the British spelling differs (organisation,
+ * colour…); British English reads 'en' otherwise. A test keeps it from being forgotten.
+ */
+export interface ChangelogText {
   en: string;
   es: string;
+  'en-GB'?: string;
 }
 
+export type ChangelogFeature = ChangelogText;
+
 export interface ChangelogCategory {
-  title: { en: string; es: string };
+  title: ChangelogText;
   features: ChangelogFeature[];
 }
 
@@ -15,6 +22,192 @@ export interface ChangelogVersion {
 }
 
 export const coreChangelog: ChangelogVersion[] = [
+  {
+    version: '1.41.0',
+    date: '2026-12-02',
+    categories: [
+      {
+        title: { en: 'Email templates', es: 'Plantillas de correo' },
+        features: [
+          { en: 'Write the emails your customers receive in your own words, in Settings → Email templates: the ticket confirmation, the text before and after a team reply, the status change, the reopening and the satisfaction survey. Each one has a subject, a headline and a text with bold, italics, lists, links and subheadings', es: 'Escribe con tus palabras los correos que reciben tus clientes, en Ajustes → Plantillas de correo: la confirmación de recibido, el texto antes y después de una respuesta del equipo, el cambio de estado, la reapertura y la encuesta de satisfacción. Cada uno tiene asunto, titular y un texto con negrita, cursiva, listas, enlaces y subtítulos' },
+          { en: 'Variables fill in the customer\'s name, the ticket reference and title, the link to the ticket, its status and priority, the agent\'s name and more. One that does not exist, or means nothing in that email, is marked and the template cannot be saved until it is fixed. An empty one leaves no stray space or comma', es: 'Las variables rellenan el nombre del cliente, la referencia y el título del ticket, el enlace al ticket, su estado y prioridad, el nombre del agente y más. Una que no existe, o que no significa nada en ese correo, se marca y la plantilla no se puede guardar hasta corregirla. Una vacía no deja espacios ni comas sueltos' },
+          { en: 'Each email is written once for each language, and a customer gets it in theirs; where it is not written in that language, they get it in one it is written in. The editor shows the real email as the customer will get it, on desktop or phone width, and can send you a test', es: 'Cada correo se escribe una vez por idioma, y cada cliente lo recibe en el suyo; si no está escrito en ese idioma, lo recibe en uno en que sí lo esté. El editor muestra el correo real tal como lo recibirá el cliente, en ancho de escritorio o de móvil, y puede enviarte una prueba' },
+          { en: 'A footer with your phone, website and opening hours closes every email to customers', es: 'Un pie con tu teléfono, tu web y tu horario de atención cierra cada correo a los clientes' },
+          { en: 'An address can word its emails its own way, for example when the law fixes what it must say: turn it on in the address\'s Triggers tab. Each email keeps the workspace template until you write the address\'s own', es: 'Una dirección puede usar sus propios textos, por ejemplo cuando la ley fija lo que debe decir: se activa en la pestaña Avisos de la dirección. Cada correo sigue con la plantilla del workspace hasta que escribas el de la dirección' },
+          { en: 'Every change, reset and test is kept in the audit log, with the text before and after', es: 'Cada cambio, restablecimiento y prueba queda en el registro de auditoría, con el texto de antes y de después' },
+          { en: 'A workspace export carries its email templates and footer, and importing one can replace those of the workspace it goes into', es: 'La exportación de un workspace lleva sus plantillas de correo y su pie, y al importarla se pueden reemplazar las del workspace de destino' },
+        ],
+      },
+      {
+        title: { en: 'Ticket statuses', es: 'Estados de ticket' },
+        features: [
+          { en: 'Each workspace has its own ticket statuses, in Settings → Ticket statuses: add as many as you need (Pending approval, User testing, Awaiting deployment…), and rename, recolor, reorder or deactivate the built-in ones', es: 'Cada workspace tiene sus propios estados de ticket, en Ajustes → Estados de ticket: añade los que necesites (Pendiente de aprobación, En pruebas, Esperando despliegue…), y renombra, cambia de color, ordena o desactiva los de serie' },
+          { en: 'The built-in statuses and categories are created in the workspace\'s language, and each person reads them in their own: in the app, in emails, in the portal and in Matrix. The ones you create or rename read the same in every language, and the settings show which are translated', es: 'Los estados y categorías de serie se crean en el idioma del workspace, y cada persona los ve en el suyo: en la aplicación, en los correos, en el portal y en Matrix. Los que creas o renombras se ven igual en todos los idiomas, y los ajustes muestran cuáles están traducidos' },
+          { en: 'The workspace language moved from Settings → Email to Settings → General', es: 'El idioma del workspace pasa de Ajustes → Correo a Ajustes → General' },
+          { en: 'Reports and My stats count tickets by status with each of your statuses, in its own name and colour', es: 'Reportes y Mis estadísticas cuentan los tickets por estado con cada uno de tus estados, con su nombre y su color' },
+          { en: 'When you deactivate or delete a status that has tickets, you choose another one that does the same to move them to, or, when deactivating, let them keep it. Each ticket moved shows it in its activity, and the audit log keeps who did it', es: 'Al desactivar o eliminar un estado con tickets eliges otro que haga lo mismo para moverlos, o, al desactivarlo, que lo conserven. Cada ticket movido lo muestra en su actividad, y el registro de auditoría guarda quién lo hizo' },
+          { en: 'A status says what happens to its tickets, chosen when it is created: in the queue, assigned, being worked on, waiting on the customer or a third party, done or discarded. Assignment, reopening, the satisfaction survey and reports follow it', es: 'Cada estado dice qué les pasa a sus tickets, y se elige al crearlo: en la cola, asignado, en curso, esperando al cliente o a un tercero, terminado o descartado. La asignación, la reapertura, la encuesta de satisfacción y los informes lo siguen' },
+          { en: 'Waiting on the customer stops the SLA clock: the deadlines move by the time spent waiting. When the customer answers, from the portal or by email, the ticket goes back to work with the same agent', es: 'Esperando al cliente para el reloj del SLA: los plazos se corren lo que se estuvo esperando. Cuando el cliente responde, desde el portal o por correo, el ticket vuelve a trabajo con el mismo agente' },
+          { en: 'Send as: the arrow next to Send replies and moves the ticket to any status in one go, replacing Send & Resolve. If the status cannot be set, nothing is sent', es: 'Enviar como: la flecha junto a Enviar responde y lleva el ticket a cualquier estado de una vez, en lugar de Enviar y Resolver. Si el estado no se puede poner, no se envía nada' },
+          { en: 'The board has a column for each status, and the list, its filters, the ticket, the customer portal, emails and Matrix notices show the status by its name', es: 'El tablero tiene una columna por estado, y la lista, sus filtros, el ticket, el portal de clientes, los correos y los avisos de Matrix muestran el estado por su nombre' },
+          { en: 'Pending is now called Assigned, which is what it means: somebody has the ticket but has not started on it', es: 'Pendiente pasa a llamarse Asignado, que es lo que significa: alguien tiene el ticket pero aún no ha empezado' },
+          { en: 'Only the team\'s replies count as the first response, and a reply by email counts as much as one in the app', es: 'Solo las respuestas del equipo cuentan como primera respuesta, y una respuesta por correo cuenta igual que una desde la aplicación' },
+          { en: 'The public API lists the statuses (GET /ticket-statuses), says each ticket\'s status and its name, and moves tickets to a status, also when commenting. The status change and reopen webhooks say which statuses the ticket moved between', es: 'La API pública lista los estados (GET /ticket-statuses), dice el estado de cada ticket y su nombre, y lleva tickets a un estado, también al comentar. Los webhooks de cambio de estado y de reapertura dicen entre qué estados se movió el ticket' },
+        ],
+      },
+      {
+        title: { en: 'Security', es: 'Seguridad' },
+        features: [
+          { en: 'The IMAP passwords of mailboxes, the SMTP passwords of the workspace sender and of the installation\'s email, and webhook secrets are now saved encrypted. Those saved before are encrypted when the server starts. If the encryption key changes, the settings say which password has to be typed again instead of failing quietly', es: 'Las contraseñas IMAP de los buzones, las contraseñas SMTP del remitente del workspace y del correo de la instalación, y los secretos de los webhooks se guardan ahora cifrados. Las guardadas antes se cifran al arrancar el servidor. Si cambia la clave de cifrado, los ajustes dicen qué contraseña hay que volver a escribir en lugar de fallar sin avisar' },
+          { en: 'A workspace exported with its credentials still carries them readable, and importing it saves them encrypted', es: 'Un workspace exportado con sus credenciales las sigue llevando legibles, y al importarlo se guardan cifradas' },
+        ],
+      },
+      {
+        title: { en: 'Matrix', es: 'Matrix' },
+        features: [
+          { en: 'Typing the bot\'s Matrix ID fills in its server address, found the way Matrix apps find it or, failing that, from the domain\'s server .well-known, and says where it came from. Typing the domain instead of the server also works', es: 'Al escribir el ID de Matrix del bot se rellena la dirección de su servidor, buscada como la buscan las apps de Matrix o, si no, en el .well-known de servidor del dominio, y se dice de dónde salió. También funciona si se escribe el dominio en lugar del servidor' },
+          { en: 'When the bot cannot connect, the message says why: the address redirects elsewhere, the name does not exist, the connection was refused, it did not answer in time or its certificate is not valid', es: 'Cuando el bot no puede conectarse, el mensaje dice por qué: la dirección redirige a otro sitio, el nombre no existe, se rechazó la conexión, no respondió a tiempo o su certificado no es válido' },
+        ],
+      },
+      {
+        title: { en: 'Notifications', es: 'Notificaciones' },
+        features: [
+          { en: 'System admins can get the new version notice on Matrix too, from the installation\'s bot. Administration → Updates has a Matrix switch next to email and in-app, and while the installation has no bot the switch stays off and says why', es: 'Los admins del sistema pueden recibir también por Matrix el aviso de versión nueva, desde el bot de la instalación. Administración → Actualizaciones tiene un interruptor de Matrix junto al correo y la app, y mientras la instalación no tenga bot el interruptor queda apagado y dice por qué' },
+          { en: 'The new version notice joins the Team and account group in Settings → Notifications, and its email opens the Updates page with what is new', es: 'El aviso de versión nueva pasa al grupo Equipo y cuenta de Ajustes → Notificaciones, y su correo abre la página de Actualizaciones con las novedades' },
+          { en: 'The notifications page uses the whole width and groups them by day (today, yesterday, then the date), in your time zone; the bell too', es: 'La página de notificaciones usa todo el ancho y las agrupa por día (hoy, ayer y luego la fecha), en tu zona horaria; la campana también' },
+          { en: 'Older notifications load with Load more, beyond the latest 50', es: 'Las notificaciones más antiguas se cargan con Cargar más, después de las 50 últimas' },
+          { en: 'Mark a notification as read, or as unread again, without opening it, on the page and in the bell', es: 'Marca una notificación como leída, o de nuevo como no leída, sin abrirla, en la página y en la campana' },
+          { en: 'On a workspace\'s custom domain, the bell and the notifications page show only that helpdesk\'s notifications; the main address shows them all', es: 'En el dominio propio de un workspace, la campana y la página de notificaciones muestran solo las de ese helpdesk; la dirección principal las muestra todas' },
+        ],
+      },
+      {
+        title: { en: 'Branding', es: 'Marca' },
+        features: [
+          { en: 'A workspace\'s or the installation\'s own icon now fully replaces Open Helpdesk\'s in the browser tab and on the home screen of an iPhone or iPad, whatever its format', es: 'El icono propio de un workspace o de la instalación sustituye ahora por completo al de Open Helpdesk en la pestaña del navegador y en la pantalla de inicio del iPhone o el iPad, sea cual sea su formato' },
+          { en: 'Sharper Open Helpdesk icon in every browser, and an app icon for installing it on a phone or computer', es: 'Icono de Open Helpdesk más nítido en todos los navegadores, y un icono de aplicación para instalarlo en el móvil o el ordenador' },
+          { en: 'Installed from a workspace\'s custom domain, or from an installation with its own branding, the app takes that name and icon', es: 'Instalada desde el dominio propio de un workspace, o desde una instalación con marca propia, la aplicación lleva ese nombre y ese icono' },
+          { en: 'The installation\x27s branding moved into System settings, as its Branding section', es: 'La marca de la instalación pasa a Ajustes del sistema, como su sección Marca' },
+        ],
+      },
+      {
+        title: { en: 'Languages', es: 'Idiomas' },
+        features: [
+          { en: 'English (British) joins the languages in Preferences, and the English there until now is called English (American). The portal follows a visitor\'s browser, so British English browsers read British English', es: 'El inglés británico se suma a los idiomas de Preferencias, y el inglés que había hasta ahora se llama inglés americano. El portal sigue el navegador de quien lo visita, así que un navegador en inglés británico lo lee en inglés británico' },
+          { en: 'Emails, Matrix notices and the changelog follow British English too, with dates written the British way, and a workspace can choose it as the language of its invitations and Matrix rooms', es: 'Los emails, los avisos de Matrix y el registro de cambios también siguen el inglés británico, con las fechas a la británica, y un workspace puede elegirlo como idioma de sus invitaciones y sus salas de Matrix' },
+          { en: 'The sign-in page starts in the browser\'s language, like the customer portal, and the language menu of both and of the API docs offers all three languages', es: 'La página de inicio de sesión empieza en el idioma del navegador, como el portal de clientes, y el menú de idioma de ambos y de la documentación de la API ofrece los tres idiomas' },
+          { en: 'Each workspace has a default language, picked when creating it and changed in Settings → Default language. Its portal, its sign-in page on its own domain, its invitations and the people who join or write in for the first time start in it, whatever their browser says', es: 'Cada workspace tiene un idioma por defecto, que se elige al crearlo y se cambia en Ajustes → Idioma por defecto. Su portal, su página de inicio de sesión en su dominio propio, sus invitaciones y quien se une o escribe por primera vez empiezan en ese idioma, diga lo que diga su navegador' },
+          { en: 'Apply to all members gives the default language to everyone in the workspace at once, customers included, except those who changed their own in Preferences', es: 'Aplicar a todos los miembros da el idioma por defecto a todos los del workspace de una vez, clientes incluidos, salvo quien cambió el suyo en Preferencias' },
+          { en: 'The installation has a default language too, in System settings → Default language: the sign-in page on its own address and new users start in it when their workspace has not picked one, whatever their browser says', es: 'La instalación también tiene un idioma por defecto, en Ajustes del sistema → Idioma por defecto: la página de inicio de sesión en su dirección propia y los usuarios nuevos empiezan en él cuando su workspace no ha elegido uno, diga lo que diga su navegador' },
+        ],
+      },
+      {
+        title: { en: 'Design', es: 'Diseño' },
+        features: [
+          { en: 'Pages use the whole width of the screen. Forms and long texts keep a comfortable reading width, and small labels and secondary texts are larger and darker', es: 'Las páginas usan todo el ancho de la pantalla. Los formularios y los textos largos mantienen un ancho cómodo de lectura, y las etiquetas pequeñas y los textos secundarios son más grandes y oscuros' },
+          { en: 'A ticket shows its properties beside the title, with its tags among them, and a larger title. Comments show who wrote them with the date below. Editing keeps the reference in place and changes the name where it is, and files can be added while editing', es: 'Un ticket muestra sus propiedades junto al título, con sus etiquetas entre ellas, y un título más grande. Los comentarios muestran quién los escribió con la fecha debajo. Al editar, la referencia se queda en su sitio y el nombre se cambia donde está, y se pueden añadir archivos mientras se edita' },
+          { en: 'The comment box stays at the bottom of the screen while you read a ticket: click it to write, or expand it to write in full screen', es: 'La caja de comentarios se queda abajo en la pantalla mientras lees un ticket: haz clic para escribir, o amplíala para escribir a pantalla completa' },
+          { en: 'My account: your profile, security, preferences, notifications and deleted workspaces are under one entry of the menu, with a menu of their own. Your profile lists your workspaces and your role in each', es: 'Mi cuenta: tu perfil, seguridad, preferencias, notificaciones y workspaces eliminados están bajo una sola entrada del menú, con un menú propio. Tu perfil muestra tus workspaces y tu rol en cada uno' },
+          { en: 'Notifications are one table, a row per notice and a column per channel, and the first row turns a whole channel on or off. Without a Matrix bot, it says what is missing with one link to set it up', es: 'Las notificaciones son una sola tabla, una fila por aviso y una columna por canal, y la primera fila enciende o apaga un canal entero. Sin bot de Matrix, dice qué falta con un solo enlace para configurarlo' },
+          { en: 'Administration: the list of workspaces shows each one\'s logo, members, tickets, custom domain and creation date, and Updates shows what is new beside the installed versions. Deleted workspaces is a list like the others', es: 'Administración: la lista de workspaces muestra el logo, los miembros, los tickets, el dominio propio y la fecha de alta de cada uno, y Actualizaciones muestra las novedades junto a las versiones instaladas. Workspaces eliminados es una lista como las demás' },
+          { en: 'On a custom domain of a single workspace without its own branding, the top of the menu shows the workspace\'s name', es: 'En el dominio propio de un solo workspace sin marca propia, arriba del menú aparece el nombre del workspace' },
+          { en: 'The settings search finds every setting in any of the app\x27s languages, and choosing one takes you straight to it on the page. A setting\x27s address can be shared to open it there', es: 'El buscador de ajustes encuentra todos los ajustes en cualquiera de los idiomas de la aplicación, y al elegir uno te lleva directo a él en la página. La dirección de un ajuste se puede compartir para abrirlo ahí' },
+          { en: 'Tickets open on their own page, using the whole screen. Whoever prefers it opens them in a panel over the list instead, in My account → Tickets, and each workspace (Settings → Ticket view) and the installation (System settings → Tickets) choose for everyone who has not. The panel has a button to open the ticket on its page, and Ctrl or the middle button opens a ticket of the list in a new tab', es: 'Los tickets se abren en su propia página, usando toda la pantalla. Quien lo prefiera los abre en un panel sobre la lista, en Mi cuenta → Tickets, y cada workspace (Ajustes → Vista del ticket) y la instalación (Ajustes del sistema → Tickets) eligen por quien no lo haya hecho. El panel tiene un botón para abrir el ticket en su página, y Ctrl o el botón central abren un ticket de la lista en otra pestaña' },
+          { en: 'My account has a search like the settings, which takes you straight to what you look for, and the menu under your name lists all its pages, Tickets included', es: 'Mi cuenta tiene un buscador como el de los ajustes, que te lleva directo a lo que buscas, y el menú bajo tu nombre muestra todas sus páginas, Tickets incluida' },
+          { en: 'A resolved or discarded ticket is closed until it is reopened: the team, the API and the portal no longer write on it, and the ticket offers to reopen it instead', es: 'Un ticket resuelto o descartado queda cerrado hasta que se reabre: el equipo, la API y el portal ya no escriben en él, y el ticket ofrece reabrirlo en su lugar' },
+          { en: 'The customer answering a resolved ticket by email reopens it within the workspace\x27s window, 14 days unless it chooses otherwise in Settings → Closed tickets, the same as reopening it from the portal. After that, or on a discarded ticket, their email opens a new ticket, a follow-up linked to the closed one. Out-of-office replies and bounces never reopen anything', es: 'Si el cliente responde por correo a un ticket resuelto, lo reabre dentro del plazo del workspace, 14 días salvo que elija otro en Ajustes → Tickets cerrados, igual que al reabrirlo desde el portal. Pasado el plazo, o en un ticket descartado, su correo abre un ticket nuevo de seguimiento, enlazado al cerrado. Las respuestas de fuera de oficina y los rebotes nunca reabren nada' },
+        ],
+      },
+      {
+        title: { en: 'Profiles & Avatars', es: 'Perfiles y Avatares' },
+        features: [
+          { en: 'If you link your Matrix account and have no avatar yet, its picture becomes your avatar. An avatar you already have is never replaced', es: 'Si vinculas tu cuenta de Matrix y aún no tienes avatar, su foto pasa a ser tu avatar. Un avatar que ya tengas nunca se sustituye' },
+          { en: 'Import your avatar from Matrix or Gravatar whenever you like, from My account → Profile. Gravatar is only contacted when you click it, as it looks you up by your email address', es: 'Importa tu avatar de Matrix o Gravatar cuando quieras, desde Mi cuenta → Perfil. A Gravatar solo se le pregunta cuando haces clic, ya que te busca por tu dirección de correo' },
+          { en: 'An imported picture is saved as your own photo, so you can change or remove it like one you uploaded, and nobody else\'s browser ever contacts Matrix or Gravatar to show it', es: 'Una foto importada se guarda como tu propia foto, así que puedes cambiarla o quitarla como una que hayas subido, y el navegador de nadie más contacta con Matrix ni Gravatar para mostrarla' },
+          { en: 'Choose how people without a photo are shown: a grey figure, their initials or generated blobs, with a headset for the team. The installation picks one in System settings → Branding, and each workspace keeps it or picks its own in Settings → Brand and colors', 'en-GB': 'Choose how people without a photo are shown: a grey figure, their initials or generated blobs, with a headset for the team. The installation picks one in System settings → Branding, and each workspace keeps it or picks its own in Settings → Brand and colours', es: 'Elige cómo se ve a quien no tiene foto: una figura gris, sus iniciales o blobs generados, con cascos para el equipo. La instalación elige uno en Ajustes del sistema → Marca, y cada workspace lo mantiene o elige el suyo en Ajustes → Marca y colores' },
+        ],
+      },
+      {
+        title: { en: 'Organizations', 'en-GB': 'Organisations', es: 'Organizaciones' },
+        features: [
+          { en: 'Organizations can have a short reference, like AVM, set when creating or editing them and shown in the list. It is unique in the workspace', 'en-GB': 'Organisations can have a short reference, like AVM, set when creating or editing them and shown in the list. It is unique in the workspace', es: 'Las organizaciones pueden tener una referencia corta, como AVM, que se pone al crearlas o editarlas y se ve en la lista. Es única en el workspace' },
+          { en: 'The public API lists organizations and reads one, finding them by reference, name or email domain, and lists the tickets of an organization by its reference. Tickets created through the API get the organization of the reporter\'s email domain, as in the web app, the portal and email. New API keys get the Read organizations permission; a key created before does not have it, so create a new one to use them', 'en-GB': 'The public API lists organisations and reads one, finding them by reference, name or email domain, and lists the tickets of an organisation by its reference. Tickets created through the API get the organisation of the reporter\'s email domain, as in the web app, the portal and email. New API keys get the Read organisations permission; a key created before does not have it, so create a new one to use them', es: 'La API pública lista las organizaciones y lee una, buscándolas por referencia, nombre o dominio de email, y lista los tickets de una organización por su referencia. Los tickets creados por la API reciben la organización del dominio de email de quien los reporta, como en la app web, el portal y el email. Las claves API nuevas tienen el permiso Leer organizaciones; una clave creada antes no lo tiene, así que crea una nueva para usarlas' },
+          { en: 'Ticket references can carry the organization\'s reference, like TK-AVM-000042: turn it on in Settings → Ticket references. Tickets without an organization, or whose organization has no reference, keep the usual form, and every ticket keeps the reference it was created with. Email replies whose subject carries the reference of a ticket keep finding it, in the usual form or with the organization', 'en-GB': 'Ticket references can carry the organisation\'s reference, like TK-AVM-000042: turn it on in Settings → Ticket references. Tickets without an organisation, or whose organisation has no reference, keep the usual form, and every ticket keeps the reference it was created with. Email replies whose subject carries the reference of a ticket keep finding it, in the usual form or with the organisation', es: 'Las referencias de ticket pueden llevar la referencia de la organización, como TK-AVM-000042: se activa en Ajustes → Referencias de ticket. Los tickets sin organización, o cuya organización no tiene referencia, mantienen la forma habitual, y cada ticket conserva la referencia con la que se creó. Las respuestas por email cuyo asunto lleva la referencia de un ticket lo siguen encontrando, en la forma habitual o con la organización' },
+          { en: 'The list of organizations shows each one\'s open and total tickets, and its columns can be dragged into another order and sorted by clicking their header', 'en-GB': 'The list of organisations shows each one\'s open and total tickets, and its columns can be dragged into another order and sorted by clicking their header', es: 'La lista de organizaciones muestra los tickets abiertos y en total de cada una, y sus columnas se pueden reordenar arrastrándolas y ordenar pulsando su cabecera' },
+          { en: 'When ticket references carry the organization, Settings → Ticket references and the list of organizations point out the organizations that still have no reference', 'en-GB': 'When ticket references carry the organisation, Settings → Ticket references and the list of organisations point out the organisations that still have no reference', es: 'Cuando las referencias de ticket llevan la organización, Ajustes → Referencias de ticket y la lista de organizaciones señalan las organizaciones que aún no tienen referencia' },
+          { en: 'A change to the reference format can be saved and given to the existing tickets in one step, with Save and convert', es: 'Un cambio en el formato de las referencias se puede guardar y aplicar a los tickets existentes en un solo paso, con Guardar y convertir' },
+        ],
+      },
+      {
+        title: { en: 'Email rules', es: 'Reglas de email' },
+        features: [
+          { en: 'A condition can hold several values and matches any of them, so a list of senders fits in one line, and the values are added, pasted as a list and corrected in their own window; conditions join with "or" as well as "and", and a rule can have other sets of conditions that also make it match. Under the conditions, a line says in plain words when the rule matches', es: 'Una condición admite varios valores y encaja con cualquiera de ellos, así que una lista de remitentes cabe en una línea, y los valores se añaden, se pegan como lista y se corrigen en su propia ventana; las condiciones se unen con "o" además de con "y", y una regla puede tener otros conjuntos de condiciones que también la hacen encajar. Bajo las condiciones, una línea dice en palabras cuándo encaja la regla' },
+          { en: 'Every rule that matches applies its actions, from top to bottom, a later one overwriting what an earlier one set; "Stop here" keeps the rules below from running. Existing rules have Stop here on, so they work as before. The editor warns when an action overwrites one set by a rule above or earlier in the same rule', es: 'Cada regla que encaja aplica sus acciones, de arriba abajo, y una posterior sobrescribe lo que puso una anterior; "Parar aquí" evita que se ejecuten las de debajo. Las reglas que ya existían tienen Parar aquí activado, así que funcionan como antes. El editor avisa cuando una acción sobrescribe otra de una regla de más arriba o de la misma regla' },
+          { en: 'The organization, department, assignee and tags of an action are picked from searchable lists instead of typed, and the activity of a ticket created by email shows which rules shaped it', 'en-GB': 'The organisation, department, assignee and tags of an action are picked from searchable lists instead of typed, and the activity of a ticket created by email shows which rules shaped it', es: 'La organización, el departamento, el asignado y las etiquetas de una acción se eligen de listas con buscador en vez de escribirse, y la actividad de un ticket creado por email muestra qué reglas le dieron forma' },
+          { en: 'New rule actions: set the status (a discarded one too, never resolved), the project or a custom field; add followers; tell team members or whole departments, in the app, by email or on Matrix as each one chose; and stop the emails to the customer, for that ticket only or for every ticket of that sender. A status that needs an assignee waits in the queue when the rule assigns nobody, and the admins are told', es: 'Acciones nuevas en las reglas: poner el estado (también uno descartado, nunca resuelto), el proyecto o un campo personalizado; añadir seguidores; avisar a miembros del equipo o a departamentos enteros, en la app, por correo o por Matrix según lo que eligió cada uno; y cortar los correos al cliente, solo en ese ticket o en todos los tickets de ese remitente. Un estado que necesita asignado espera en la cola si la regla no asigna a nadie, y se avisa a los admins' },
+          { en: 'A contact can be set to receive no emails from the workspace, and the admins of the installation can do the same for anyone across all workspaces. Their tickets, replies and portal go on as usual; the reply box says a reply will not be emailed, and every email left out shows in the email log as not sent', es: 'Se puede dejar a un contacto sin correos del workspace, y los admins de la instalación pueden hacer lo mismo con cualquier persona en todos los workspaces. Sus tickets, respuestas y portal siguen igual; el cuadro de respuesta avisa de que no se enviará por correo, y cada correo que no sale aparece en el registro de correos como no enviado' },
+          { en: 'The page says rules apply to the emails that arrive in your mailboxes, and the From condition is now From address, as it compares the sender\'s address', es: 'La página dice que las reglas se aplican a los correos que llegan a tus buzones, y la condición De pasa a llamarse Dirección del remitente, porque compara la dirección de quien envía' },
+        ],
+      },
+      {
+        title: { en: 'Self-hosting', es: 'Instalación Propia' },
+        features: [
+          { en: 'Docker installs run on PostgreSQL 19. An install on an older version moves its database once with upgrade-postgres.sh, which keeps a dump and the old data and checks every table before starting; until then the database does not start, so nothing ever runs on an empty one', es: 'Las instalaciones con Docker usan PostgreSQL 19. Una instalación en una versión anterior mueve su base una vez con upgrade-postgres.sh, que guarda un volcado y los datos viejos y comprueba cada tabla antes de arrancar; hasta entonces la base no arranca, así que nada funciona nunca sobre una base vacía' },
+        ],
+      },
+      {
+        title: { en: 'Mailboxes', es: 'Buzones' },
+        features: [
+          { en: 'Each mailbox can send the replies of its tickets from its own address: with its own email server, or with the server of the workspace when it allows that address. The confirmation, replies, status changes, reopenings, assignments and satisfaction surveys of a ticket go out from the mailbox it came in through; a failure is never sent from another address, and the mailbox shows it', es: 'Cada buzón puede enviar las respuestas de sus tickets desde su propia dirección: con su propio servidor de correo, o con el del workspace si permite esa dirección. La confirmación, las respuestas, los cambios de estado, las reaperturas, las asignaciones y las encuestas de satisfacción de un ticket salen desde el buzón por el que entró; si falla, nunca se envía desde otra dirección y el buzón lo muestra' },
+          { en: 'Email settings now live under Channels → Email: each mailbox shows its inbound and its outbound side, and the workspace sender covers tickets opened in the portal, the dashboard or the API', es: 'Los ajustes de correo pasan a Canales → Correo: cada buzón muestra su entrada y su salida, y el remitente del workspace cubre los tickets abiertos en el portal, el panel o la API' },
+          { en: 'Connecting a mailbox takes four clear steps, done in any order: Inbound (the mail account and which emails become tickets, with the rarely changed settings folded under Advanced), Outbound (who customers see as the sender and which server delivers it, or send nothing), Triggers (which events email the customer) and a review in plain words before saving. Each step says what it is for, and on saving each one shows how many things are missing. Editing opens on the review, and marks the parts changed but not saved yet', es: 'Conectar un buzón lleva cuatro pasos claros, en el orden que quieras: Entrada (la cuenta de correo y qué correos se convierten en tickets, con los ajustes que casi no se tocan plegados en Avanzado), Salida (a quién ven los clientes como remitente y qué servidor lo entrega, o no enviar nada), Avisos (qué eventos envían un correo al cliente) y un resumen en palabras sencillas antes de guardar. Cada paso dice para qué sirve y, al guardar, cada uno muestra cuántas cosas le faltan. Al editar se abre en el resumen, y se marcan las partes cambiadas sin guardar' },
+          { en: 'A mailbox can save a copy of every email it sends in its Sent folder, so replies show in that mailbox in your email app. The folder is found by itself or chosen, it is on by default for new mailboxes unless their provider already keeps that copy (Gmail, Microsoft 365, Outlook, Yahoo, Zoho), and a copy that cannot be saved never stops the email: the mailbox says why', es: 'Un buzón puede guardar una copia de cada correo que envía en su carpeta Enviados, para que las respuestas se vean en ese buzón desde tu programa de correo. La carpeta se encuentra sola o se elige, viene activada en los buzones nuevos salvo que su proveedor ya guarde esa copia (Gmail, Microsoft 365, Outlook, Yahoo, Zoho), y una copia que no se puede guardar nunca frena el correo: el buzón dice por qué' },
+          { en: 'A mailbox that sends nothing to customers needs no outbound connection: turning sending off folds it away, and a connection already saved, or typed in full, is kept for when emails are turned on again. Only that switch turns sending on and off: meanwhile Triggers shows, greyed out, the emails that will come back', es: 'Un buzón que no envía nada a los clientes no necesita conexión de salida: al apagar el envío se pliega, y la conexión ya guardada, o escrita completa, se conserva para cuando se vuelvan a activar los correos. Solo ese interruptor activa y apaga el envío: mientras tanto, Avisos muestra en gris los correos que volverán' },
+          { en: 'A mailbox that sends through its own server is saved only after a passing "Test sending" with those details, as Inbound already asks for its connection; editing asks again only when the way it signs in changes. Every missing field of the outgoing server is marked next to it', es: 'Un buzón que envía con su propio servidor solo se guarda tras una "Prueba de envío" correcta con esos datos, como Entrada ya pide con su conexión; al editar se pide de nuevo solo si cambia cómo entra a enviar. Cada campo que le falta al servidor de salida se marca junto a él' },
+          { en: 'Choose from when a mailbox reads emails: from now on, today, the last 7 or 30 days, a date and time of your choice, or everything in the folder. A mailbox can start paused, and when resumed it picks up from its last check before the pause, so nothing that arrived meanwhile is missed, or from the moment you choose. Pausing only stops reading: replies on its tickets still go out from its address', es: 'Elige desde cuándo lee correos un buzón: desde ahora, hoy, los últimos 7 o 30 días, una fecha y hora a tu elección, o todo lo que haya en la carpeta. Un buzón puede empezar en pausa, y al reanudarlo sigue desde su última revisión antes de la pausa, para que no se pierda nada de lo que llegó entretanto, o desde el momento que elijas. Pausar solo deja de leer: las respuestas de sus tickets siguen saliendo desde su dirección' },
+          { en: 'New mailboxes are checked every 5 minutes by default, from 30 seconds to an hour, with a warning below 2 minutes', es: 'Los buzones nuevos se revisan cada 5 minutos por defecto, de 30 segundos a una hora, con un aviso por debajo de 2 minutos' },
+          { en: 'Choose for each mailbox which emails customers receive: the confirmation, replies, status changes, reopenings and the satisfaction survey, or nothing at all. Each ticket keeps the choice it was created with, and the team can change it on the ticket. Every email not sent because of it is in the audit log', es: 'Elige en cada buzón qué correos reciben los clientes: la confirmación, las respuestas, los cambios de estado, las reaperturas y la encuesta de satisfacción, o nada en absoluto. Cada ticket conserva lo que tenía al crearse, y el equipo puede cambiarlo en el ticket. Cada correo que no se envía por ello queda en el registro de auditoría' },
+          { en: 'When you change which emails a mailbox sends, you can also apply it to its open tickets in one go. Closed tickets keep what they had, and so do tickets an email rule or an agent set', es: 'Al cambiar qué correos envía un buzón, puedes aplicarlo también a sus tickets abiertos de una vez. Los tickets cerrados conservan lo que tenían, y también los que ajustó una regla de email o un agente' },
+          { en: 'The satisfaction survey only goes to customers, never to someone of the team who opened the ticket', es: 'La encuesta de satisfacción solo se envía a clientes, nunca a alguien del equipo que abrió el ticket' },
+          { en: 'Aliases can be wildcards: one * before the @ for any text, such as helpdesk-*@example.com, or *@example.com for the whole domain, so hundreds of addresses need no alias each. When two mailboxes read the same inbox, an exact address wins over a wildcard and a longer wildcard over a shorter one, and the form says so as you add it. Replies still go out from the mailbox\'s own address', es: 'Los alias pueden ser comodines: un * antes de la @ para cualquier texto, como helpdesk-*@example.com, o *@example.com para todo el dominio, así cientos de direcciones no necesitan un alias cada una. Si dos buzones leen la misma bandeja, una dirección exacta gana a un comodín y un comodín más largo a uno más corto, y el formulario lo avisa al añadirlo. Las respuestas siguen saliendo desde la dirección propia del buzón' },
+          { en: 'The workspace sender can be one of your mailboxes, picked from a list, instead of typing its server again: it sends with that mailbox\'s settings as they are, so a new password there applies to both. A server of your own is still there for an external relay. Deleting that mailbox keeps the workspace sender working with a copy of its server', es: 'El remitente del workspace puede ser uno de tus buzones, elegido de una lista, en lugar de volver a escribir su servidor: envía con los ajustes de ese buzón tal como estén, así que una contraseña nueva allí vale para los dos. Sigue habiendo un servidor propio para un relay externo. Borrar ese buzón deja el remitente del workspace funcionando con una copia de su servidor' },
+          { en: 'When the workspace sender is one of your mailboxes, a failure of what it sends shows on that mailbox, and the emails of tickets it sends are also saved in its Sent folder when the mailbox keeps copies', es: 'Cuando el remitente del workspace es uno de tus buzones, un fallo de lo que envía se ve en ese buzón, y los correos de tickets que envía también se guardan en su carpeta Enviados si el buzón guarda copias' },
+          { en: 'Protection against email loops: an email the helpdesk sent that comes back to one of its own addresses is not taken (someone writing from that account still is); an automatic email (an auto-reply, a bounce, a mailing robot) still opens its ticket, but nothing is ever sent back to it, and its auto-replies to a ticket only reach the team; and every automatic email the helpdesk sends is marked as such, so other systems do not answer it', es: 'Protección contra bucles de correo: un correo que envió el propio helpdesk y vuelve a una de sus direcciones no se toma (quien escribe desde esa cuenta sí entra); un correo automático (una respuesta automática, un rebote, un robot de envíos) sigue abriendo su ticket, pero nunca se le contesta nada, y sus respuestas automáticas a un ticket solo llegan al equipo; y cada correo automático que envía el helpdesk va marcado como tal, para que otros sistemas no lo contesten' },
+          { en: 'The workspace sender says everything it sends: the notifications to your team and the invitations, as well as the emails of tickets opened in the portal, the dashboard or the API', es: 'El remitente del workspace dice todo lo que envía: los avisos a tu equipo y las invitaciones, además de los correos de los tickets abiertos en el portal, el panel o la API' },
+          { en: 'Coming back to the email settings shows at once what changed meanwhile in another tab or by someone else', es: 'Al volver a los ajustes de correo se ve al momento lo que cambió entretanto en otra pestaña o por otra persona' },
+          { en: 'Mailboxes no longer accept every email delivered to them (catch-all): they take mail sent to their address or to its aliases. Mailboxes that used catch-all now take their own address and say so until their settings are saved. The platform mailbox and the platform address of each workspace are gone', es: 'Los buzones ya no aceptan todo el correo que les llega (catch-all): toman el enviado a su dirección o a sus alias. Los que usaban catch-all pasan a tomar su propia dirección y lo avisan hasta que se guardan sus ajustes. Desaparecen el buzón de plataforma y la dirección de plataforma de cada workspace' },
+          { en: 'An email sent to an alias of a mailbox now becomes a ticket; it used to be turned away as sent to an unknown address', es: 'Un correo enviado a un alias de un buzón ahora se convierte en ticket; antes se rechazaba como enviado a una dirección desconocida' },
+        ],
+      },
+      {
+        title: { en: 'Emails', es: 'Correos' },
+        features: [
+          { en: 'New design for every email: the name of the workspace at the top instead of Open Helpdesk, the ticket reference always in view, the message first in replies, larger and clearer text and buttons, and a line at the bottom saying why you get it. They read well on phones, in dark mode and in Outlook, Gmail and Apple Mail', es: 'Nuevo diseño para todos los correos: el nombre del workspace arriba en lugar de Open Helpdesk, la referencia del ticket siempre a la vista, el mensaje primero en las respuestas, textos y botones más grandes y claros, y una línea al final que dice por qué lo recibes. Se leen bien en el móvil, en modo oscuro y en Outlook, Gmail y Apple Mail' },
+        ],
+      },
+      {
+        title: { en: 'People', es: 'Personas' },
+        features: [
+          { en: 'Each member, contact and user has a full page: a summary with who they are and what can be done to them, and tabs for access, profile, tickets, notifications and preferences. Open it from the name or Edit in Members, Contacts or Administration → Users, and Back returns where you came from', es: 'Cada miembro, contacto y usuario tiene una página completa: un resumen con quién es y lo que se le puede hacer, y pestañas de acceso, perfil, tickets, notificaciones y preferencias. Se abre desde el nombre o Editar en Miembros, Contactos o Administración → Usuarios, y Atrás vuelve de donde vienes' },
+          { en: 'Workspace admins can change a person\'s sign-in email, preferences and notifications, send them a password reset link or sign them out everywhere, when that person belongs only to their workspace and is not an admin. System admins can always. A new sign-in email tells the old address and signs the person out', es: 'Los admins del workspace pueden cambiar el correo de acceso, las preferencias y las notificaciones de una persona, enviarle un enlace para restablecer la contraseña o cerrar todas sus sesiones, cuando esa persona solo pertenece a su workspace y no es admin. Los admins del sistema pueden siempre. Un correo de acceso nuevo avisa a la dirección anterior y cierra sus sesiones' },
+          { en: 'Suspend in this workspace: the person keeps their role, organization and tickets, but cannot open the workspace and gets none of its emails until you let them back in. Their other workspaces are not touched', 'en-GB': 'Suspend in this workspace: the person keeps their role, organisation and tickets, but cannot open the workspace and gets none of its emails until you let them back in. Their other workspaces are not touched', es: 'Suspender en este workspace: la persona conserva su rol, su organización y sus tickets, pero no puede entrar en el workspace ni recibe sus correos hasta que le devuelvas el acceso. Sus otros workspaces no cambian' },
+          { en: 'Choose which emails a contact gets, kind by kind (received, replies, status changes, reopened, satisfaction survey), or turn them all off. A mailbox or a ticket can still turn off more', es: 'Elige qué correos recibe un contacto, tipo por tipo (recibido, respuestas, cambios de estado, reapertura, encuesta de satisfacción), o apágalos todos. Un buzón o un ticket pueden apagar más todavía' },
+          { en: 'A person\'s page lists their tickets (the ones a contact opened, the ones assigned to someone on the team) and keeps internal notes about them that only the team sees', es: 'La página de una persona lista sus tickets (los que abrió un contacto, los asignados a alguien del equipo) y guarda notas internas sobre ella que solo ve el equipo' },
+        ],
+      },
+      {
+        title: { en: 'Fixes', es: 'Correcciones' },
+        features: [
+          { en: 'The satisfaction survey no longer counts a rating nobody gave: the links in the email open a page where the customer confirms with a button, so mail filters that open every link to scan it cannot rate. The page is in the language of the customer', es: 'La encuesta de satisfacción ya no cuenta valoraciones que nadie dio: los enlaces del correo abren una página donde el cliente confirma con un botón, así que los filtros de correo que abren todos los enlaces para analizarlos no pueden votar. La página sale en el idioma del cliente' },
+          { en: '"Keep me signed in" no longer signs you out when the server is restarting or out of reach, for example during an update: the app says it is reconnecting and carries on once the server answers', es: '"Mantener la sesión iniciada" ya no cierra la sesión cuando el servidor se está reiniciando o no responde, por ejemplo durante una actualización: la app avisa de que está reconectando y sigue cuando el servidor contesta' },
+          { en: 'Opening the sign-in page while already signed in takes you to your dashboard instead of asking you to sign in again', es: 'Abrir la página de inicio de sesión con la sesión ya iniciada te lleva a tu panel en lugar de pedirte que inicies sesión otra vez' },
+          { en: 'The browser no longer fills your own sign-in details into the mail server fields of a mailbox or of the workspace sender, which made a mailbox look changed as soon as it was opened', es: 'El navegador ya no rellena tus datos de inicio de sesión en los campos del servidor de correo de un buzón o del remitente del workspace, lo que hacía que un buzón pareciera cambiado nada más abrirlo' },
+          { en: 'The audit log explains why an email failed in plain words, such as the server refusing the user or password, instead of the server\'s raw message', es: 'El registro de auditoría explica en palabras sencillas por qué falló un correo, por ejemplo que el servidor rechazó el usuario o la contraseña, en lugar del mensaje en bruto del servidor' },
+          { en: 'An email rule with an action left without its value is no longer saved without it: the rule says which action is missing what', es: 'Una regla de email con una acción sin valor ya no se guarda sin ella: la regla dice qué acción está incompleta' },
+          { en: 'The card of a team member or contact no longer cuts or wraps their email, and stays inside the screen on a phone', es: 'La tarjeta de un miembro del equipo o de un contacto ya no corta ni parte su correo, y en el móvil queda dentro de la pantalla' },
+        ],
+      },
+    ],
+  },
   {
     version: '1.40.0',
     date: '2026-11-21',
@@ -28,7 +221,7 @@ export const coreChangelog: ChangelogVersion[] = [
           { en: 'Check room shows the room\'s real name and members before saving it, so a mistyped room shows at once', es: 'Comprobar sala muestra el nombre real de la sala y sus miembros antes de guardarla, para ver enseguida si la sala está mal escrita' },
           { en: 'Personal notices on Matrix: each team member connects their own Matrix account in Settings → Notifications with a code the bot sends them, and chooses which events reach them there, next to email and in-app. They arrive in a private chat with the bot, threaded per ticket, with the subject but never the ticket\'s text', es: 'Avisos personales en Matrix: cada miembro del equipo conecta su propia cuenta de Matrix en Ajustes → Notificaciones con un código que le manda el bot, y elige qué eventos le llegan por ahí, junto al correo y la app. Llegan a un chat privado con el bot, en un hilo por ticket, con el asunto pero nunca el texto del ticket' },
           { en: 'The settings list the bots that may write to you and for which workspaces. Leaving one bot\'s chat pauses only that bot, and Reconnect invites you to a new chat', es: 'Los ajustes muestran qué bots pueden escribirte y para qué workspaces. Salir del chat de un bot pausa solo ese bot, y Reconectar te invita a un chat nuevo' },
-          { en: 'A room for each organization, project or department besides the whole workspace\'s, which can leave out the tickets another room already tells of', es: 'Una sala por organización, proyecto o departamento además de la del workspace entero, que puede dejar fuera los tickets que ya cuenta otra sala' },
+          { en: 'A room for each organization, project or department besides the whole workspace\'s, which can leave out the tickets another room already tells of', 'en-GB': 'A room for each organisation, project or department besides the whole workspace\'s, which can leave out the tickets another room already tells of', es: 'Una sala por organización, proyecto o departamento además de la del workspace entero, que puede dejar fuera los tickets que ya cuenta otra sala' },
           { en: 'The bot can create the room itself and invite the team as its admins, and can leave a room when its notices stop', es: 'El bot puede crear la sala él mismo e invitar al equipo como administradores, y puede salir de una sala cuando dejan sus avisos' },
           { en: 'When another account replaces the bot, the new one is brought into the rooms and private chats before the old session ends', es: 'Cuando otra cuenta sustituye al bot, la nueva entra en las salas y chats privados antes de que se cierre la sesión anterior' },
           { en: 'On a busy queue at most 20 notices a minute reach each room and each person; the rest are summed up in one line', es: 'Con mucha actividad llegan como mucho 20 avisos por minuto a cada sala y a cada persona; el resto se resume en una línea' },
@@ -137,10 +330,10 @@ export const coreChangelog: ChangelogVersion[] = [
         title: { en: 'Tickets', es: 'Tickets' },
         features: [
           { en: 'Filter by several statuses at once (Open, Pending, In progress, Resolved, Discarded), or tick All', es: 'Filtra por varios estados a la vez (Abierto, Pendiente, En curso, Resuelto, Descartado), o marca Todos' },
-          { en: 'Every filter takes several values: priorities, departments, organizations and categories, with "No department", "No organization" and "No category"', es: 'Todos los filtros admiten varios valores: prioridades, departamentos, organizaciones y categorías, con "Sin departamento", "Sin organización" y "Sin categoría"' },
+          { en: 'Every filter takes several values: priorities, departments, organizations and categories, with "No department", "No organization" and "No category"', 'en-GB': 'Every filter takes several values: priorities, departments, organisations and categories, with "No department", "No organisation" and "No category"', es: 'Todos los filtros admiten varios valores: prioridades, departamentos, organizaciones y categorías, con "Sin departamento", "Sin organización" y "Sin categoría"' },
           { en: '"My departments" shows the tickets of the departments you are in', es: '"Mis departamentos" muestra los tickets de los departamentos en los que estás' },
           { en: 'The filters are remembered for each workspace in this browser, and the status chip always shows which tickets you see', es: 'Los filtros se recuerdan por workspace en este navegador, y el chip de estado siempre dice qué tickets ves' },
-          { en: 'The board reloads when you change the project, organization or category', es: 'El tablero se recarga al cambiar de proyecto, organización o categoría' },
+          { en: 'The board reloads when you change the project, organization or category', 'en-GB': 'The board reloads when you change the project, organisation or category', es: 'El tablero se recarga al cambiar de proyecto, organización o categoría' },
           { en: 'Reopen a resolved or discarded ticket giving the reason, and choose which column it goes back to and who handles it; whoever resolved it is told', es: 'Reabre un ticket resuelto o descartado indicando el motivo, y elige a qué columna vuelve y quién lo lleva; quien lo resolvió recibe un aviso' },
           { en: 'Status and assignee always go together: moving a ticket to Open sends it back to the queue, and moving an unassigned one to Pending or In progress assigns it to you. Changing the status tells you before you confirm', es: 'Estado y asignado van siempre de la mano: pasar un ticket a Abierto lo devuelve a la cola, y pasar uno sin asignar a Pendiente o En curso te lo asigna a ti. El cambio de estado te avisa antes de confirmar' },
         ],
@@ -179,7 +372,7 @@ export const coreChangelog: ChangelogVersion[] = [
         features: [
           { en: 'The ticket list shows how many tickets there are and lets you go to any page; the page stays in the address', es: 'La lista de tickets dice cuántos hay y permite ir a cualquier página; la página queda en la dirección' },
           { en: 'Choose 20, 50 or 100 tickets per page; this browser remembers it', es: 'Elige 20, 50 o 100 tickets por página; este navegador lo recuerda' },
-          { en: 'Changing the project, department, organization or category goes back to the first page, so tickets no longer seem to vanish', es: 'Cambiar de proyecto, departamento, organización o categoría vuelve a la primera página, así los tickets ya no parecen desaparecer' },
+          { en: 'Changing the project, department, organization or category goes back to the first page, so tickets no longer seem to vanish', 'en-GB': 'Changing the project, department, organisation or category goes back to the first page, so tickets no longer seem to vanish', es: 'Cambiar de proyecto, departamento, organización o categoría vuelve a la primera página, así los tickets ya no parecen desaparecer' },
           { en: 'The audit logs and My stats use the same page controls', es: 'Los registros de auditoría y Mis estadísticas usan los mismos controles de página' },
           { en: 'Empty pages show their sidebar icon, say what the section is for and offer to create the first item; a filter that matches nothing offers to clear it', es: 'Las páginas vacías muestran su icono del menú, explican para qué sirve la sección y ofrecen crear el primer elemento; un filtro sin resultados ofrece limpiarlo' },
           { en: 'Only members who can manage projects see the buttons to create, edit and delete them', es: 'Solo quien puede gestionar proyectos ve los botones para crearlos, editarlos y borrarlos' },
@@ -598,7 +791,7 @@ export const coreChangelog: ChangelogVersion[] = [
           { en: 'Failed sign-ins are recorded, also for unknown addresses, with the connection IP, the IP reported by the proxy and the browser', es: 'Se registran los inicios de sesión fallidos, también con direcciones desconocidas, con la IP de la conexión, la IP indicada por el proxy y el navegador' },
           { en: 'Every request refused for lack of permission is recorded', es: 'Se registra cada petición rechazada por falta de permisos' },
           { en: 'Actions made with an API key show which key, and delegated sign-ins through the API are recorded', es: 'Las acciones hechas con una clave de API indican qué clave, y se registran los inicios de sesión delegados por la API' },
-          { en: 'Many more actions are recorded, with their previous values: email rules, organizations and their members, logos, project categories, workspace settings, SLA, email sender, knowledge base, canned responses and custom fields', es: 'Se registran muchas más acciones, con sus valores anteriores: reglas de email, organizaciones y sus miembros, logos, categorías de proyecto, ajustes del workspace, SLA, remitente de email, base de conocimiento, respuestas predefinidas y campos personalizados' },
+          { en: 'Many more actions are recorded, with their previous values: email rules, organizations and their members, logos, project categories, workspace settings, SLA, email sender, knowledge base, canned responses and custom fields', 'en-GB': 'Many more actions are recorded, with their previous values: email rules, organisations and their members, logos, project categories, workspace settings, SLA, email sender, knowledge base, canned responses and custom fields', es: 'Se registran muchas más acciones, con sus valores anteriores: reglas de email, organizaciones y sus miembros, logos, categorías de proyecto, ajustes del workspace, SLA, remitente de email, base de conocimiento, respuestas predefinidas y campos personalizados' },
           { en: 'Accounts and memberships created automatically (by email, portal, on behalf of someone or first Google sign-in) are recorded with how they came to be', es: 'Las cuentas y membresías creadas automáticamente (por email, portal, en nombre de otro o primer acceso con Google) se registran indicando su origen' },
           { en: 'Mailbox checks only leave an entry when they bring mail or something fails, instead of two entries every few seconds', es: 'Las consultas de buzón solo dejan una entrada cuando traen correo o algo falla, en vez de dos entradas cada pocos segundos' },
           { en: 'Ticket activity now shows portal replies, attachments and tickets and replies that arrived by email', es: 'La actividad del ticket muestra ahora las respuestas del portal, los adjuntos y los tickets y respuestas llegados por email' },
@@ -699,7 +892,7 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Security', es: 'Seguridad' },
         features: [
-          { en: 'A member can only be assigned an organization of the same workspace', es: 'A un miembro solo se le puede asignar una organización del mismo workspace' },
+          { en: 'A member can only be assigned an organization of the same workspace', 'en-GB': 'A member can only be assigned an organisation of the same workspace', es: 'A un miembro solo se le puede asignar una organización del mismo workspace' },
           { en: 'A contact can only be renamed from a workspace it belongs to, and not when it also belongs to another workspace', es: 'Un contacto solo se puede renombrar desde un workspace al que pertenece, y no si también pertenece a otro workspace' },
         ],
       },
@@ -778,7 +971,7 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Workspace Migration', es: 'Migración de Workspaces' },
         features: [
-          { en: 'Exports include everything: tickets with their department, project, organization and source, comments, edit history, attachments, organizations, departments, projects, knowledge base, custom fields, mailboxes, email rules, webhooks and settings', es: 'Las exportaciones lo incluyen todo: tickets con su departamento, proyecto, organización y origen, comentarios, historial de ediciones, adjuntos, organizaciones, departamentos, proyectos, base de conocimiento, campos personalizados, buzones, reglas de email, webhooks y ajustes' },
+          { en: 'Exports include everything: tickets with their department, project, organization and source, comments, edit history, attachments, organizations, departments, projects, knowledge base, custom fields, mailboxes, email rules, webhooks and settings', 'en-GB': 'Exports include everything: tickets with their department, project, organisation and source, comments, edit history, attachments, organisations, departments, projects, knowledge base, custom fields, mailboxes, email rules, webhooks and settings', es: 'Las exportaciones lo incluyen todo: tickets con su departamento, proyecto, organización y origen, comentarios, historial de ediciones, adjuntos, organizaciones, departamentos, proyectos, base de conocimiento, campos personalizados, buzones, reglas de email, webhooks y ajustes' },
           { en: 'Attachments and logos travel inside the encrypted file and are copied as new files on import', es: 'Los adjuntos y logos viajan dentro del archivo cifrado y se copian como archivos nuevos al importar' },
           { en: 'Optionally include credentials (mailbox and email sender passwords, webhook secrets) when exporting', es: 'Opcionalmente, incluye las credenciales (contraseñas de buzones y del remitente, secretos de webhooks) al exportar' },
           { en: 'Before importing, see what the file brings and choose which settings to overwrite: palette, SLA, description, branding, name, email sender and custom domain', es: 'Antes de importar, ve qué trae el archivo y elige qué ajustes sobrescribir: paleta, SLA, descripción, marca, nombre, remitente de email y dominio propio' },
@@ -857,7 +1050,7 @@ export const coreChangelog: ChangelogVersion[] = [
           { en: 'Agents can discard an open ticket straight from the queue (spam, duplicates) — the audit log records who did it and why', es: 'Los agentes pueden descartar un ticket abierto desde la cola (spam, duplicados) — el registro de auditoría guarda quién y por qué' },
           { en: 'Only admins and supervisors can delete tickets', es: 'Solo administradores y supervisores pueden eliminar tickets' },
           { en: 'Bulk status changes report which tickets could not be updated and keep them selected', es: 'Los cambios de estado masivos indican qué tickets no se pudieron actualizar y los mantienen seleccionados' },
-          { en: 'Ticket references shown as TK-000042; sort the list by number, organization and department', es: 'Referencias de ticket con formato TK-000042; ordena la lista por número, organización y departamento' },
+          { en: 'Ticket references shown as TK-000042; sort the list by number, organization and department', 'en-GB': 'Ticket references shown as TK-000042; sort the list by number, organisation and department', es: 'Referencias de ticket con formato TK-000042; ordena la lista por número, organización y departamento' },
           { en: 'Redesigned ticket detail — sticky header with an actions menu, properties grouped in one card and times in their own', es: 'Detalle de ticket rediseñado — cabecera fija con menú de acciones, propiedades agrupadas en una tarjeta y tiempos en otra' },
           { en: 'See who resolved a ticket in its details', es: 'Ve quién resolvió un ticket en sus detalles' },
           { en: 'Department column in the ticket list; status tabs (active, resolved, discarded) moved into the Filters popover', es: 'Columna de departamento en la lista de tickets; las pestañas de estado (activos, resueltos, descartados) pasan al panel de Filtros' },
@@ -906,7 +1099,7 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Fixes', es: 'Correcciones' },
         features: [
-          { en: 'Changing the organization or project of a ticket is saved again', es: 'Cambiar la organización o el proyecto de un ticket vuelve a guardarse' },
+          { en: 'Changing the organization or project of a ticket is saved again', 'en-GB': 'Changing the organisation or project of a ticket is saved again', es: 'Cambiar la organización o el proyecto de un ticket vuelve a guardarse' },
           { en: 'Discarding a ticket from its status menu asks for a reason instead of failing', es: 'Descartar un ticket desde su menú de estado pide un motivo en lugar de fallar' },
           { en: 'Opening Edit from the actions menu loads the current values of the ticket', es: 'Abrir Editar desde el menú de acciones carga los valores actuales del ticket' },
           { en: 'Inactive mailboxes are no longer polled, and their poll and import actions are hidden', es: 'Los buzones inactivos ya no se consultan, y sus acciones de consultar e importar se ocultan' },
@@ -968,9 +1161,9 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Knowledge Base Improvements', es: 'Mejoras en Base de Conocimiento' },
         features: [
-          { en: 'Help Center now respects dark mode and workspace color palette', es: 'El Centro de Ayuda ahora respeta el modo oscuro y la paleta de colores del workspace' },
+          { en: 'Help Center now respects dark mode and workspace color palette', 'en-GB': 'Help Centre now respects dark mode and workspace colour palette', es: 'El Centro de Ayuda ahora respeta el modo oscuro y la paleta de colores del workspace' },
           { en: 'Error states with retry button when articles fail to load', es: 'Estados de error con botón de reintentar cuando los artículos no cargan' },
-          { en: 'Help Center fully translated to Spanish', es: 'Centro de Ayuda completamente traducido al español' },
+          { en: 'Help Center fully translated to Spanish', 'en-GB': 'Help Centre fully translated to Spanish', es: 'Centro de Ayuda completamente traducido al español' },
         ],
       },
       {
@@ -1015,7 +1208,7 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Projects', es: 'Proyectos' },
         features: [
-          { en: 'Create projects to organize tickets by area of work within a workspace', es: 'Crea proyectos para organizar tickets por área de trabajo dentro de un workspace' },
+          { en: 'Create projects to organize tickets by area of work within a workspace', 'en-GB': 'Create projects to organise tickets by area of work within a workspace', es: 'Crea proyectos para organizar tickets por área de trabajo dentro de un workspace' },
           { en: 'Each project selects which categories are available for its tickets', es: 'Cada proyecto selecciona qué categorías están disponibles para sus tickets' },
           { en: 'Project filter in ticket list for quick switching between projects', es: 'Filtro de proyectos en la lista de tickets para cambiar rápidamente entre proyectos' },
           { en: 'Assign tickets to a project from the create form and detail view', es: 'Asigna tickets a un proyecto desde el formulario de creación y la vista de detalle' },
@@ -1024,10 +1217,10 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Dynamic Categories', es: 'Categorías Dinámicas' },
         features: [
-          { en: 'Create custom ticket categories with name, slug, and color', es: 'Crea categorías de tickets personalizadas con nombre, slug y color' },
+          { en: 'Create custom ticket categories with name, slug, and color', 'en-GB': 'Create custom ticket categories with name, slug, and colour', es: 'Crea categorías de tickets personalizadas con nombre, slug y color' },
           { en: 'Categories are shared across the workspace — projects select which ones they use', es: 'Las categorías se comparten en todo el workspace — los proyectos seleccionan cuáles usan' },
           { en: 'Default categories (Bug, Feature Request, Issue, Task) are created automatically', es: 'Las categorías por defecto (Bug, Solicitud, Incidencia, Tarea) se crean automáticamente' },
-          { en: 'Category management page with color picker', es: 'Página de gestión de categorías con selector de colores' },
+          { en: 'Category management page with color picker', 'en-GB': 'Category management page with colour picker', es: 'Página de gestión de categorías con selector de colores' },
         ],
       },
       {
@@ -1035,7 +1228,7 @@ export const coreChangelog: ChangelogVersion[] = [
         features: [
           { en: 'From Name and From Email fields — control how your emails appear to recipients', es: 'Campos Nombre y Email del Remitente — controla cómo se muestran tus emails a los destinatarios' },
           { en: 'Auto-detect mail server via DNS (SRV records, MX, common hostnames)', es: 'Auto-detección del servidor de correo vía DNS (registros SRV, MX, hostnames comunes)' },
-          { en: 'Email settings reorganized into clear sections: Identity, Authentication, Server', es: 'Configuración de email reorganizada en secciones claras: Identidad, Autenticación, Servidor' },
+          { en: 'Email settings reorganized into clear sections: Identity, Authentication, Server', 'en-GB': 'Email settings reorganised into clear sections: Identity, Authentication, Server', es: 'Configuración de email reorganizada en secciones claras: Identidad, Autenticación, Servidor' },
           { en: 'All email forms now open in a side panel for a cleaner experience', es: 'Todos los formularios de email ahora se abren en un panel lateral para una experiencia más limpia' },
         ],
       },
@@ -1053,18 +1246,18 @@ export const coreChangelog: ChangelogVersion[] = [
     date: '2026-08-24',
     categories: [
       {
-        title: { en: 'Organizations', es: 'Organizaciones' },
+        title: { en: 'Organizations', 'en-GB': 'Organisations', es: 'Organizaciones' },
         features: [
-          { en: 'Create and manage organizations — group related contacts under one company', es: 'Crea y gestiona organizaciones — agrupa contactos relacionados bajo una empresa' },
-          { en: 'Add and remove members from organizations', es: 'Agrega y elimina miembros de organizaciones' },
-          { en: 'Notes field to keep context about each organization', es: 'Campo de notas para mantener contexto sobre cada organización' },
-          { en: 'Auto-enroll contacts by email domain — new contacts are matched to their organization automatically', es: 'Inscripción automática por dominio de email — los nuevos contactos se asocian a su organización automáticamente' },
+          { en: 'Create and manage organizations — group related contacts under one company', 'en-GB': 'Create and manage organisations — group related contacts under one company', es: 'Crea y gestiona organizaciones — agrupa contactos relacionados bajo una empresa' },
+          { en: 'Add and remove members from organizations', 'en-GB': 'Add and remove members from organisations', es: 'Agrega y elimina miembros de organizaciones' },
+          { en: 'Notes field to keep context about each organization', 'en-GB': 'Notes field to keep context about each organisation', es: 'Campo de notas para mantener contexto sobre cada organización' },
+          { en: 'Auto-enroll contacts by email domain — new contacts are matched to their organization automatically', 'en-GB': 'Auto-enroll contacts by email domain — new contacts are matched to their organisation automatically', es: 'Inscripción automática por dominio de email — los nuevos contactos se asocian a su organización automáticamente' },
         ],
       },
       {
         title: { en: 'Departments', es: 'Departamentos' },
         features: [
-          { en: 'Create departments to organize your team — assign agents and route tickets by area', es: 'Crea departamentos para organizar tu equipo — asigna agentes y dirige tickets por área' },
+          { en: 'Create departments to organize your team — assign agents and route tickets by area', 'en-GB': 'Create departments to organise your team — assign agents and route tickets by area', es: 'Crea departamentos para organizar tu equipo — asigna agentes y dirige tickets por área' },
           { en: 'Filter tickets by department in list and board view', es: 'Filtra tickets por departamento en la lista y el tablero' },
           { en: 'Department tabs for quick switching between team areas', es: 'Pestañas de departamento para cambiar rápidamente entre áreas del equipo' },
           { en: 'Assign tickets to a department from the ticket detail view', es: 'Asigna tickets a un departamento desde la vista de detalle del ticket' },
@@ -1092,7 +1285,7 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'System & Workspace Branding', es: 'Marca del Sistema y Workspace' },
         features: [
-          { en: 'Upload a logo and customize app name at the system level', es: 'Sube un logo y personaliza el nombre de la app a nivel de sistema' },
+          { en: 'Upload a logo and customize app name at the system level', 'en-GB': 'Upload a logo and customise app name at the system level', es: 'Sube un logo y personaliza el nombre de la app a nivel de sistema' },
           { en: 'Each workspace can override branding with its own logo, name, and subtitle', es: 'Cada workspace puede personalizar su marca con su propio logo, nombre y subtítulo' },
           { en: 'Branding applies across dashboard, login, and portal', es: 'La marca se aplica en el dashboard, login y portal' },
         ],
@@ -1388,7 +1581,7 @@ export const coreChangelog: ChangelogVersion[] = [
           { en: 'Public ticket submission form — your customers can create tickets without logging in', es: 'Formulario público de tickets — tus clientes pueden crear tickets sin iniciar sesión' },
           { en: 'Custom fields shown in the portal — required fields are validated before submission', es: 'Campos personalizados en el portal — los campos requeridos se validan antes de enviar' },
           { en: 'File attachments supported in portal submissions', es: 'Adjuntos de archivos soportados en envíos del portal' },
-          { en: 'Portal respects your workspace branding and color palette', es: 'El portal respeta el branding y paleta de colores de tu workspace' },
+          { en: 'Portal respects your workspace branding and color palette', 'en-GB': 'Portal respects your workspace branding and colour palette', es: 'El portal respeta el branding y paleta de colores de tu workspace' },
           { en: 'Track your ticket via magic link — no login needed, link sent by email', es: 'Sigue tu ticket con un enlace mágico — sin login, enlace enviado por email' },
           { en: 'Add comments and view agent replies from the tracking page', es: 'Agrega comentarios y ve las respuestas del agente desde la página de seguimiento' },
           { en: 'View attachments with full-screen image viewer and video player', es: 'Ve adjuntos con visor de imágenes a pantalla completa y reproductor de video' },
@@ -1427,7 +1620,7 @@ export const coreChangelog: ChangelogVersion[] = [
           { en: 'Ticket numbers are now guaranteed unique even under heavy load', es: 'Los números de ticket ahora están garantizados como únicos incluso bajo carga alta' },
           { en: 'Clear error message when file storage is temporarily unavailable', es: 'Mensaje de error claro cuando el almacenamiento de archivos no está disponible temporalmente' },
           { en: 'Dates displayed in your browser\'s language instead of always English', es: 'Fechas mostradas en el idioma de tu navegador en vez de siempre en inglés' },
-          { en: 'Dashboard and admin pages are now protected — unauthorized users are redirected to login', es: 'Las páginas de dashboard y administración ahora están protegidas — usuarios no autorizados son redirigidos al login' },
+          { en: 'Dashboard and admin pages are now protected — unauthorized users are redirected to login', 'en-GB': 'Dashboard and admin pages are now protected — unauthorised users are redirected to login', es: 'Las páginas de dashboard y administración ahora están protegidas — usuarios no autorizados son redirigidos al login' },
         ],
       },
     ],
@@ -1448,7 +1641,7 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Workspace Settings', es: 'Configuración del Workspace' },
         features: [
-          { en: 'Redesigned workspace settings — color palette moved to sidebar, cleaner layout', es: 'Configuración del workspace rediseñada — paleta de colores movida al sidebar, diseño más limpio' },
+          { en: 'Redesigned workspace settings — color palette moved to sidebar, cleaner layout', 'en-GB': 'Redesigned workspace settings — colour palette moved to sidebar, cleaner layout', es: 'Configuración del workspace rediseñada — paleta de colores movida al sidebar, diseño más limpio' },
         ],
       },
     ],
@@ -1485,14 +1678,14 @@ export const coreChangelog: ChangelogVersion[] = [
         features: [
           { en: 'Supervisor role — can assign tickets, see all tickets, and access audit log', es: 'Rol Supervisor — puede asignar tickets, ver todos los tickets y acceder al registro de auditoría' },
           { en: 'Agents now see only their assigned tickets and the open pool', es: 'Los agentes ahora solo ven sus tickets asignados y el pool de abiertos' },
-          { en: 'Compact board cards — priority shown by colored border, more tickets visible at once', es: 'Tarjetas compactas en el tablero — prioridad indicada por borde de color, más tickets visibles a la vez' },
+          { en: 'Compact board cards — priority shown by colored border, more tickets visible at once', 'en-GB': 'Compact board cards — priority shown by coloured border, more tickets visible at once', es: 'Tarjetas compactas en el tablero — prioridad indicada por borde de color, más tickets visibles a la vez' },
         ],
       },
       {
         title: { en: 'Reports Redesign', es: 'Rediseño de Reportes' },
         features: [
-          { en: 'Refreshed dashboard with donut charts, area charts, and a unified color palette', es: 'Dashboard renovado con gráficas de dona, gráficas de área y una paleta de colores unificada' },
-          { en: 'Overview cards with colored indicators and larger metrics at a glance', es: 'Tarjetas de resumen con indicadores de color y métricas más grandes de un vistazo' },
+          { en: 'Refreshed dashboard with donut charts, area charts, and a unified color palette', 'en-GB': 'Refreshed dashboard with donut charts, area charts, and a unified colour palette', es: 'Dashboard renovado con gráficas de dona, gráficas de área y una paleta de colores unificada' },
+          { en: 'Overview cards with colored indicators and larger metrics at a glance', 'en-GB': 'Overview cards with coloured indicators and larger metrics at a glance', es: 'Tarjetas de resumen con indicadores de color y métricas más grandes de un vistazo' },
           { en: 'Cleaner chart axes, rounded bars, and subtle gradients', es: 'Ejes de gráficas más limpios, barras redondeadas y gradientes sutiles' },
         ],
       },
@@ -1513,11 +1706,11 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Ticket Board', es: 'Tablero de Tickets' },
         features: [
-          { en: 'Kanban board view — see tickets organized by status in columns', es: 'Vista de tablero Kanban — ve los tickets organizados por estado en columnas' },
+          { en: 'Kanban board view — see tickets organized by status in columns', 'en-GB': 'Kanban board view — see tickets organised by status in columns', es: 'Vista de tablero Kanban — ve los tickets organizados por estado en columnas' },
           { en: 'Drag and drop tickets between columns to change status instantly', es: 'Arrastra y suelta tickets entre columnas para cambiar el estado al instante' },
           { en: 'Custom ticket ordering per column — saved for each user', es: 'Orden personalizado de tickets por columna — guardado para cada usuario' },
           { en: 'Auto-refresh every 30 seconds — no need to reload the page', es: 'Actualización automática cada 30 segundos — sin necesidad de recargar la página' },
-          { en: 'Priority-colored cards — identify urgent tickets at a glance', es: 'Tarjetas coloreadas por prioridad — identifica tickets urgentes de un vistazo' },
+          { en: 'Priority-colored cards — identify urgent tickets at a glance', 'en-GB': 'Priority-coloured cards — identify urgent tickets at a glance', es: 'Tarjetas coloreadas por prioridad — identifica tickets urgentes de un vistazo' },
         ],
       },
     ],
@@ -1643,12 +1836,12 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Workspace Branding', es: 'Marca del Workspace' },
         features: [
-          { en: 'Color palette per workspace — all members see the chosen theme', es: 'Paleta de colores por workspace — todos los miembros ven el tema elegido' },
+          { en: 'Color palette per workspace — all members see the chosen theme', 'en-GB': 'Colour palette per workspace — all members see the chosen theme', es: 'Paleta de colores por workspace — todos los miembros ven el tema elegido' },
           { en: '7 predefined palettes: green, blue, purple, orange, rose, teal, indigo', es: '7 paletas predefinidas: verde, azul, púrpura, naranja, rosa, turquesa, índigo' },
-          { en: 'Custom color picker with HSV selector and live preview', es: 'Selector de color personalizado con selector HSV y vista previa en vivo' },
-          { en: 'Light and dark mode preview in custom color modal', es: 'Vista previa en modo claro y oscuro en el modal de color personalizado' },
+          { en: 'Custom color picker with HSV selector and live preview', 'en-GB': 'Custom colour picker with HSV selector and live preview', es: 'Selector de color personalizado con selector HSV y vista previa en vivo' },
+          { en: 'Light and dark mode preview in custom color modal', 'en-GB': 'Light and dark mode preview in custom colour modal', es: 'Vista previa en modo claro y oscuro en el modal de color personalizado' },
           { en: 'Palette persists across workspace sections (settings, admin, etc.)', es: 'La paleta persiste en todas las secciones del workspace (ajustes, admin, etc.)' },
-          { en: 'Adaptive primary color — adjusts contrast automatically for light and dark mode', es: 'Color primario adaptativo — ajusta el contraste automáticamente para modo claro y oscuro' },
+          { en: 'Adaptive primary color — adjusts contrast automatically for light and dark mode', 'en-GB': 'Adaptive primary colour — adjusts contrast automatically for light and dark mode', es: 'Color primario adaptativo — ajusta el contraste automáticamente para modo claro y oscuro' },
         ],
       },
       {
@@ -1804,9 +1997,9 @@ export const coreChangelog: ChangelogVersion[] = [
       {
         title: { en: 'Tags', es: 'Etiquetas' },
         features: [
-          { en: 'Create and delete tags with optional color', es: 'Crear y eliminar etiquetas con color opcional' },
+          { en: 'Create and delete tags with optional color', 'en-GB': 'Create and delete tags with optional colour', es: 'Crear y eliminar etiquetas con color opcional' },
           { en: 'Tag selector in ticket creation and detail', es: 'Selector de etiquetas en creación y detalle de ticket' },
-          { en: 'Colored tag badges in ticket list', es: 'Insignias de etiquetas con color en lista de tickets' },
+          { en: 'Colored tag badges in ticket list', 'en-GB': 'Coloured tag badges in ticket list', es: 'Insignias de etiquetas con color en lista de tickets' },
           { en: 'Tag management restricted by permission (admin/agent)', es: 'Gestión de etiquetas restringida por permisos (admin/agente)' },
         ],
       },
@@ -1833,7 +2026,7 @@ export const coreChangelog: ChangelogVersion[] = [
         ],
       },
       {
-        title: { en: 'Internationalization', es: 'Internacionalización' },
+        title: { en: 'Internationalization', 'en-GB': 'Internationalisation', es: 'Internacionalización' },
         features: [
           { en: 'Full UI translated: English and Spanish', es: 'UI completamente traducida: inglés y español' },
           { en: 'Language selector in user preferences', es: 'Selector de idioma en preferencias de usuario' },

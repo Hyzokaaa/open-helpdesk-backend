@@ -38,6 +38,8 @@ import { sendImportWelcomeEmails } from '../import-welcome-emails';
 import { WorkspaceFrontendResolver } from '../../../../shared/infrastructure/workspace-frontend-resolver';
 import { RecordEmailSend } from '../../../../audit-log/domain/services/audit-log-record-email-send';
 import { NestEventPublisher } from '../../../../shared/infrastructure/nest-event-publisher';
+import { workspaceLanguage } from '../../../domain/workspace-language';
+import { TypeOrmSystemLanguageSettingsRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-system-language-settings.repository';
 
 @Controller('workspaces')
 export class WorkspaceImportController {
@@ -45,6 +47,7 @@ export class WorkspaceImportController {
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     @Inject() private readonly userRepository: TypeOrmUserRepository,
+    @Inject() private readonly languageSettingsRepository: TypeOrmSystemLanguageSettingsRepository,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly passwordHasher: BcryptPasswordHasher,
     @Inject() private readonly tokenService: JwtTokenService,
@@ -119,12 +122,14 @@ export class WorkspaceImportController {
       this.userRepository,
       this.memberRepository,
       this.passwordHasher,
+      this.languageSettingsRepository,
     );
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const command = new ImportMembersConfirmCommand(confirmService, ensurePermission, this.eventPublisher);
 
     const result = await command.execute({
       workspaceId: workspace.getId(),
+      language: workspaceLanguage(workspace),
       rows: body.rows as any,
       skipVerification: body.skipVerification ?? false,
       requestingUserId: user.userId,

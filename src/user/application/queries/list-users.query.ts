@@ -19,6 +19,8 @@ export interface UserListItem {
   lastName: string;
   isSystemAdmin: boolean;
   isActive: boolean;
+  /** No email goes to them from any workspace (set by the installation's admins). */
+  emailsDisabled: boolean;
   /** Signed link to the profile photo; null when the user has none. */
   avatarUrl: string | null;
   createdAt: string | null;
@@ -46,6 +48,7 @@ export class ListUsersQuery implements Query<Props, UserListItem[]> {
       lastName: u.lastName,
       isSystemAdmin: u.isSystemAdmin,
       isActive: u.isActive,
+      emailsDisabled: u.emailsDisabled,
       avatarUrl: u.avatarKey && this.storage ? await this.storage.getPresignedUrl(u.avatarKey) : null,
       createdAt: u.createdAt?.toISOString() ?? null,
       signupMethod: u.signupMethod,

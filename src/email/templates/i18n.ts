@@ -15,7 +15,7 @@ const translations: Translations = {
   },
   'email.viewTicket': {
     en: 'View Ticket',
-    es: 'Ver Ticket',
+    es: 'Ver ticket',
   },
   // In place of the ticket's link, for someone who cannot open it (the portal is closed and they have no account)
   'email.replyToAddInfo': {
@@ -23,10 +23,33 @@ const translations: Translations = {
     es: 'Responde a este correo para añadir información.',
   },
 
+  // The rows of the data panel shared by the ticket emails
+  'email.fieldReference': {
+    en: 'Reference',
+    es: 'Referencia',
+  },
+  'email.fieldStatus': {
+    en: 'Status',
+    es: 'Estado',
+  },
+  // The footer line that says why the reader gets the email
+  'email.why.participant': {
+    en: 'You receive this email because you take part in this ticket.',
+    es: 'Recibes este correo porque participas en este ticket.',
+  },
+  'email.why.team': {
+    en: 'You receive this email because you are on the team of {workspaceName}.',
+    es: 'Recibes este correo porque formas parte del equipo de {workspaceName}.',
+  },
+  'email.why.admin': {
+    en: 'You receive this email because you manage {workspaceName}.',
+    es: 'Recibes este correo porque administras {workspaceName}.',
+  },
+
   // Ticket created
   'ticketCreated.title': {
     en: 'New Ticket Created',
-    es: 'Nuevo Ticket Creado',
+    es: 'Nuevo ticket creado',
   },
   'ticketCreated.subject': {
     en: 'New ticket',
@@ -52,7 +75,7 @@ const translations: Translations = {
   // Ticket assigned
   'ticketAssigned.title': {
     en: 'Ticket Assigned to You',
-    es: 'Ticket Asignado a Ti',
+    es: 'Ticket asignado a ti',
   },
   'ticketAssigned.subject': {
     en: 'Ticket assigned to you',
@@ -64,7 +87,7 @@ const translations: Translations = {
   },
   'ticketUnassigned.title': {
     en: 'Ticket Unassigned',
-    es: 'Ticket Desasignado',
+    es: 'Ticket desasignado',
   },
   'ticketUnassigned.subject': {
     en: 'You have been unassigned from',
@@ -78,7 +101,7 @@ const translations: Translations = {
   // New comment
   'newComment.footer': {
     en: 'Reply to this email to respond · {ticketNumber} · {workspaceName}',
-    es: 'Responde a este email para comentar · {ticketNumber} · {workspaceName}',
+    es: 'Responde a este correo para comentar · {ticketNumber} · {workspaceName}',
   },
   'newComment.footerNoReply': {
     en: 'Open the ticket to respond · {ticketNumber} · {workspaceName}',
@@ -104,7 +127,7 @@ const translations: Translations = {
   // Status changed
   'statusChanged.title': {
     en: 'Status Changed',
-    es: 'Estado Cambiado',
+    es: 'Estado cambiado',
   },
   'statusChanged.subject': {
     en: 'Ticket status changed',
@@ -133,6 +156,19 @@ const translations: Translations = {
   'reopenReason.work-missing': { en: 'Part of the work is missing', es: 'Falta parte del trabajo' },
   'reopenReason.other': { en: 'Other', es: 'Otro' },
   'reopenReason.requester': { en: 'The requester says it is not solved', es: 'El solicitante dice que no está resuelto' },
+  'reopenReason.customer-reply': { en: 'The customer replied by email', es: 'El cliente respondió por correo' },
+  // Sign-in email changed by an admin, told to the old address
+  'loginEmailChanged.subject': { en: 'Your sign-in email has changed', es: 'Ha cambiado tu correo de acceso' },
+  'loginEmailChanged.title': { en: 'Your sign-in email has changed', es: 'Ha cambiado tu correo de acceso' },
+  'loginEmailChanged.body': {
+    en: 'Hi {firstName}, an administrator of {workspaceName} changed the email you sign in with to {newEmail}. From now on you sign in and receive its emails there.',
+    es: 'Hola {firstName}, un administrador de {workspaceName} ha cambiado el correo con el que entras a {newEmail}. A partir de ahora entras y recibes sus correos ahí.',
+  },
+  'loginEmailChanged.signedOut': { en: 'Your open sessions were closed.', es: 'Se han cerrado tus sesiones abiertas.' },
+  'loginEmailChanged.unexpected': {
+    en: 'If you did not expect this, reply to the workspace or contact its administrators.',
+    es: 'Si no lo esperabas, responde al workspace o contacta con sus administradores.',
+  },
   // Password reset
   'passwordReset.subject': {
     en: 'Reset your password',
@@ -140,7 +176,7 @@ const translations: Translations = {
   },
   'passwordReset.title': {
     en: 'Password Reset',
-    es: 'Restablecer Contraseña',
+    es: 'Restablecer contraseña',
   },
   'passwordReset.body': {
     en: 'Hi {firstName}, we received a request to reset your password.',
@@ -148,7 +184,7 @@ const translations: Translations = {
   },
   'passwordReset.button': {
     en: 'Reset Password',
-    es: 'Restablecer Contraseña',
+    es: 'Restablecer contraseña',
   },
   'passwordReset.expiry': {
     en: 'This link will expire in 1 hour.',
@@ -166,7 +202,7 @@ const translations: Translations = {
   },
   'emailVerification.title': {
     en: 'Email Verification',
-    es: 'Verificación de Correo',
+    es: 'Verificación de correo',
   },
   'emailVerification.body': {
     en: 'Hi {firstName}, please verify your email to get started.',
@@ -174,7 +210,7 @@ const translations: Translations = {
   },
   'emailVerification.button': {
     en: 'Verify Email',
-    es: 'Verificar Correo',
+    es: 'Verificar correo',
   },
   'emailVerification.expiry': {
     en: 'This link will expire in 24 hours.',
@@ -272,7 +308,7 @@ const translations: Translations = {
   },
   'importWelcome.title': {
     en: 'Welcome!',
-    es: 'Bienvenido!',
+    es: '¡Bienvenido!',
   },
   'importWelcome.body': {
     en: 'Hi {firstName}, you\'ve been added to <strong>{workspaceName}</strong>. Set your password to get started.',
@@ -280,15 +316,15 @@ const translations: Translations = {
   },
   'importWelcome.button': {
     en: 'Set Password',
-    es: 'Establecer Contraseña',
+    es: 'Establecer contraseña',
   },
   'importWelcome.expiry': {
     en: 'This link will expire in 1 hour.',
     es: 'Este enlace expirará en 1 hora.',
   },
   'importWelcome.accessAnytime': {
-    en: 'You can access the workspace anytime at: <a href="{workspaceUrl}" style="color: #6330f7;">{workspaceUrl}</a>',
-    es: 'Puedes acceder al workspace en cualquier momento en: <a href="{workspaceUrl}" style="color: #6330f7;">{workspaceUrl}</a>',
+    en: 'You can access the workspace anytime at: <a href="{workspaceUrl}" style="color: #047857; text-decoration: underline;">{workspaceUrl}</a>',
+    es: 'Puedes acceder al workspace en cualquier momento en: <a href="{workspaceUrl}" style="color: #047857; text-decoration: underline;">{workspaceUrl}</a>',
   },
 
   // Workspace invitation
@@ -298,7 +334,7 @@ const translations: Translations = {
   },
   'invitation.title': {
     en: 'Workspace Invitation',
-    es: 'Invitación a Espacio de Trabajo',
+    es: 'Invitación a un workspace',
   },
   'invitation.body': {
     en: '{inviterName} has invited you to join <strong>{workspaceName}</strong>.',
@@ -306,15 +342,15 @@ const translations: Translations = {
   },
   'invitation.button': {
     en: 'View Invitation',
-    es: 'Ver Invitación',
+    es: 'Ver invitación',
   },
   'invitation.expiry': {
     en: 'This invitation will expire in 7 days.',
     es: 'Esta invitación expirará en 7 días.',
   },
   'invitation.accessAnytime': {
-    en: 'You can access the workspace anytime at: <a href="{workspaceUrl}" style="color: #6330f7;">{workspaceUrl}</a>',
-    es: 'Puedes acceder al workspace en cualquier momento en: <a href="{workspaceUrl}" style="color: #6330f7;">{workspaceUrl}</a>',
+    en: 'You can access the workspace anytime at: <a href="{workspaceUrl}" style="color: #047857; text-decoration: underline;">{workspaceUrl}</a>',
+    es: 'Puedes acceder al workspace en cualquier momento en: <a href="{workspaceUrl}" style="color: #047857; text-decoration: underline;">{workspaceUrl}</a>',
   },
 
   // Ticket confirmation (creator)
@@ -340,7 +376,7 @@ const translations: Translations = {
   },
   'ticketConfirmation.button': {
     en: 'Track Your Ticket',
-    es: 'Seguir Tu Ticket',
+    es: 'Seguir tu ticket',
   },
   'ticketConfirmation.updates': {
     en: 'You will also receive email updates when there are new responses.',
@@ -354,7 +390,7 @@ const translations: Translations = {
   },
   'transferRequest.title': {
     en: 'Transfer Request',
-    es: 'Solicitud de Transferencia',
+    es: 'Solicitud de transferencia',
   },
   'transferRequest.body': {
     en: '{requesterName} wants to transfer a ticket to you in {workspaceName}.',
@@ -366,19 +402,22 @@ const translations: Translations = {
   },
   'transferResolved.title.accepted': {
     en: 'Transfer Accepted',
-    es: 'Transferencia Aceptada',
+    es: 'Transferencia aceptada',
   },
   'transferResolved.body.accepted': {
     en: 'Your transfer request for {ticketName} in {workspaceName} has been accepted.',
     es: 'Tu solicitud de transferencia de {ticketName} en {workspaceName} ha sido aceptada.',
   },
+  'transferResolved.status.accepted': { en: 'Accepted', es: 'Aceptada' },
+  'transferResolved.status.rejected': { en: 'Rejected', es: 'Rechazada' },
+  'transferResolved.status.cancelled': { en: 'Cancelled', es: 'Cancelada' },
   'transferResolved.subject.rejected': {
     en: 'Transfer rejected',
     es: 'Transferencia rechazada',
   },
   'transferResolved.title.rejected': {
     en: 'Transfer Rejected',
-    es: 'Transferencia Rechazada',
+    es: 'Transferencia rechazada',
   },
   'transferResolved.body.rejected': {
     en: 'Your transfer request for {ticketName} in {workspaceName} has been rejected.',
@@ -390,7 +429,7 @@ const translations: Translations = {
   },
   'transferResolved.title.cancelled': {
     en: 'Transfer Cancelled',
-    es: 'Transferencia Cancelada',
+    es: 'Transferencia cancelada',
   },
   'transferResolved.body.cancelled': {
     en: 'The transfer request for {ticketName} in {workspaceName} has been cancelled.',
@@ -410,28 +449,12 @@ const translations: Translations = {
 
   // Statuses
   'status.open': { en: 'Open', es: 'Abierto' },
-  'status.pending': { en: 'Pending', es: 'Pendiente' },
+  'status.pending': { en: 'Assigned', es: 'Asignado' },
   'status.in-progress': { en: 'In Progress', es: 'En progreso' },
   'status.resolved': { en: 'Resolved', es: 'Resuelto' },
   'status.discarded': { en: 'Discarded', es: 'Descartado' },
+  'status.waiting': { en: 'Waiting on customer', es: 'Esperando al cliente' },
 
-  // Upgrade available
-  'upgradeAvailable.subject': {
-    en: 'Open Helpdesk v{version} is available',
-    es: 'Open Helpdesk v{version} esta disponible',
-  },
-  'upgradeAvailable.title': {
-    en: 'Open Helpdesk v{version} is available',
-    es: 'Open Helpdesk v{version} esta disponible',
-  },
-  'upgradeAvailable.body': {
-    en: 'A new version of Open Helpdesk (v{version}) is available. Check the release notes for details on what\'s new.',
-    es: 'Una nueva version de Open Helpdesk (v{version}) esta disponible. Revisa las notas de la version para mas detalles.',
-  },
-  'upgradeAvailable.button': {
-    en: 'View Release',
-    es: 'Ver Version',
-  },
   // The end of a notice that is not about a ticket (NoticeTemplate)
   'notice.manage': {
     en: 'You can turn this notice off in Settings → Notifications.',
@@ -440,10 +463,6 @@ const translations: Translations = {
   'notice.mandatory': {
     en: 'This notice is always sent by email.',
     es: 'Este aviso llega siempre por correo.',
-  },
-  'upgradeAvailable.disable': {
-    en: 'You can disable upgrade notifications in Admin Settings.',
-    es: 'Puedes desactivar las notificaciones de actualizacion en Configuracion de Administrador.',
   },
 
   // CSAT survey
@@ -466,13 +485,32 @@ const translations: Translations = {
   'csat.good': { en: 'Good', es: 'Buena' },
   'csat.neutral': { en: 'Neutral', es: 'Neutral' },
   'csat.bad': { en: 'Bad', es: 'Mala' },
+  // The page the survey links open: the rating is sent with its button
+  'csat.page.title': { en: 'Rate the help you got', es: 'Valora la ayuda que recibiste' },
+  'csat.page.about': { en: 'About {ticketName}.', es: 'Sobre {ticketName}.' },
+  'csat.page.send': { en: 'Send rating', es: 'Enviar valoración' },
+  'csat.page.thanksTitle': { en: 'Thank you for your feedback', es: 'Gracias por tu opinión' },
+  'csat.page.thanksBody': { en: 'Your rating helps the team improve.', es: 'Tu valoración ayuda al equipo a mejorar.' },
+  'csat.page.alreadyTitle': { en: 'We already have your rating', es: 'Ya tenemos tu valoración' },
+  'csat.page.alreadyBody': { en: 'This survey was already answered. Thank you.', es: 'Esta encuesta ya se respondió. Gracias.' },
+  'csat.page.notFound': { en: 'This survey is no longer available', es: 'Esta encuesta ya no está disponible' },
 };
 
+/** For the test that keeps British English complete: an entry may carry its own 'en-GB' text. */
+export const EMAIL_TRANSLATIONS: Readonly<Translations> = translations;
+
+/** The locale dates are written in: 22 November 2026 in British English, November 22, 2026 in American. */
+export function dateLocale(lang: string | null | undefined): string {
+  if (lang?.toLowerCase().startsWith('es')) return 'es-ES';
+  return lang?.toLowerCase() === 'en-gb' ? 'en-GB' : 'en-US';
+}
+
+/** The text in that language, else in its base language (es-ES reads es), else in English. */
 export function t(key: string, lang: string, vars?: Record<string, string>): string {
   const entry = translations[key];
   if (!entry) return key;
 
-  let text = entry[lang] || entry['en'] || key;
+  let text = entry[lang] || entry[lang.slice(0, 2).toLowerCase()] || entry['en'] || key;
 
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {

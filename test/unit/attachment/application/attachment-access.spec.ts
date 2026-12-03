@@ -33,7 +33,7 @@ import { makeUser } from '../../ticket/application/ticket-security-fixtures';
 // ws-1 holds ticket-1, opened by "reporter" and assigned to "agent". ws-2 holds ticket-2.
 function makeTicket(id: string, workspaceId: string) {
   return new Ticket({
-    id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING,
+    id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING, statusId: 'status-seeded',
     categoryId: 'cat', workspaceId, reporterId: 'reporter', assigneeId: 'agent', ticketNumber: 1,
     tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
     createdAt: null, deletedAt: null,

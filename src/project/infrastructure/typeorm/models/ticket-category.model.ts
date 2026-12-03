@@ -17,6 +17,14 @@ export class TicketCategoryModel {
   @Column()
   name!: string;
 
+  /** The language the name is written in. */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  nameLanguage!: string | null;
+
+  /** The name in other languages, by language code; empty for one an admin wrote. */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  translations!: Record<string, string>;
+
   @Column()
   slug!: string;
 

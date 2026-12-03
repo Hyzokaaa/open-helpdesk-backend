@@ -106,6 +106,7 @@ export class ProjectController {
       categories: categories.map((c) => ({
         id: c.getId(),
         name: c.name,
+        translations: c.translations,
         slug: c.slug,
         color: c.color,
       })),
@@ -250,6 +251,7 @@ export class ProjectController {
     return categories.map((c) => ({
       id: c.getId(),
       name: c.name,
+      translations: c.translations,
       slug: c.slug,
       color: c.color,
     }));

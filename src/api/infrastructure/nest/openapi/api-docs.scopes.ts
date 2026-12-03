@@ -7,6 +7,7 @@ export const SCOPE_DESCRIPTIONS: Record<ApiKeyScope, string> = {
   [ApiKeyScope.COMMENTS_READ]: 'List the comments of a ticket.',
   [ApiKeyScope.COMMENTS_WRITE]: 'Add comments to a ticket.',
   [ApiKeyScope.MEMBERS_READ]: 'List the members of the workspace.',
+  [ApiKeyScope.ORGANIZATIONS_READ]: 'List the organizations of the workspace and read one.',
   [ApiKeyScope.AUTH_EXCHANGE]: 'Create users and agents of the workspace and sign them in (delegated sign-in).',
   [ApiKeyScope.AUTH_EXCHANGE_ADMIN]: 'With `auth:exchange`: also create and sign in supervisors and admins of the workspace. Never granted by default.',
 };

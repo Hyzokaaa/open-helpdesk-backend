@@ -6,6 +6,7 @@ import { MatrixApiError, MatrixClient } from '../matrix-client';
 import { ensureSecureHomeserver } from '../matrix-homeserver-url';
 import { MatrixBotRepository } from '../repositories/matrix-bot.repository';
 import { HandOverMatrixRooms, MatrixRoomsHandOver } from './matrix-rooms-hand-over';
+import { findMatrixHomeserver, matrixServerName } from './matrix-homeserver-resolve';
 
 /** The name the bot's session shows in the Matrix clients' list of sessions. */
 export const MATRIX_DEVICE_NAME = 'Open Helpdesk';
@@ -19,12 +20,6 @@ interface Props {
   accessToken?: string | null;
   /** Only when the server name does not lead to it (no .well-known). */
   homeserverUrl?: string | null;
-}
-
-/** The server part of a Matrix ID, or null when it is not one. */
-export function matrixServerName(userId: string): string | null {
-  const match = /^@[^:\s]+:([A-Za-z0-9.-]+(?::\d+)?)$/.exec(userId.trim());
-  return match ? match[1] : null;
 }
 
 export interface ConnectedMatrixBot {
@@ -56,8 +51,6 @@ export class ConnectMatrixBot {
     if (!serverName) throw new DomainValidationError('Type the bot\'s full Matrix ID, like @helpdesk:example.org');
     if (!props.password && !props.accessToken) throw new DomainValidationError('Type the bot\'s password or an access token');
 
-    // The discovery itself is a request to the typed server
-    if (!props.homeserverUrl?.trim()) await this.ensureReachable(`https://${serverName}`);
     const homeserverUrl = await this.homeserver(serverName, props.homeserverUrl);
     // Typed or found in the server's .well-known: neither may be plain http on the internet
     ensureSecureHomeserver(homeserverUrl);
@@ -97,9 +90,15 @@ export class ConnectMatrixBot {
     if (typed?.trim()) {
       const url = typed.trim().replace(/\/+$/, '');
       if (!/^https?:\/\/[^/]+/.test(url)) throw new DomainValidationError('The server address has to start with https://');
-      return url;
+      ensureSecureHomeserver(url);
+      await this.ensureReachable(url);
+      // The server name typed instead of the homeserver: find it as for an empty field
+      if (await this.client.isHomeserver(url)) return url;
+      return (await findMatrixHomeserver(this.client, new URL(url).host))?.homeserverUrl ?? url;
     }
-    return (await this.client.discoverHomeserver(serverName)) ?? `https://${serverName}`;
+    // The discovery itself is a request to the server name
+    await this.ensureReachable(`https://${serverName}`);
+    return (await findMatrixHomeserver(this.client, serverName))?.homeserverUrl ?? `https://${serverName}`;
   }
 
   private async logIn(homeserverUrl: string, userId: string, password: string) {

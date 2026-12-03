@@ -29,7 +29,7 @@ const user = (id: string, firstName: string) => new User({
 
 const ticket = (overrides: Partial<ConstructorParameters<typeof Ticket>[0]> = {}) => new Ticket({
   id: 'ticket-1', name: 'Printer on fire', description: '<p>The printer <b>burns</b>. My password is hunter2.</p>',
-  priority: TicketPriority.HIGH, status: TicketStatus.OPEN, categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'bob',
+  priority: TicketPriority.HIGH, status: TicketStatus.OPEN, statusId: 'status-seeded', categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'bob',
   assigneeId: null, ticketNumber: 7, tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
   createdAt: new Date(), deletedAt: null, ...overrides,
 });
@@ -213,17 +213,25 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(bodies()[0]).toContain('By: Ana Test');
 
     await notify.execute({ ...base, event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: 'resolved', newStatus: 'pending', reopened: true, actorId: 'ana', occurrence: 'r' });
-    expect(bodies()[1]).toContain('🔁 TK-000007 reopened: resolved → pending');
+    expect(bodies()[1]).toContain('🔁 TK-000007 reopened: resolved → assigned');
+  });
+
+  it('names the statuses somebody named, and words the rest as their behaviour', async () => {
+    await rooms.save(room({ events: [MatrixNoticeEvent.STATUS_CHANGED] }));
+    await notify.execute({ ...base, event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: 'in-progress', newStatus: 'in-progress', oldStatusName: null, newStatusName: { name: 'Awaiting <Deployment>', translations: {} }, reopened: false, actorId: 'ana', occurrence: 'n' });
+    expect(bodies()[0]).toContain('🔄 TK-000007: in progress → Awaiting <Deployment>');
+    // A name is the team's text: escaped in the formatted body
+    expect(String(client.sent[0].content.formatted_body)).toContain('Awaiting &lt;Deployment&gt;');
   });
 
   it('tells a status change that also assigned the ticket in one notice, to rooms that want either', async () => {
     const change = { ...base, event: MatrixNoticeEvent.STATUS_CHANGED as const, oldStatus: 'open', newStatus: 'pending', reopened: false, actorId: 'ana', assigneeChange: { newAssigneeId: 'ana' }, occurrence: 's' };
     await rooms.save(room({ events: [MatrixNoticeEvent.TICKET_ASSIGNED] }));
     expect(await notify.execute(change)).toBe(1);
-    expect(bodies()[0]).toContain('🔄 TK-000007: open → pending · assigned to Ana Test');
+    expect(bodies()[0]).toContain('🔄 TK-000007: open → assigned · assigned to Ana Test');
 
     await notify.execute({ ...change, newStatus: 'open', oldStatus: 'pending', assigneeChange: { newAssigneeId: null }, occurrence: 's2' });
-    expect(bodies()[1]).toContain('TK-000007: pending → open · unassigned');
+    expect(bodies()[1]).toContain('TK-000007: assigned → open · unassigned');
 
     await rooms.save(room({ events: [MatrixNoticeEvent.TICKET_CREATED] }));
     expect(await notify.execute({ ...change, occurrence: 's3' })).toBe(0);
@@ -233,7 +241,7 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     const assigned = { ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED as const, assigneeId: 'ana', statusChange: { oldStatus: 'open', newStatus: 'pending' }, occurrence: 'a' };
     await rooms.save(room({ events: [MatrixNoticeEvent.STATUS_CHANGED] }));
     expect(await notify.execute(assigned)).toBe(1);
-    expect(bodies()[0]).toContain('👤 TK-000007 assigned to Ana Test · open → pending');
+    expect(bodies()[0]).toContain('👤 TK-000007 assigned to Ana Test · open → assigned');
     // Without a status change, a room that only wants status changes does not hear of it
     expect(await notify.execute({ ...assigned, statusChange: undefined, occurrence: 'a2' })).toBe(0);
   });

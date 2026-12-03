@@ -1,3 +1,4 @@
+import { EmailsDisabledReason } from '../../domain/entities/workspace-member';
 import { Query } from '../../../shared/domain/query';
 import { StorageService } from '../../../shared/domain/storage-service';
 import { UserRepository } from '../../../user/domain/repositories/user.repository';
@@ -18,6 +19,11 @@ export interface MemberListItem {
   autoCreated: boolean;
   organizationId: string | null;
   avatarUrl: string | null;
+  /** No email goes to them from this workspace, and who stopped it. */
+  emailsDisabled: boolean;
+  emailsDisabledReason: EmailsDisabledReason | null;
+  /** Suspended in this workspace. */
+  suspended: boolean;
 }
 
 export class ListWorkspaceMembersQuery implements Query<Props, MemberListItem[]> {
@@ -50,6 +56,9 @@ export class ListWorkspaceMembersQuery implements Query<Props, MemberListItem[]>
           role: member.role,
           autoCreated: user?.autoCreated ?? false,
           organizationId: member.organizationId,
+          emailsDisabled: member.emailsDisabled,
+          emailsDisabledReason: member.emailsDisabledReason,
+          suspended: member.suspended,
           avatarUrl,
         };
       }),

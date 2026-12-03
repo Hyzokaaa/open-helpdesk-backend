@@ -13,4 +13,9 @@ export class CreateOrganizationRequest {
   @IsString({ each: true })
   @IsOptional()
   domains?: string[];
+
+  /** 1 to 10 letters or digits, unique in the workspace; checked by the domain, which names the reason. */
+  @IsString()
+  @IsOptional()
+  reference?: string | null;
 }

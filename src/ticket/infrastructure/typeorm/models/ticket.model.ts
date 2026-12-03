@@ -4,6 +4,7 @@ import {
   DeleteDateColumn,
   Entity,
   Index,
+  JoinColumn,
   JoinTable,
   ManyToMany,
   ManyToOne,
@@ -17,6 +18,7 @@ import { DepartmentModel } from '../../../../department/infrastructure/typeorm/m
 import { OrganizationModel } from '../../../../organization/infrastructure/typeorm/models/organization.model';
 import { ProjectModel } from '../../../../project/infrastructure/typeorm/models/project.model';
 import { TicketCategoryModel } from '../../../../project/infrastructure/typeorm/models/ticket-category.model';
+import { WorkspaceTicketStatusModel } from '../../../../ticket-status/infrastructure/typeorm/models/workspace-ticket-status.model';
 
 @Entity('tickets')
 @Index('IDX_tickets_workspace_number', ['workspaceId', 'ticketNumber'], {
@@ -24,6 +26,8 @@ import { TicketCategoryModel } from '../../../../project/infrastructure/typeorm/
 })
 @Index('IDX_tickets_workspace_created_at', ['workspaceId', 'createdAt'])
 @Index('IDX_tickets_workspace_reference', ['workspaceId', 'reference'], { unique: true })
+@Index('IDX_tickets_workspace_status', ['workspaceId', 'status'])
+@Index('IDX_tickets_workspace_status_id', ['workspaceId', 'statusId'])
 export class TicketModel {
   @PrimaryColumn()
   id!: string;
@@ -37,8 +41,19 @@ export class TicketModel {
   @Column()
   priority!: string;
 
+  /** The behaviour of its status (TicketStatus), copied from it so filters and reports keep their index. */
   @Column()
   status!: string;
+
+  // NO ACTION, not RESTRICT: a status in use cannot be deleted either way, but the check waits for
+  // the end of the statement, so purging a workspace (which cascades to its tickets and its
+  // statuses) does not depend on which cascade runs first
+  @ManyToOne(() => WorkspaceTicketStatusModel, { onDelete: 'NO ACTION' })
+  @JoinColumn({ name: 'statusId' })
+  ticketStatus!: WorkspaceTicketStatusModel;
+
+  @Column()
+  statusId!: string;
 
   @ManyToOne(() => TicketCategoryModel, { nullable: true, onDelete: 'SET NULL' })
   category!: TicketCategoryModel | null;
@@ -87,6 +102,11 @@ export class TicketModel {
   @Column({ type: 'jsonb', default: {} })
   customFields!: Record<string, unknown>;
 
+  /** The emails its customer side does not get (CustomerNotices), copied when it was created. */
+  // An object, as customFields: TypeORM deep-compares a jsonb default with the table's, so a string would always differ
+  @Column({ type: 'jsonb', default: { muted: [] } })
+  customerNotices!: Record<string, unknown>;
+
   @Column({ type: 'varchar', nullable: true })
   discardReason!: string | null;
 
@@ -95,6 +115,12 @@ export class TicketModel {
 
   @Column({ default: false })
   resolutionBreached!: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  slaPausedAt!: Date | null;
+
+  @Column({ type: 'integer', default: 0 })
+  slaPausedSeconds!: number;
 
   @Column({ type: 'jsonb', default: {} })
   aiCache!: Record<string, { source: string; result: string }>;
@@ -110,6 +136,9 @@ export class TicketModel {
 
   @Column({ type: 'varchar', nullable: true })
   mailboxId!: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  receivedAddress!: string | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   originDate!: Date | null;
@@ -149,6 +178,10 @@ export class TicketModel {
   /** The last reopen: who, when, why and who had resolved it (TicketReopen). */
   @Column({ type: 'jsonb', nullable: true })
   lastReopen!: Record<string, unknown> | null;
+
+  /** The closed ticket this one follows up (the customer wrote to it after the reopen window). */
+  @Column({ type: 'varchar', nullable: true })
+  followUpOfId!: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

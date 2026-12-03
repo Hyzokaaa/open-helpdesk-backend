@@ -5,6 +5,7 @@ import { WebhookEvent } from '../../../../webhook/domain/enums/webhook-event.enu
 import { WebhookDeliveryService } from '../../../../webhook/infrastructure/nest/services/webhook-delivery.service';
 import { TicketPriority } from '../../../../ticket/domain/enums/ticket-priority.enum';
 import { TicketStatus } from '../../../../ticket/domain/enums/ticket-status.enum';
+import { SELECTABLE_STATUSES } from '../../../../ticket/domain/ticket-status-behaviour';
 import { TicketReopenReason } from '../../../../ticket/domain/enums/ticket-reopen-reason.enum';
 import { NOT_DELIVERED_EXTENSION } from './api-docs.constants';
 
@@ -75,13 +76,25 @@ export class WebhookTicketStatusChangedData extends WebhookWorkspaceFields {
   @ApiProperty({ example: 'Cannot log in to the portal', description: 'Ticket title.' })
   ticketName!: string;
 
-  @ApiProperty({ enum: TicketStatus, enumName: 'TicketStatus', description: 'Status before the change.' })
+  @ApiProperty({ enum: SELECTABLE_STATUSES, enumName: 'TicketStatus', description: 'What the status before the change did.' })
   oldStatus!: TicketStatus;
 
-  @ApiProperty({ enum: TicketStatus, enumName: 'TicketStatus', description: 'Status after the change.' })
+  @ApiProperty({ enum: SELECTABLE_STATUSES, enumName: 'TicketStatus', description: 'What the status after the change does. It can stay the same when the ticket moves between two statuses of one behaviour.' })
   newStatus!: TicketStatus;
 
-  @ApiProperty({ example: ULID, description: 'User who changed the status.' })
+  @ApiProperty({ example: ULID, description: 'Workspace status before the change (see `GET /ticket-statuses`).' })
+  oldStatusId!: string;
+
+  @ApiProperty({ example: 'In Progress', description: 'Name of that status as written: the workspace\'s, or the one a built-in status got in the workspace\'s language. Never translated per reader.' })
+  oldStatusName!: string;
+
+  @ApiProperty({ example: ULID, description: 'Workspace status after the change (see `GET /ticket-statuses`).' })
+  newStatusId!: string;
+
+  @ApiProperty({ example: 'Waiting on customer', description: 'Name of that status: the workspace\'s, or the English name of a built-in status nobody renamed.' })
+  newStatusName!: string;
+
+  @ApiProperty({ example: ULID, description: 'User who changed the status. A customer, when their reply took a ticket waiting on them back to work.' })
   changedById!: string;
 }
 
@@ -98,6 +111,18 @@ export class WebhookTicketReopenedData extends WebhookWorkspaceFields {
 
   @ApiProperty({ enum: [TicketStatus.OPEN, TicketStatus.PENDING, TicketStatus.IN_PROGRESS], description: 'Where it went back to: `pending` or `in-progress` with an assignee, or `open` (the queue, nobody assigned).' })
   newStatus!: TicketStatus;
+
+  @ApiProperty({ example: ULID, description: 'Workspace status before the change (see `GET /ticket-statuses`).' })
+  oldStatusId!: string;
+
+  @ApiProperty({ example: 'In Progress', description: 'Name of that status as written: the workspace\'s, or the one a built-in status got in the workspace\'s language. Never translated per reader.' })
+  oldStatusName!: string;
+
+  @ApiProperty({ example: ULID, description: 'Workspace status after the change (see `GET /ticket-statuses`).' })
+  newStatusId!: string;
+
+  @ApiProperty({ example: 'Waiting on customer', description: 'Name of that status: the workspace\'s, or the English name of a built-in status nobody renamed.' })
+  newStatusName!: string;
 
   @ApiProperty({ example: ULID, description: 'User who reopened it: a team member, or the requester from the portal.' })
   reopenedById!: string;
@@ -144,7 +169,7 @@ export class WebhookCommentCreatedData extends WebhookWorkspaceFields {
   @ApiProperty({ example: 'Cannot log in to the portal', description: 'Ticket title.' })
   ticketName!: string;
 
-  @ApiPropertyOptional({ example: 'TK-000042', description: 'Ticket reference in the workspace format (sequential like TK-000042 or random like TK-7QX4M2K). Opaque: show it, do not parse it. Absent on comments that arrive as email replies.' })
+  @ApiPropertyOptional({ example: 'TK-000042', description: 'Ticket reference in the workspace format (sequential like TK-000042 or random like TK-7QX4M2K, with the reference of its organization after the prefix when the workspace adds it: TK-ACME-000042). Opaque: show it, do not parse it. Absent on comments that arrive as email replies.' })
   ticketNumber?: string;
 
   @ApiProperty({ example: ULID })
@@ -167,6 +192,9 @@ export class WebhookCommentCreatedData extends WebhookWorkspaceFields {
 
   @ApiProperty({ type: String, nullable: true, description: 'Mailbox of the ticket; null when the ticket did not come from email.' })
   mailboxId!: string | null;
+
+  @ApiPropertyOptional({ example: true, description: 'Present and `true` when the comment is an email a machine wrote (an out-of-office reply, a bounce): only the team is told of it, and the customer side gets no email about it. Absent otherwise.' })
+  automatic?: boolean;
 }
 
 /** Mirrors TicketFieldChange. */
@@ -203,7 +231,7 @@ export class WebhookTicketUpdatedData extends WebhookWorkspaceFields {
   @ApiProperty({ example: ULID })
   ticketId!: string;
 
-  @ApiProperty({ example: 'TK-000042', description: 'Ticket reference in the workspace format (sequential like TK-000042 or random like TK-7QX4M2K). Opaque: show it, do not parse it.' })
+  @ApiProperty({ example: 'TK-000042', description: 'Ticket reference in the workspace format (sequential like TK-000042 or random like TK-7QX4M2K, with the reference of its organization after the prefix when the workspace adds it: TK-ACME-000042). Opaque: show it, do not parse it.' })
   ticketNumber!: string;
 
   @ApiProperty({ example: 'Cannot log in to the portal', description: 'Ticket title after the edit.' })
@@ -221,7 +249,7 @@ export class WebhookTicketDeletedData extends WebhookWorkspaceFields {
   @ApiProperty({ example: ULID })
   ticketId!: string;
 
-  @ApiProperty({ example: 'TK-000042', description: 'Ticket reference in the workspace format (sequential like TK-000042 or random like TK-7QX4M2K). Opaque: show it, do not parse it.' })
+  @ApiProperty({ example: 'TK-000042', description: 'Ticket reference in the workspace format (sequential like TK-000042 or random like TK-7QX4M2K, with the reference of its organization after the prefix when the workspace adds it: TK-ACME-000042). Opaque: show it, do not parse it.' })
   ticketNumber!: string;
 
   @ApiProperty({ example: 'Cannot log in to the portal', description: 'Ticket title.' })
@@ -317,7 +345,7 @@ const WEBHOOK_EVENT_DOCS: Record<WebhookEvent, WebhookEventDoc> = {
   },
   [WebhookEvent.TICKET_STATUS_CHANGED]: {
     summary: 'Ticket status changed',
-    description: 'A ticket moved to another status, in the web app or through the public API. Note the camelCase event name. A reopen sends it too, besides `ticket.reopened`.',
+    description: 'A ticket moved to another status, in the web app or through the public API. Note the camelCase event name. A reopen sends it too, besides `ticket.reopened`. When an admin deletes or deactivates a workspace status and moves its tickets to another one of the same behaviour, it is sent for each ticket moved (tickets in the trash excepted): `oldStatus` and `newStatus` are then the same, and `oldStatusName` keeps the name of a deleted status.',
     payload: WebhookTicketStatusChangedPayload,
   },
   [WebhookEvent.TICKET_REOPENED]: {
@@ -327,7 +355,7 @@ const WEBHOOK_EVENT_DOCS: Record<WebhookEvent, WebhookEventDoc> = {
   },
   [WebhookEvent.TICKET_ASSIGNED]: {
     summary: 'Ticket assigned',
-    description: 'A ticket was assigned, reassigned or unassigned, in the web app or through the public API. A status change sends it too when it moves the assignee: to `open` unassigns, and an unassigned ticket moved to `pending` or `in-progress` is assigned to whoever moved it.',
+    description: 'A ticket was assigned, reassigned or unassigned, in the web app or through the public API. A status change sends it too when it moves the assignee: to `open` unassigns, and an unassigned ticket moved to work (`pending`, `in-progress` or `waiting`) is assigned to whoever moved it.',
     payload: WebhookTicketAssignedPayload,
   },
   [WebhookEvent.TICKET_DELETED]: {

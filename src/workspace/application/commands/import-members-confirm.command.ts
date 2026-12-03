@@ -15,6 +15,8 @@ interface ImportRow {
 
 interface Props {
   workspaceId: string;
+  /** The language of the accounts created: the workspace's, when picked */
+  language?: string | null;
   rows: ImportRow[];
   skipVerification: boolean;
   requestingUserId: string;
@@ -45,6 +47,7 @@ export class ImportMembersConfirmCommand implements Command<Props, ConfirmResult
 
     const { addedMembers, ...result } = await this.confirmImport.execute({
       workspaceId: props.workspaceId,
+      language: props.language,
       rows: props.rows,
       skipVerification: props.skipVerification,
     });

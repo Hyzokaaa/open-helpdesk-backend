@@ -22,6 +22,9 @@ class RecordingRewriter implements TicketReferenceRewriter {
   async countDiffering() {
     return 0;
   }
+  async saveFormatAndRewriteAll() {
+    return 0;
+  }
 }
 
 describe('ConvertTicketReferences', () => {
@@ -44,12 +47,12 @@ describe('ConvertTicketReferences', () => {
     const result = await convert.execute({ workspaceId: 'ws-1', confirmName: '  acme   SUPPORT ' });
 
     expect(result.converted).toBe(7);
-    expect(rewriter.calls).toEqual([{ workspaceId: 'ws-1', format: { style: 'random', prefix: 'ACME', secret: 'k' } }]);
+    expect(rewriter.calls).toEqual([{ workspaceId: 'ws-1', format: { style: 'random', prefix: 'ACME', secret: 'k', includeOrganization: false } }]);
   });
 
   it('uses the default format for a workspace that never changed it', async () => {
     await convert.execute({ workspaceId: 'ws-1', confirmName: 'Acme Support' });
-    expect(rewriter.calls[0].format).toEqual({ style: 'sequential', prefix: 'TK', secret: null });
+    expect(rewriter.calls[0].format).toEqual({ style: 'sequential', prefix: 'TK', secret: null, includeOrganization: false });
   });
 
   it('refuses without the workspace name, touching nothing', async () => {

@@ -1,5 +1,8 @@
 import { extractThreadIds, ThreadIds } from '../../../email/domain/ticket-email-thread';
+import { SENT_BY_HELPDESK_HEADER } from '../../../email/domain/auto-submitted';
 import { htmlToText } from '../../domain/email-reply-html-rules';
+import { automaticEmailReason, readEmailHeaders } from '../../domain/automatic-email';
+import { AutomaticEmailReason } from '../../domain/enums/automatic-email-reason.enum';
 
 export interface ParsedInboundEmail {
   fromAddress: string;
@@ -18,6 +21,13 @@ export interface ParsedInboundEmail {
   attachments: ParsedAttachment[];
   mailboxId?: string;
   date?: Date;
+  /**
+   * Why a machine wrote it (an out-of-office reply, a bounce, a list, a robot), when one did; null
+   * when a person did. It still reaches a ticket, but the helpdesk never answers it.
+   */
+  automatic?: AutomaticEmailReason | null;
+  /** It carries the helpdesk's own marker (see SENT_BY_HELPDESK_HEADER): an email it sent */
+  sentByHelpdesk?: boolean;
 }
 
 export interface ParsedAttachment {
@@ -40,6 +50,7 @@ export class ImapEmailParser {
     // The answered message is in In-Reply-To; References holds the rest of the thread
     const thread = extractThreadIds(envelope.inReplyTo, inReplyTo, references);
 
+    const headers = readEmailHeaders(rawMime);
     return {
       fromAddress,
       fromName: envelope.fromName || undefined,
@@ -50,6 +61,8 @@ export class ImapEmailParser {
       thread,
       attachments,
       date: envelope.date ?? undefined,
+      automatic: automaticEmailReason(headers, fromAddress),
+      sentByHelpdesk: headers.has(SENT_BY_HELPDESK_HEADER.toLowerCase()),
     };
   }
 

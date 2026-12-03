@@ -1,3 +1,4 @@
+import { SetUserEmails } from '../../../domain/services/user-set-emails';
 import {
   BadRequestException,
   Body,
@@ -7,6 +8,7 @@ import {
   ForbiddenException,
   NotFoundException,
   Get,
+  HttpCode,
   Inject,
   Param,
   Patch,
@@ -53,21 +55,28 @@ import { StorageService } from '../../../../shared/domain/storage-service';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { RegisterUserRequest } from '../dto/register-user.request';
 import { UpdateUserNameRequest } from '../dto/update-user-name.request';
+import { UpdateUserLanguageRequest } from '../dto/update-user-language.request';
+import { UpdateUserThemeRequest } from '../dto/update-user-theme.request';
+import { UpdateUserDateFormatRequest } from '../dto/update-user-date-format.request';
+import { UpdateUserTimezoneRequest } from '../dto/update-user-timezone.request';
+import { UpdateUserTicketOpenModeRequest } from '../dto/update-user-ticket-open-mode.request';
 import { ChangePasswordRequest } from '../dto/change-password.request';
 import { SortDto } from '../../../../shared/nest/dto/sort.dto';
-import { imageUploadOptions, RASTER_IMAGE_MIMES } from '../../../../shared/infrastructure/nest/image-upload-options';
+import { imageUploadOptions } from '../../../../shared/infrastructure/nest/image-upload-options';
 import { normalizeUserName } from '../../../domain/user-name';
-
-const MIME_TO_EXT: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/webp': '.webp',
-};
+import { TypeOrmSystemLanguageSettingsRepository } from '../../typeorm/repositories/typeorm-system-language-settings.repository';
+import { AVATAR_MAX_BYTES, AVATAR_MIME_TYPES } from '../../../domain/user-avatar';
+import { SetUserAvatar } from '../../../domain/services/user-avatar-set';
+import { UploadAvatarCommand } from '../../../application/commands/upload-avatar.command';
+import { ImportAvatarCommand } from '../../../application/commands/import-avatar.command';
+import { ImportAvatarRequest } from '../dto/import-avatar.request';
+import { AvatarImportService } from '../services/avatar-import.service';
 
 @Controller('users')
 export class UserController {
   constructor(
     @Inject() private readonly userRepository: TypeOrmUserRepository,
+    @Inject() private readonly languageSettingsRepository: TypeOrmSystemLanguageSettingsRepository,
     @Inject() private readonly accountRepository: TypeOrmAccountRepository,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly passwordHasher: BcryptPasswordHasher,
@@ -76,6 +85,7 @@ export class UserController {
     @Inject() private readonly sessionRepository: TypeOrmUserSessionRepository,
     @Inject() private readonly eventPublisher: NestEventPublisher,
     @Inject() private readonly creationSettingsRepository: TypeOrmWorkspaceCreationSettingsRepository,
+    @Inject() private readonly avatarImports: AvatarImportService,
     private readonly config: ConfigService,
   ) {}
 
@@ -86,6 +96,7 @@ export class UserController {
       this.userRepository,
       this.storage,
       workspaceCreationPolicy(this.creationSettingsRepository, this.config),
+      this.avatarImports.fetchers(),
     );
     return query.execute({ userId: user.userId });
   }
@@ -126,7 +137,7 @@ export class UserController {
   @SkipEmailVerification()
   @Patch('me/language')
   async updateLanguage(
-    @Body() body: { language: string },
+    @Body() body: UpdateUserLanguageRequest,
     @CurrentUser() authUser: AuthUser,
   ) {
     const existing = await this.userRepository.findById(authUser.userId);
@@ -156,7 +167,7 @@ export class UserController {
   @SkipEmailVerification()
   @Patch('me/theme')
   async updateTheme(
-    @Body() body: { theme: string },
+    @Body() body: UpdateUserThemeRequest,
     @CurrentUser() authUser: AuthUser,
   ) {
     const existing = await this.userRepository.findById(authUser.userId);
@@ -186,14 +197,9 @@ export class UserController {
   @SkipEmailVerification()
   @Patch('me/date-format')
   async updateDateFormat(
-    @Body() body: { dateFormat: string },
+    @Body() body: UpdateUserDateFormatRequest,
     @CurrentUser() authUser: AuthUser,
   ) {
-    const validFormats = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'];
-    if (!validFormats.includes(body.dateFormat)) {
-      throw new Error('Invalid date format');
-    }
-
     const existing = await this.userRepository.findById(authUser.userId);
     const service = new UpdateUserProfile(this.userRepository);
     const command = new UpdateUserProfileCommand(service);
@@ -218,10 +224,38 @@ export class UserController {
     return result;
   }
 
+  /** Where tickets open for them, over their workspace's choice; null keeps the workspace's */
+  @SkipEmailVerification()
+  @Patch('me/ticket-open-mode')
+  async updateTicketOpenMode(
+    @Body() body: UpdateUserTicketOpenModeRequest,
+    @CurrentUser() authUser: AuthUser,
+  ) {
+    const existing = await this.userRepository.findById(authUser.userId);
+    const result = await new UpdateUserProfileCommand(new UpdateUserProfile(this.userRepository)).execute({
+      userId: authUser.userId,
+      ticketOpenMode: body.ticketOpenMode,
+    });
+
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.USER_TICKET_OPEN_MODE_CHANGED,
+      entityType: 'user',
+      entityId: authUser.userId,
+      userId: authUser.userId,
+      workspaceId: null,
+      metadata: { before: existing?.ticketOpenMode ?? null, after: result.ticketOpenMode },
+      category: AuditCategory.USER,
+      level: AuditLevel.INFO,
+      source: 'ui',
+    });
+
+    return result;
+  }
+
   @SkipEmailVerification()
   @Patch('me/timezone')
   async updateTimezone(
-    @Body() body: { timezone: string },
+    @Body() body: UpdateUserTimezoneRequest,
     @CurrentUser() authUser: AuthUser,
   ) {
     const existing = await this.userRepository.findById(authUser.userId);
@@ -309,7 +343,7 @@ export class UserController {
     @Body() body: RegisterUserRequest,
     @CurrentUser() user: AuthUser,
   ) {
-    const service = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher);
+    const service = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher, this.languageSettingsRepository);
     const command = new RegisterUserCommand(service);
     const result = await command.execute({
       email: body.email,
@@ -445,36 +479,57 @@ export class UserController {
     });
   }
 
+  @Patch(':id/emails')
+  async setEmails(
+    @Param('id') id: string,
+    @Body() body: { disabled: boolean },
+    @CurrentUser() user: AuthUser,
+  ) {
+    if (typeof body?.disabled !== 'boolean') throw new BadRequestException('disabled must be true or false');
+    const { user: target, changed } = await new SetUserEmails(this.userRepository).execute({
+      targetUserId: id,
+      disabled: body.disabled,
+      requestingUserIsAdmin: user.isSystemAdmin,
+    });
+    if (changed) {
+      await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+        action: AuditAction.USER_EMAILS_CHANGED,
+        entityType: 'user',
+        entityId: id,
+        userId: user.userId,
+        workspaceId: null,
+        metadata: { target: target.email, before: { emailsDisabled: !target.emailsDisabled }, after: { emailsDisabled: target.emailsDisabled } },
+        category: AuditCategory.USER,
+        level: AuditLevel.INFO,
+        source: 'ui',
+      });
+    }
+    return { emailsDisabled: target.emailsDisabled };
+  }
+
   @Post('me/avatar')
-  @UseInterceptors(FileInterceptor('file', imageUploadOptions(1024 * 1024, RASTER_IMAGE_MIMES)))
-  async uploadAvatar(
+  // SetUserAvatar checks the type and size; these limits stop a wrong file before it is read whole
+  @UseInterceptors(FileInterceptor('file', imageUploadOptions(AVATAR_MAX_BYTES, AVATAR_MIME_TYPES)))
+  uploadAvatar(
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() authUser: AuthUser,
   ) {
     if (!file) throw new BadRequestException('No file uploaded');
-    if (file.size > 1024 * 1024)
-      throw new BadRequestException('Avatar must be 1MB or less');
+    const command = new UploadAvatarCommand(new SetUserAvatar(this.userRepository, this.storage), this.storage);
+    return command.execute({ userId: authUser.userId, bytes: file.buffer, mimeType: file.mimetype });
+  }
 
-    const allowedMimes = ['image/png', 'image/jpeg', 'image/webp'];
-    if (!allowedMimes.includes(file.mimetype))
-      throw new BadRequestException('Avatar must be PNG, JPEG, or WebP');
-
-    const user = await this.userRepository.findById(authUser.userId);
-    if (!user) throw new NotFoundException('User not found');
-
-    const ext = MIME_TO_EXT[file.mimetype] ?? '.png';
-    const key = `users/${user.getId()}/avatar${ext}`;
-
-    if (user.avatarKey && user.avatarKey !== key) {
-      await this.storage.delete(user.avatarKey);
-    }
-
-    await this.storage.upload(file.buffer, key, file.mimetype);
-    user.avatarKey = key;
-    await this.userRepository.update(user);
-
-    const avatarUrl = await this.storage.getPresignedUrl(key);
-    return { avatarUrl };
+  /** Downloads the person's picture from another service and makes it their avatar, replacing the one they had. */
+  @Post('me/avatar/import')
+  @HttpCode(200)
+  // Each one makes the server call that service: not as often as someone can click
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  importAvatar(
+    @Body() body: ImportAvatarRequest,
+    @CurrentUser() authUser: AuthUser,
+  ) {
+    const command = new ImportAvatarCommand(this.avatarImports.importer(), this.storage);
+    return command.execute({ userId: authUser.userId, source: body.source });
   }
 
   @Delete('me/avatar')

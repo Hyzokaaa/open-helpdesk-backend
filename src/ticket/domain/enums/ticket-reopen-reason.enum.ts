@@ -6,4 +6,6 @@ export enum TicketReopenReason {
   OTHER = 'other',
   /** The requester said, in the portal, that it is not solved. */
   REQUESTER = 'requester',
+  /** The customer answered by email within the workspace's window. */
+  CUSTOMER_REPLY = 'customer-reply',
 }

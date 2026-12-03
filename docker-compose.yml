@@ -1,6 +1,21 @@
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
+    # Each PostgreSQL version keeps its data in its own folder of the volume, and the image does not
+    # start on an older version's data: this says which script moves it to the new one
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          for f in /var/lib/postgresql/PG_VERSION /var/lib/postgresql/*/docker/PG_VERSION; do
+            if [ -s "$$f" ]; then
+              echo "This volume holds the database of PostgreSQL $$(cat "$$f"). Run upgrade-postgres.sh (next to docker-compose.yml) to move it to PostgreSQL $$PG_MAJOR."
+              exit 1
+            fi
+          done
+        fi
+        exec docker-entrypoint.sh postgres
     ports:
       - "${DB_PORT:-5432}:5432"
     environment:

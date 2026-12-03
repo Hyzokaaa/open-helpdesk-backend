@@ -1,6 +1,13 @@
 import { SortOptions } from '../../../shared/domain/sort-options';
 import { Workspace } from '../entities/workspace';
 
+/** What the system administrators' list shows of each workspace besides its own fields. */
+export interface WorkspaceListStats {
+  memberCount: number;
+  ticketCount: number;
+  createdAt: Date | null;
+}
+
 export interface WorkspaceRepository {
   create(workspace: Workspace): Promise<void>;
   findById(id: string): Promise<Workspace | null>;
@@ -9,6 +16,8 @@ export interface WorkspaceRepository {
   /** Live workspaces whose custom domain is verified, for the daily DNS check. */
   findWithVerifiedCustomDomain(): Promise<Workspace[]>;
   findAll(sort?: SortOptions): Promise<Workspace[]>;
+  /** Members, live tickets and creation date of the given workspaces, keyed by workspace id. */
+  findListStats(ids: string[]): Promise<Map<string, WorkspaceListStats>>;
   update(workspace: Workspace): Promise<void>;
   /** Erases the workspace for good, deleted or not; its data goes with it. */
   delete(id: string): Promise<void>;

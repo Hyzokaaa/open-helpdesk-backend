@@ -1,41 +1,45 @@
-import { User } from '../../../user/domain/entities/user';
-import { DispatchNotifications, DispatchResult } from '../../../notification/domain/services/notification-dispatch';
-import { NotificationType } from '../../../notification/domain/enums/notification-type.enum';
+import { NoticeSender, SentNotice } from '../../../notification/domain/services/notice-send';
+import { UPGRADE_AVAILABLE_NOTICE } from '../../../notification/domain/core-notice-kinds';
 import { SystemNotificationSettings } from '../entities/system-notification-settings';
 
+/** The page the notice opens: the installation's updates, with what is new. */
+export const UPGRADE_NOTICE_PATH = '/dashboard/admin/updates';
+
 interface NotifyResult {
-  dispatched: boolean;
-  lastNotifiedVersion: string;
-  emailRecipients: DispatchResult['emailRecipients'];
+  version: string;
+  sent: SentNotice;
 }
 
+/**
+ * Tells the installation's admins about a newer version, once per version, on the ways the
+ * installation leaves on; each admin's own choices do the rest. The version is marked as told
+ * before telling: a notice that fails halfway is never sent again every hour.
+ */
 export class NotifyVersionUpdate {
   constructor(
     private readonly settings: SystemNotificationSettings,
-    private readonly users: User[],
-    private readonly dispatch: DispatchNotifications,
+    private readonly notices: NoticeSender,
+    private readonly saveSettings: (settings: SystemNotificationSettings) => Promise<void>,
   ) {}
 
-  async execute(latestVersion: string, releaseUrl: string): Promise<NotifyResult | null> {
+  async execute(latestVersion: string): Promise<NotifyResult | null> {
     if (!this.settings.upgradeEnabled) return null;
     if (this.settings.lastNotifiedVersion === latestVersion) return null;
 
-    const { emailRecipients } = await this.dispatch.execute({
-      users: this.users,
-      type: NotificationType.UPGRADE_AVAILABLE,
-      title: `Open Helpdesk v${latestVersion} is available`,
-      ticketId: null,
-      workspaceSlug: '',
-      inAppPrefKey: 'inAppUpgradeAvailable',
-      emailPrefKey: 'emailUpgradeAvailable',
-      // The installation's "In the app" switch; the email one is applied by whoever sends it
-      inApp: this.settings.upgradeInApp,
-    });
+    this.settings.lastNotifiedVersion = latestVersion;
+    await this.saveSettings(this.settings);
 
-    return {
-      dispatched: true,
-      lastNotifiedVersion: latestVersion,
-      emailRecipients,
-    };
+    const sent = await this.notices.send({
+      kind: UPGRADE_AVAILABLE_NOTICE.key,
+      workspace: null,
+      data: { version: latestVersion },
+      path: UPGRADE_NOTICE_PATH,
+      channels: {
+        email: this.settings.upgradeEmail,
+        inApp: this.settings.upgradeInApp,
+        matrix: this.settings.upgradeMatrix,
+      },
+    });
+    return { version: latestVersion, sent };
   }
 }

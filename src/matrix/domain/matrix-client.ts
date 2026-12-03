@@ -11,6 +11,13 @@ export interface MatrixLogin {
 export interface MatrixClient {
   /** The homeserver a server name delegates to (.well-known/matrix/client), or null. */
   discoverHomeserver(serverName: string): Promise<string | null>;
+  /**
+   * The host a server name delegates federation to (.well-known/matrix/server), as https://host
+   * without the federation port, or null. Only a candidate: the client API may live elsewhere.
+   */
+  discoverFederationHost(serverName: string): Promise<string | null>;
+  /** Whether a Matrix homeserver answers at that address (its list of client API versions). */
+  isHomeserver(homeserverUrl: string): Promise<boolean>;
   login(homeserverUrl: string, user: string, password: string, deviceName: string): Promise<MatrixLogin>;
   whoami(homeserverUrl: string, accessToken: string): Promise<{ userId: string; deviceId: string | null }>;
   /** Ends the session: the token stops working. */
@@ -35,6 +42,19 @@ export interface MatrixClient {
   setPowerLevels(homeserverUrl: string, accessToken: string, roomId: string, content: Record<string, unknown>): Promise<void>;
   /** Uploads a file to the homeserver's media store; answers its mxc:// URI. */
   uploadMedia(homeserverUrl: string, accessToken: string, bytes: Buffer, mimeType: string, fileName: string): Promise<string>;
+  /** The mxc:// URI of a user's profile picture, or null when they have none. */
+  profileAvatarUrl(homeserverUrl: string, accessToken: string, userId: string): Promise<string | null>;
+  /**
+   * A file of the media store, by its mxc:// URI: through authenticated media, or the older open API
+   * on servers without it. Rejects when it is larger than maxBytes.
+   */
+  downloadMedia(homeserverUrl: string, accessToken: string, mxcUri: string, maxBytes: number): Promise<Buffer>;
+}
+
+/** The server and media ID of an mxc:// URI, or null when it is not one. */
+export function parseMxcUri(uri: string): { server: string; mediaId: string } | null {
+  const match = /^mxc:\/\/([A-Za-z0-9.\-:[\]]+)\/([A-Za-z0-9_-]+)$/.exec(uri.trim());
+  return match ? { server: match[1], mediaId: match[2] } : null;
 }
 
 /** An answer of the homeserver other than success, or no answer at all (status 0). */

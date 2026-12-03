@@ -10,11 +10,13 @@ interface Props {
   userId: string;
   appName?: string | null;
   appSubtitle?: string | null;
+  avatarStyle?: string | null;
 }
 
 export interface SetBrandingResponse {
   appName: string | null;
   appSubtitle: string | null;
+  avatarStyle: string | null;
 }
 
 export class SetBrandingCommand implements Command<Props, SetBrandingResponse> {
@@ -28,6 +30,7 @@ export class SetBrandingCommand implements Command<Props, SetBrandingResponse> {
       workspaceId: props.workspaceId,
       appName: props.appName,
       appSubtitle: props.appSubtitle,
+      avatarStyle: props.avatarStyle,
     });
 
     await this.createAuditLog.execute({
@@ -36,7 +39,7 @@ export class SetBrandingCommand implements Command<Props, SetBrandingResponse> {
       entityId: workspace.getId(),
       userId: props.userId,
       workspaceId: workspace.getId(),
-      metadata: { appName: workspace.appName, appSubtitle: workspace.appSubtitle },
+      metadata: { appName: workspace.appName, appSubtitle: workspace.appSubtitle, avatarStyle: workspace.avatarStyle },
       category: AuditCategory.WORKSPACE,
       level: AuditLevel.INFO,
       source: 'ui',
@@ -45,6 +48,7 @@ export class SetBrandingCommand implements Command<Props, SetBrandingResponse> {
     return {
       appName: workspace.appName,
       appSubtitle: workspace.appSubtitle,
+      avatarStyle: workspace.avatarStyle,
     };
   }
 }

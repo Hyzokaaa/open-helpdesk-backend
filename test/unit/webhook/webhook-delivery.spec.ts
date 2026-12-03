@@ -20,7 +20,9 @@ describe('WebhookDeliveryService', () => {
     findActiveByWorkspaceAndEvent: async (workspaceId: string, event: string) =>
       webhooks.filter((h) => h.workspaceId === workspaceId && h.isActive && h.events.includes(event)),
   };
-  const service = () => new WebhookDeliveryService(repository as any);
+  // The workspace statuses: "st-2" is one the workspace named
+  const statuses = { findById: async (id: string) => (id === 'st-2' ? { name: 'Awaiting approval', behaviour: 'waiting' } : null) };
+  const service = () => new WebhookDeliveryService(repository as any, statuses as any);
   const hook = (events: string[], overrides: Partial<{ id: string; isActive: boolean; workspaceId: string }> = {}) =>
     new Webhook({ id: overrides.id ?? 'wh-1', workspaceId: overrides.workspaceId ?? 'ws-1', url: 'https://hooks.example.com/in', events, secret: SECRET, isActive: overrides.isActive ?? true, createdAt: null });
   const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -74,7 +76,7 @@ describe('WebhookDeliveryService', () => {
     ['onCommentCreated', 'comment.created'],
   ] as const)('%s delivers %s to the webhooks subscribed to it only', async (handler, event) => {
     webhooks = [hook([event], { id: 'a' }), hook(['other.event'], { id: 'b' }), hook([event], { id: 'c', isActive: false }), hook([event], { id: 'd', workspaceId: 'ws-2' })];
-    await service()[handler]({ workspaceId: 'ws-1', ticketId: 't-1' });
+    await (service() as any)[handler]({ workspaceId: 'ws-1', ticketId: 't-1', oldStatus: 'open', newStatus: 'pending' });
     await flush();
 
     expect(calls).toHaveLength(1);
@@ -84,13 +86,36 @@ describe('WebhookDeliveryService', () => {
 
   it('keeps the fields that only steer our own notices out of the payload', async () => {
     webhooks = [hook(['ticket.statusChanged', 'ticket.assigned'])];
-    await service().onTicketStatusChanged({ workspaceId: 'ws-1', ticketId: 't-1', quiet: true, assigneeChange: { newAssigneeId: 'u' } } as any);
+    await service().onTicketStatusChanged({ workspaceId: 'ws-1', ticketId: 't-1', oldStatus: 'open', newStatus: 'pending', quiet: true, assigneeChange: { newAssigneeId: 'u' } } as any);
     await service().onTicketAssigned({ workspaceId: 'ws-1', ticketId: 't-1', statusChange: { oldStatus: 'open', newStatus: 'pending' }, followsStatusChange: true } as any);
     await flush();
-    expect(calls.map((c) => JSON.parse(c.init.body as string).data)).toEqual([
-      { workspaceId: 'ws-1', ticketId: 't-1' },
-      { workspaceId: 'ws-1', ticketId: 't-1' },
-    ]);
+    const [statusChanged, assigned] = calls.map((c) => JSON.parse(c.init.body as string).data);
+    expect(statusChanged).not.toHaveProperty('quiet');
+    expect(statusChanged).not.toHaveProperty('assigneeChange');
+    expect(assigned).toEqual({ workspaceId: 'ws-1', ticketId: 't-1' });
+  });
+
+  it('tells the workspace statuses a ticket moved between, with their names as the API gives them', async () => {
+    webhooks = [hook(['ticket.statusChanged', 'ticket.reopened'])];
+    const move = { workspaceId: 'ws-1', ticketId: 't-1', oldStatus: 'in-progress', newStatus: 'waiting', oldStatusId: 'st-1', newStatusId: 'st-2' };
+    await service().onTicketStatusChanged(move as any);
+    await service().onTicketReopened({ ...move, oldStatus: 'resolved', newStatus: 'in-progress', oldStatusId: 'st-3', newStatusId: 'st-1' } as any);
+    await flush();
+    expect(JSON.parse(calls[0].init.body as string).data).toEqual({
+      ...move, oldStatusName: 'In Progress', newStatusName: 'Awaiting approval',
+    });
+    expect(JSON.parse(calls[1].init.body as string).data).toMatchObject({ oldStatusName: 'Resolved', newStatusName: 'In Progress' });
+  });
+
+  it('names a status deleted along the change by the name the event brings', async () => {
+    webhooks = [hook(['ticket.statusChanged'])];
+    // "st-gone" was deleted, its tickets moved to "st-2": it can no longer be looked up
+    const move = { workspaceId: 'ws-1', ticketId: 't-1', oldStatus: 'waiting', newStatus: 'waiting', oldStatusId: 'st-gone', newStatusId: 'st-2' };
+    await service().onTicketStatusChanged({ ...move, quiet: true, formerStatusName: 'Pending vendor' } as any);
+    await flush();
+    expect(JSON.parse(calls[0].init.body as string).data).toEqual({
+      ...move, oldStatusName: 'Pending vendor', newStatusName: 'Awaiting approval',
+    });
   });
 
   describe('when workspaces may not reach the private network (ALLOW_PRIVATE_NETWORK_URLS=false)', () => {

@@ -6,6 +6,7 @@ interface Props {
   url: string;
   events: string[];
   secret: string;
+  secretUnreadable?: boolean;
   isActive: boolean;
   createdAt: Date | null;
 }
@@ -16,6 +17,8 @@ export class Webhook {
   url: string;
   events: string[];
   secret: string;
+  /** The saved signing secret can no longer be read (the encryption key changed): it has to be entered again. */
+  secretUnreadable: boolean;
   isActive: boolean;
   createdAt: Date | null;
 
@@ -25,6 +28,7 @@ export class Webhook {
     this.url = props.url;
     this.events = props.events;
     this.secret = props.secret;
+    this.secretUnreadable = props.secretUnreadable ?? false;
     this.isActive = props.isActive;
     this.createdAt = props.createdAt;
   }

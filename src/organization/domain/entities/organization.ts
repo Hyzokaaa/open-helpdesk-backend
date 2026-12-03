@@ -7,6 +7,7 @@ interface Props {
   notes: string | null;
   logo: string | null;
   domains: string[];
+  reference: string | null;
   workspaceId: string;
 }
 
@@ -17,6 +18,8 @@ export class Organization {
   notes: string | null;
   logo: string | null;
   domains: string[];
+  /** Short code (ACME), unique in the workspace: ticket references can carry it, the API finds the organization by it. */
+  reference: string | null;
   workspaceId: string;
 
   constructor(props: Props) {
@@ -26,6 +29,7 @@ export class Organization {
     this.notes = props.notes;
     this.logo = props.logo;
     this.domains = props.domains;
+    this.reference = props.reference;
     this.workspaceId = props.workspaceId;
   }
 

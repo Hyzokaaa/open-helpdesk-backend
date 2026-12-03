@@ -1,13 +1,12 @@
 import { Command } from '../../../shared/domain/command';
 import { TicketDiscardReason } from '../../domain/enums/ticket-discard-reason.enum';
-import { TicketStatus } from '../../domain/enums/ticket-status.enum';
 import { ChangeTicketStatusCommand } from './change-ticket-status.command';
+import { TicketStatusRequest } from '../../../ticket-status/domain/ticket-status-catalog';
 import { USE_REOPEN_MESSAGE } from '../../domain/services/ticket-change-status';
 import { NEEDS_ASSIGNEE_MESSAGE } from '../../domain/ticket-assignment-rule';
 
-interface Props {
+interface Props extends TicketStatusRequest {
   ticketIds: string[];
-  status: TicketStatus;
   discardReason?: TicketDiscardReason;
   workspaceId: string;
   workspaceName: string;
@@ -39,6 +38,7 @@ export class BulkChangeStatusCommand implements Command<Props, BulkResult[]> {
         await this.changeStatusCommand.execute({
           ticketId,
           status: props.status,
+          statusId: props.statusId,
           discardReason: props.discardReason,
           workspaceId: props.workspaceId,
           workspaceName: props.workspaceName,

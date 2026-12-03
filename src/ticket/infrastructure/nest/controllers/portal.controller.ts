@@ -1,3 +1,6 @@
+import { RecordTicketReplyCommand } from '../../../application/commands/record-ticket-reply.command';
+import { RecordTicketReply } from '../../../domain/services/ticket-record-reply';
+import { IsWorkspaceTeamMember } from '../../../../workspace/domain/services/workspace-is-team-member';
 import { userAuditLabel } from '../../../../user/domain/user-audit-label';
 import {
   BadRequestException,
@@ -28,6 +31,7 @@ import { CreateComment } from '../../../../comment/domain/services/comment-creat
 import { EnsureWorkspacePermission } from '../../../../workspace/domain/services/workspace-ensure-permission';
 import { ClaimStagedAttachments } from '../../../../attachment/domain/services/attachment-claim-staged';
 import { StageAttachment } from '../../../../attachment/domain/services/attachment-stage';
+import { workspaceLanguage } from '../../../../workspace/domain/workspace-language';
 import { StageUploadCommand, StageUploadResponse } from '../../.././../attachment/application/commands/stage-upload.command';
 import { TicketPriority } from '../../../domain/enums/ticket-priority.enum';
 import { WorkspaceRole } from '../../../../workspace/domain/enums/workspace-role.enum';
@@ -37,6 +41,8 @@ import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { TypeOrmUserRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
 import { TypeOrmTicketRepository } from '../../typeorm/repositories/typeorm-ticket.repository';
+import { TypeOrmWorkspaceTicketStatusRepository } from '../../../../ticket-status/infrastructure/typeorm/repositories/typeorm-workspace-ticket-status.repository';
+import { TicketStatusCatalog } from '../../../../ticket-status/domain/ticket-status-catalog';
 import { TypeOrmTicketPortalAccessRepository } from '../../typeorm/repositories/typeorm-ticket-portal-access.repository';
 import { EnsureTicketPortalAccess } from '../../../domain/services/ticket-portal-access-ensure';
 import { ResolveTicketPortalAccess } from '../../../domain/services/ticket-portal-access-resolve';
@@ -63,6 +69,9 @@ import { ReopenTicket } from '../../../domain/services/ticket-reopen';
 import { ReopenTicketCommand } from '../../../application/commands/reopen-ticket.command';
 import { TicketReopenReason } from '../../../domain/enums/ticket-reopen-reason.enum';
 import { requesterReopenUntil } from '../../../domain/ticket-requester-reopen';
+import { ensureOpenForReply } from '../../../domain/ticket-closed-reply';
+import { DEFAULT_REOPEN_WINDOW_DAYS } from '../../../domain/ticket-reopen-window';
+import { TypeOrmSystemLanguageSettingsRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-system-language-settings.repository';
 
 /** Portal visitors have no account; their staged uploads are claimed only by portal tickets. */
 const PORTAL_UPLOADER = 'portal-anonymous';
@@ -74,7 +83,9 @@ export class PortalController {
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     @Inject() private readonly userRepository: TypeOrmUserRepository,
+    @Inject() private readonly languageSettingsRepository: TypeOrmSystemLanguageSettingsRepository,
     @Inject() private readonly ticketRepository: TypeOrmTicketRepository,
+    @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
     @Inject() private readonly portalAccessRepository: TypeOrmTicketPortalAccessRepository,
     @Inject() private readonly attachmentRepository: TypeOrmAttachmentRepository,
     @Inject() private readonly idGenerator: UlidGenerator,
@@ -101,6 +112,8 @@ export class PortalController {
       palette: workspace.palette,
       portalEnabled: workspace.portalEnabled,
       publicKbEnabled: workspace.publicKbEnabled,
+      // The language the portal starts in, before the browser's; null when not picked
+      defaultLanguage: workspaceLanguage(workspace),
     };
   }
 
@@ -150,13 +163,15 @@ export class PortalController {
     const resolveReporter = new ResolvePortalReporter(
       this.userRepository,
       this.memberRepository,
-      new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher),
+      new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher, this.languageSettingsRepository),
       new AddWorkspaceMember(this.idGenerator, this.memberRepository),
       new RecordAutoCreated(new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository)),
     );
     const reporter = await resolveReporter.execute({
       workspaceId: workspace.getId(),
       email: body.email,
+      // The page's language, which starts in the workspace's; older pages send none
+      language: body.language ?? workspaceLanguage(workspace),
       name: body.name,
     });
     const user = reporter.user;
@@ -177,7 +192,7 @@ export class PortalController {
     const defaultCategory = await this.ticketCategoryRepository.findBySlugAndWorkspace('issue', workspace.getId());
     const allCategories = defaultCategory ? null : await this.ticketCategoryRepository.findByWorkspaceId(workspace.getId());
     const categoryId = defaultCategory?.getId() ?? allCategories?.[0]?.getId() ?? '';
-    const createTicketService = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository));
+    const createTicketService = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), this.ticketStatuses());
     const { ticket, reporterAccess } = await createTicketService.execute({
       name: body.subject,
       description: body.description,
@@ -282,6 +297,8 @@ export class PortalController {
     const category = ticket.categoryId
       ? await this.ticketCategoryRepository.findById(ticket.categoryId)
       : null;
+    // The requester sees the status and category as the team does, in their language when they have one
+    const status = await this.ticketStatusRepository.findById(ticket.statusId);
 
     // The values by the name and type of their field, in the workspace's order: the customer
     // cannot read the field definitions, and an id means nothing to them
@@ -296,8 +313,12 @@ export class PortalController {
       name: ticket.name,
       description: ticket.description,
       status: ticket.status,
+      statusName: status?.name ?? null,
+      statusTranslations: status?.translations ?? {},
+      statusColor: status?.color ?? null,
       priority: ticket.priority,
       categoryName: category?.name ?? null,
+      categoryTranslations: category?.translations ?? {},
       customFields: ticket.customFields,
       customFieldValues,
       createdAt: ticket.createdAt,
@@ -307,7 +328,7 @@ export class PortalController {
       workspaceSlug: workspace?.slug ?? '',
       workspacePalette: workspace?.palette ?? null,
       // For the requester only: until when they can say it is not solved, while resolved; null otherwise
-      ...(ticket.reporterId === viewer.getId() && { reopenUntil: requesterReopenUntil(ticket, viewer.getId()) }),
+      ...(ticket.reporterId === viewer.getId() && { reopenUntil: requesterReopenUntil(ticket, viewer.getId(), workspace?.reopenWindowDays ?? DEFAULT_REOPEN_WINDOW_DAYS) }),
       attachments: attachmentList,
       comments: comments.map((c) => ({
         id: c.id,
@@ -330,6 +351,8 @@ export class PortalController {
   ) {
     // The reply is the link owner's: the reporter's link or that of another customer on the ticket
     const { ticket, workspace, user: author } = await this.resolveAccess(portalToken);
+    // Closed until reopened: the requester reopens it here within the window, or opens a new ticket
+    ensureOpenForReply(ticket);
 
     const createComment = new CreateComment(this.idGenerator, this.commentRepository);
     const comment = await createComment.execute({
@@ -383,12 +406,19 @@ export class PortalController {
       this.eventPublisher.emit('comment.created', event);
     }
 
+    // Answering a ticket that waits on them takes it back to work (the team's reply is a first response)
+    await new RecordTicketReplyCommand(
+      new RecordTicketReply(this.ticketRepository, new IsWorkspaceTeamMember(this.memberRepository, this.userRepository), new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator)),
+      this.eventPublisher,
+      auditLog,
+    ).execute({ ticketId: ticket.getId(), authorId: author.getId(), workspaceName: workspace.name, workspaceSlug: workspace.slug, source: 'portal' });
+
     return { message: 'Comment added' };
   }
 
   /**
    * The requester says it is not solved: the message is published as their reply and the ticket
-   * is reopened with it as the reason, within REQUESTER_REOPEN_DAYS (14) days of being resolved.
+   * is reopened with it as the reason, within the workspace's window (14 days unless it chose otherwise).
    */
   @Post('tickets/:portalToken/reopen')
   @Throttle({ default: { ttl: 60000, limit: 5 } })
@@ -399,7 +429,7 @@ export class PortalController {
     const { ticket, workspace, user: author } = await this.resolveAccess(portalToken);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
     // Reopened first: outside the window, or not the requester, nothing is written
-    const command = new ReopenTicketCommand(new ReopenTicket(this.ticketRepository, this.memberRepository), new EnsureWorkspacePermission(this.memberRepository), this.eventPublisher, auditLog, userAuditLabel(this.userRepository));
+    const command = new ReopenTicketCommand(new ReopenTicket(this.ticketRepository, this.memberRepository, this.ticketStatuses()), new EnsureWorkspacePermission(this.memberRepository), this.eventPublisher, auditLog, userAuditLabel(this.userRepository));
     const result = await command.execute({
       ticketId: ticket.getId(),
       reason: TicketReopenReason.REQUESTER,
@@ -410,6 +440,7 @@ export class PortalController {
       userId: author.getId(),
       isSystemAdmin: false,
       byRequester: true,
+      windowDays: workspace.reopenWindowDays,
     });
 
     // Their message as a reply too, so it reads in the conversation. The reopen already told the
@@ -435,6 +466,10 @@ export class PortalController {
   }
 
   /** The ticket, its workspace and the person a portal link belongs to; a dead link is a 404. */
+  private ticketStatuses(): TicketStatusCatalog {
+    return new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator);
+  }
+
   private async resolveAccess(token: string) {
     const resolve = new ResolveTicketPortalAccess(this.portalAccessRepository, this.ticketRepository, this.workspaceRepository, this.userRepository);
     const access = await resolve.execute(token);

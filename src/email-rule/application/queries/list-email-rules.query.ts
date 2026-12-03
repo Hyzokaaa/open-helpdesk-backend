@@ -1,6 +1,6 @@
 import { Query } from '../../../shared/domain/query';
 import { EmailRuleRepository } from '../../domain/repositories/email-rule.repository';
-import { RuleCondition, RuleAction } from '../../domain/entities/email-rule';
+import { RuleConditionSet, RuleAction } from '../../domain/entities/email-rule';
 
 interface Props {
   workspaceId: string;
@@ -11,8 +11,9 @@ export interface EmailRuleListItem {
   name: string;
   position: number;
   isActive: boolean;
+  stopProcessing: boolean;
   mailboxIds: string[];
-  conditions: RuleCondition[];
+  conditions: RuleConditionSet[];
   actions: RuleAction[];
 }
 
@@ -26,6 +27,7 @@ export class ListEmailRulesQuery implements Query<Props, EmailRuleListItem[]> {
       name: r.name,
       position: r.position,
       isActive: r.isActive,
+      stopProcessing: r.stopProcessing,
       mailboxIds: r.mailboxIds,
       conditions: r.conditions,
       actions: r.actions,

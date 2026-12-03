@@ -23,7 +23,7 @@ import {
 import { WebhookEvent } from '../../../src/webhook/domain/enums/webhook-event.enum';
 import { deliveredWebhookEvents, WEBHOOK_SIGNATURE_HEADER } from '../../../src/api/infrastructure/nest/openapi/api-docs.webhooks';
 import { PUBLIC_API_THROTTLE } from '../../../src/shared/nest/throttling/throttle.constants';
-import { ALL_API_KEY_SCOPES, DEFAULT_API_KEY_SCOPES } from '../../../src/api-key/domain/enums/api-key-scope.enum';
+import { ALL_API_KEY_SCOPES, ApiKeyScope, DEFAULT_API_KEY_SCOPES } from '../../../src/api-key/domain/enums/api-key-scope.enum';
 
 /** Holds the public controller alone; its repositories are stubbed, the document never calls them. */
 @Module({ controllers: [ApiController] })
@@ -58,12 +58,15 @@ describe('public API OpenAPI document', () => {
     expect(API_DOCS_REDIRECTS).toEqual(['/docs', '/docs/', '/api/v1/docs', '/api/v1/docs/']);
   });
 
-  it('documents only /api/v1 paths, all ten operations of the public controller', () => {
+  it('documents only /api/v1 paths, all thirteen operations of the public controller', () => {
     const paths = Object.keys(document.paths);
     expect(paths.every((p) => p.startsWith('/api/v1/'))).toBe(true);
     expect(operations(document).map(({ method, path }) => `${method.toUpperCase()} ${path}`).sort()).toEqual([
       'DELETE /api/v1/tickets/{id}',
       'GET /api/v1/members',
+      'GET /api/v1/organizations',
+      'GET /api/v1/organizations/{id}',
+      'GET /api/v1/ticket-statuses',
       'GET /api/v1/tickets',
       'GET /api/v1/tickets/{id}',
       'GET /api/v1/tickets/{id}/comments',
@@ -80,6 +83,18 @@ describe('public API OpenAPI document', () => {
     expect(schema.properties.onBehalfOf).toMatchObject({ type: 'string', format: 'email' });
     expect(schema.required ?? []).not.toContain('onBehalfOf');
     expect(document.paths['/api/v1/tickets'].post!.description).toContain('onBehalfOf');
+  });
+
+  it('documents the organizations, readable with their own default scope, and the organization filters of the tickets', () => {
+    expect(DEFAULT_API_KEY_SCOPES).toContain(ApiKeyScope.ORGANIZATIONS_READ);
+    const list = document.paths['/api/v1/organizations'].get!;
+    expect((list as any)[REQUIRED_SCOPE_EXTENSION]).toBe('organizations:read');
+    expect(list.parameters!.map((p: any) => p.name).sort()).toEqual(['domain', 'limit', 'page', 'reference', 'search']);
+    expect(document.paths['/api/v1/organizations/{id}'].get!.responses['404']).toBeDefined();
+    const organization = (document.components!.schemas as any).ApiOrganization;
+    expect(Object.keys(organization.properties).sort()).toEqual(['description', 'domains', 'id', 'name', 'reference']);
+    const ticketFilters = document.paths['/api/v1/tickets'].get!.parameters!.map((p: any) => p.name);
+    expect(ticketFilters).toEqual(expect.arrayContaining(['organizationId', 'organizationReference']));
   });
 
   it('requires the API key and names a known scope on every operation', () => {

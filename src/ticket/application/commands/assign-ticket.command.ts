@@ -63,6 +63,7 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
 
     const previousAssigneeId = ticket.assigneeId;
     const previousStatus = ticket.status;
+    const previousStatusId = ticket.statusId;
 
     const updated = await this.assignTicket.execute({
       ticketId: props.ticketId,
@@ -78,7 +79,7 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName,
       workspaceSlug: props.workspaceSlug,
-      ...(updated.status !== previousStatus && { statusChange: { oldStatus: previousStatus, newStatus: updated.status } }),
+      ...(updated.status !== previousStatus && { statusChange: { oldStatus: previousStatus, newStatus: updated.status, oldStatusId: previousStatusId, newStatusId: updated.statusId } }),
     };
     this.eventPublisher.emit('ticket.assigned', event);
 
@@ -101,6 +102,8 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
         ticketName: ticket.name,
         oldStatus: previousStatus,
         newStatus: updated.status,
+        oldStatusId: previousStatusId,
+        newStatusId: updated.statusId,
         changedById: props.userId,
         workspaceId: props.workspaceId,
         workspaceName: props.workspaceName,
@@ -124,6 +127,8 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
           ticketName: ticket.name,
           before: { status: previousStatus },
           after: { status: updated.status },
+          beforeStatusId: previousStatusId,
+          afterStatusId: updated.statusId,
           reason: props.assigneeId ? 'assigned' : 'unassigned',
         },
       });

@@ -1,3 +1,4 @@
+import { SetMemberEmails } from "../../../domain/services/workspace-member-set-emails";
 import {
   BadRequestException,
   Body,
@@ -34,6 +35,7 @@ import { sendImportWelcomeEmails } from "../import-welcome-emails";
 import { CurrentUser } from "../../../../shared/nest/decorators/current-user.decorator";
 import { AuthUser } from "../../../../shared/nest/strategies/jwt.strategy";
 import { UlidGenerator } from "../../../../shared/infrastructure/ulid-generator";
+import { EnvSecretCipher } from "../../../../shared/infrastructure/aes-secret-cipher";
 import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from "../../../../shared/domain/errors";
 import { slugify } from "../../../../shared/domain/slugify";
 import { CreateWorkspace } from "../../../domain/services/workspace-create";
@@ -79,7 +81,10 @@ import { formatTicketReference, ticketReferenceFormatOf } from "../../../../tick
 import { SqlWorkspaceFileKeys } from "../../typeorm/workspace-file-keys.sql";
 import { SqlTicketReferenceRewriter } from "../../typeorm/ticket-reference-rewriter.sql";
 import { ConvertTicketReferences } from "../../../domain/services/workspace-ticket-reference-convert";
+import { UpdateAndConvertTicketReferences } from "../../../domain/services/workspace-ticket-reference-update-and-convert";
 import { CountTicketsToConvert } from "../../../domain/services/workspace-ticket-reference-count-to-convert";
+import { CountOrganizationsWithoutReference } from "../../../domain/services/workspace-ticket-reference-organizations-without-reference";
+import { SqlOrganizationReferenceCoverage } from "../../typeorm/organization-reference-coverage.sql";
 import { Workspace } from "../../../domain/entities/workspace";
 import { NestEventPublisher } from "../../../../shared/infrastructure/nest-event-publisher";
 import { GetWorkspaceQuery } from "../../../application/queries/get-workspace.query";
@@ -96,7 +101,6 @@ import { CreateAuditLogEntry } from "../../../../audit-log/domain/services/audit
 import { AuditAction } from "../../../../audit-log/domain/enums/audit-action.enum";
 import { AuditCategory } from "../../../../audit-log/domain/enums/audit-category.enum";
 import { AuditLevel } from "../../../../audit-log/domain/enums/audit-level.enum";
-import { CreateMailbox } from "../../../../mailbox/domain/services/mailbox-create";
 import { CreateWorkspaceRequest } from "../dto/create-workspace.request";
 import { AddMemberRequest } from "../dto/add-member.request";
 import { SortDto } from "../../../../shared/nest/dto/sort.dto";
@@ -145,9 +149,13 @@ import {
   writeExportArchive,
 } from "../../export-archive";
 import { TypeOrmWorkspaceEmailSenderRepository } from "../../typeorm/repositories/typeorm-workspace-email-sender.repository";
-import { WorkspaceEmailSender } from "../../../domain/entities/workspace-email-sender";
-import * as nodemailer from "nodemailer";
+import { SmtpConfig } from "../../../domain/entities/workspace-email-sender";
+import { SaveWorkspaceEmailSender, senderSnapshot } from "../../../domain/services/workspace-email-sender-save";
+import { ensureCanBeWorkspaceSender } from "../../../domain/workspace-email-sender-mailbox";
+import { createSmtpTransport } from "../../../../email/domain/workspace-email-send";
 import { TypeOrmTicketCategoryRepository } from "../../../../project/infrastructure/typeorm/repositories/typeorm-ticket-category.repository";
+import { TypeOrmWorkspaceTicketStatusRepository } from "../../../../ticket-status/infrastructure/typeorm/repositories/typeorm-workspace-ticket-status.repository";
+import { SeedDefaultTicketStatuses } from "../../../../ticket-status/domain/services/ticket-status-seed";
 import { SeedDefaultCategories } from "../../../../project/domain/services/ticket-category-seed";
 import { EnsureCanCreateWorkspace } from "../../../domain/services/workspace-ensure-can-create";
 import { TypeOrmWorkspaceCreationSettingsRepository } from "../../typeorm/repositories/typeorm-workspace-creation-settings.repository";
@@ -158,17 +166,42 @@ import { OrganizationModel } from "../../../../organization/infrastructure/typeo
 import { TypeOrmWorkspaceTicketReferenceRepository } from "../../typeorm/repositories/typeorm-workspace-ticket-reference.repository";
 import { connectionErrorDetail } from "../../../../shared/infrastructure/connection-error-detail";
 import { connectionErrorKind } from "../../../../shared/infrastructure/connection-error-kind";
-import { PASSWORD_REQUIRED, ensureSavedPasswordStaysWithItsServer, passwordForConnectionTest } from "../../../../shared/domain/stored-password";
+import { PASSWORD_REQUIRED, passwordForConnectionTest } from "../../../../shared/domain/stored-password";
+import { ensureMailPort } from "../../../../shared/domain/mail-address";
 import { RecordEmailSend } from "../../../../audit-log/domain/services/audit-log-record-email-send";
 import { UpdateWorkspaceDefaultLanguage } from "../../../domain/services/workspace-update-default-language";
+import { ApplyWorkspaceDefaultLanguage } from "../../../domain/services/workspace-default-language-apply";
 import { ResolveMailServer } from "../../../../email/domain/services/mail-server-resolve";
 import { NodeMailDnsLookup } from "../../../../email/infrastructure/dns/node-mail-dns-lookup";
 import { ResolveMailServerRequest } from "../../../../email/infrastructure/nest/dto/resolve-mail-server.request";
 import { UpdateWorkspaceDefaultLanguageRequest } from "../dto/update-workspace-default-language.request";
+import { UpdateWorkspaceTicketOpenModeRequest } from "../dto/update-workspace-ticket-open-mode.request";
+import { SetWorkspaceTicketOpenMode } from "../../../domain/services/workspace-set-ticket-open-mode";
+import { SetWorkspaceReopenWindow } from "../../../domain/services/workspace-set-reopen-window";
+import { UpdateMemberPreferences } from "../../../domain/services/workspace-member-update-preferences";
+import { GetMemberDetailQuery } from "../../../application/queries/get-member-detail.query";
+import { UpdateMemberPreferencesRequest } from "../dto/update-member-preferences.request";
+import { SetMemberSuspended } from "../../../domain/services/workspace-member-set-suspended";
+import { ChangeMemberLoginEmail } from "../../../domain/services/workspace-member-change-email";
+import { EnsureWorkspaceManagesMember } from "../../../domain/services/workspace-member-ensure-managed";
+import { SetMemberCustomerNotices } from "../../../domain/services/workspace-member-set-customer-notices";
+import { UpdateMemberNotes } from "../../../domain/services/workspace-member-update-notes";
+import { UpdateMemberCustomerEmailsRequest } from "../dto/update-member-customer-emails.request";
+import { UpdateMemberNotesRequest } from "../dto/update-member-notes.request";
+import { RevokeUserSessions } from "../../../../user/domain/services/user-sessions-revoke";
+import { RequestPasswordReset } from "../../../../user/domain/services/user-request-password-reset";
+import { RequestPasswordResetCommand } from "../../../../user/application/commands/request-password-reset.command";
+import { LoginEmailChangedTemplate } from "../../../../email/templates/login-email-changed.template";
+import { autoGeneratedHeaders } from "../../../../email/domain/auto-submitted";
+import { TypeOrmUserSessionRepository } from "../../../../user/infrastructure/typeorm/repositories/typeorm-user-session.repository";
+import { UpdateWorkspaceReopenWindowRequest } from "../dto/update-workspace-reopen-window.request";
 import { UpdateWorkspacePortalAccessRequest } from "../dto/update-workspace-portal-access.request";
 import { UpdateWorkspacePortalAccess } from "../../../domain/services/workspace-update-portal-access";
 
 const IMPORT_LIMITS = importLimitsFromEnv();
+
+/** The organization reference the ticket reference sample shows when the format includes one. */
+const SAMPLE_ORGANIZATION_REFERENCE = "ABC";
 
 /**
  * Import uploads stream to a temp file (never whole into memory), capped at WORKSPACE_IMPORT_MAX_MB
@@ -206,8 +239,11 @@ export class WorkspaceController {
     @Inject()
     private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    @Inject() private readonly sessionRepository: TypeOrmUserSessionRepository,
     private readonly dataSource: DataSource,
+    @Inject() private readonly secrets: EnvSecretCipher,
     @Inject() private readonly ticketCategoryRepository: TypeOrmTicketCategoryRepository,
+    @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
     @Inject() private readonly creationSettingsRepository: TypeOrmWorkspaceCreationSettingsRepository,
     @Inject() private readonly tokenService: JwtTokenService,
     @Inject(EMAIL_SERVICE) private readonly emailService: EmailService,
@@ -235,13 +271,6 @@ export class WorkspaceController {
       this.idGenerator,
       this.auditLogRepository,
     );
-    const systemMailbox = await this.mailboxRepository.findSystemMailbox();
-    const supportEmailDomain = systemMailbox
-      ? systemMailbox.address.split("@")[1]
-      : this.config.get<string>("SUPPORT_EMAIL_DOMAIN");
-    const createMailbox = supportEmailDomain
-      ? new CreateMailbox(this.idGenerator, this.mailboxRepository)
-      : undefined;
     const seedCategories = new SeedDefaultCategories(
       this.idGenerator,
       this.ticketCategoryRepository,
@@ -255,17 +284,17 @@ export class WorkspaceController {
       addMemberService,
       auditLog,
       seedCategories,
-      createMailbox,
+      new SeedDefaultTicketStatuses(this.idGenerator, this.ticketStatusRepository),
     );
     const creator = await this.userRepository.findById(user.userId);
     return command.execute({
       name: body.name,
       description: body.description,
-      defaultLanguage: creator?.language ?? null,
+      defaultLanguage: body.defaultLanguage ?? creator?.language ?? null,
+      defaultLanguageChosen: body.defaultLanguage !== undefined,
       creatorUserId: user.userId,
       creatorIsSystemAdmin: user.isSystemAdmin,
       accountId: account?.getId(),
-      supportEmailDomain,
     });
   }
 
@@ -591,6 +620,234 @@ export class WorkspaceController {
     return result;
   }
 
+  /** A member as the workspace's admin edits them: what is theirs here, and what may be changed */
+  @Get(":slug/members/:userId")
+  async getMemberDetail(
+    @Param("slug") slug: string,
+    @Param("userId") userId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_MEMBERS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    return new GetMemberDetailQuery(this.memberRepository, this.userRepository, this.storage).execute({ workspaceId, userId, viewerIsSystemAdmin: user.isSystemAdmin });
+  }
+
+  /** A member's own preferences, when this workspace is the only one they belong to and they hold no authority anywhere */
+  @Patch(":slug/members/:userId/preferences")
+  async updateMemberPreferences(
+    @Param("slug") slug: string,
+    @Param("userId") userId: string,
+    @Body() body: UpdateMemberPreferencesRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_MEMBERS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    const { before, after } = await new UpdateMemberPreferences(this.memberRepository, this.userRepository).execute({ workspaceId, userId, ...body, actorIsSystemAdmin: user.isSystemAdmin });
+
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.USER_PREFERENCES_CHANGED_BY_ADMIN,
+      entityType: "user",
+      entityId: userId,
+      userId: user.userId,
+      workspaceId,
+      metadata: { before, after },
+      category: AuditCategory.USER,
+      level: AuditLevel.INFO,
+      source: "ui",
+    });
+
+    return after;
+  }
+
+  /** Suspends a member in this workspace, or lets them back in: no access and no emails from it meanwhile */
+  @Patch(":slug/members/:userId/suspended")
+  async setMemberSuspended(
+    @Param("slug") slug: string,
+    @Param("userId") userId: string,
+    @Body() body: { suspended: boolean },
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_MEMBERS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    const suspended = body.suspended === true;
+    const { changed } = await new SetMemberSuspended(this.memberRepository).execute({
+      workspaceId,
+      userId,
+      suspended,
+      actorId: user.userId,
+      actorIsSystemAdmin: user.isSystemAdmin,
+    });
+    if (changed) {
+      const target = await this.userRepository.findById(userId);
+      await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+        action: suspended ? AuditAction.WORKSPACE_MEMBER_SUSPENDED : AuditAction.WORKSPACE_MEMBER_UNSUSPENDED,
+        entityType: "user",
+        entityId: userId,
+        userId: user.userId,
+        workspaceId,
+        metadata: { target: target?.email ?? userId },
+        category: AuditCategory.WORKSPACE,
+        level: suspended ? AuditLevel.WARNING : AuditLevel.INFO,
+        source: "ui",
+      });
+    }
+    return { suspended };
+  }
+
+  /**
+   * A member's sign-in email, under the same rule as their preferences. Their old address is told,
+   * their sessions end, and the log keeps it as a warning: it is the key to their account.
+   */
+  @Patch(":slug/members/:userId/email")
+  async changeMemberEmail(
+    @Param("slug") slug: string,
+    @Param("userId") userId: string,
+    @Body() body: { email: string },
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_MEMBERS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    const result = await new ChangeMemberLoginEmail(this.memberRepository, this.userRepository).execute({
+      workspaceId,
+      userId,
+      email: String(body.email ?? ""),
+      actorIsSystemAdmin: user.isSystemAdmin,
+    });
+    if (!result) {
+      const unchanged = await this.userRepository.findById(userId);
+      return { email: unchanged?.email ?? "" };
+    }
+    const { user: target, before } = result;
+
+    await new RevokeUserSessions(this.sessionRepository, this.eventPublisher).execute({ userId });
+
+    const workspace = await this.workspaceRepository.findById(workspaceId);
+    const template = new LoginEmailChangedTemplate();
+    const data = { firstName: target.firstName, newEmail: target.email, workspaceName: workspace?.name ?? "", lang: target.language };
+    try {
+      await this.emailService.send({
+        to: before,
+        subject: template.subject(data),
+        html: template.html(data),
+        // Sent by the helpdesk on its own: an out-of-office or a robot must not answer it
+        ...autoGeneratedHeaders(),
+      });
+    } catch {
+      // The change stands: the log and the new address still carry it
+    }
+
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.USER_EMAIL_CHANGED,
+      entityType: "user",
+      entityId: userId,
+      userId: user.userId,
+      workspaceId,
+      metadata: { before: { email: before }, after: { email: target.email } },
+      category: AuditCategory.USER,
+      level: AuditLevel.WARNING,
+      source: "ui",
+    });
+
+    return { email: target.email };
+  }
+
+  /** Which kinds of customer email the workspace stops for one of its contacts. */
+  @Patch(":slug/members/:userId/customer-emails")
+  async updateMemberCustomerEmails(
+    @Param("slug") slug: string,
+    @Param("userId") userId: string,
+    @Body() body: UpdateMemberCustomerEmailsRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.ensureMembersManager(slug, user);
+    const { before, after } = await new SetMemberCustomerNotices(this.memberRepository).execute({ workspaceId, userId, muted: body.muted });
+    await this.auditMember(AuditAction.WORKSPACE_MEMBER_CUSTOMER_EMAILS_CHANGED, workspaceId, userId, user, { before, after });
+    return { mutedCustomerNotices: after };
+  }
+
+  /** The team's notes about a member; only the team reads them. */
+  @Patch(":slug/members/:userId/notes")
+  async updateMemberNotes(
+    @Param("slug") slug: string,
+    @Param("userId") userId: string,
+    @Body() body: UpdateMemberNotesRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.ensureMembersManager(slug, user);
+    const notes = await new UpdateMemberNotes(this.memberRepository).execute({ workspaceId, userId, notes: body.notes ?? null });
+    await this.auditMember(AuditAction.WORKSPACE_MEMBER_NOTES_CHANGED, workspaceId, userId, user, { length: notes?.length ?? 0 });
+    return { notes };
+  }
+
+  /** Sends the member the link to set a new password, under the rule for what is theirs. */
+  @Post(":slug/members/:userId/password-reset")
+  async sendMemberPasswordReset(@Param("slug") slug: string, @Param("userId") userId: string, @CurrentUser() user: AuthUser) {
+    const workspaceId = await this.ensureMembersManager(slug, user);
+    const target = await new EnsureWorkspaceManagesMember(this.memberRepository, this.userRepository).execute({ workspaceId, userId, actorIsSystemAdmin: user.isSystemAdmin });
+    const command = new RequestPasswordResetCommand(new RequestPasswordReset(this.userRepository), this.tokenService, this.emailService, new RecordEmailSend(this.idGenerator, this.auditLogRepository));
+    const result = await command.execute({ email: target.email, frontendUrl: await this.frontendResolver.resolve(workspaceId) });
+    const sent = !!result?.sent;
+    await this.auditMember(AuditAction.USER_PASSWORD_RESET_SENT_BY_ADMIN, workspaceId, userId, user, { email: target.email, sent }, AuditCategory.SECURITY, AuditLevel.WARNING);
+    return { sent };
+  }
+
+  /** Signs the member out everywhere, under the rule for what is theirs. */
+  @Post(":slug/members/:userId/sessions/revoke")
+  async revokeMemberSessions(@Param("slug") slug: string, @Param("userId") userId: string, @CurrentUser() user: AuthUser) {
+    const workspaceId = await this.ensureMembersManager(slug, user);
+    await new EnsureWorkspaceManagesMember(this.memberRepository, this.userRepository).execute({ workspaceId, userId, actorIsSystemAdmin: user.isSystemAdmin });
+    await new RevokeUserSessions(this.sessionRepository, this.eventPublisher).execute({ userId });
+    await this.auditMember(AuditAction.USER_SESSIONS_REVOKED_BY_ADMIN, workspaceId, userId, user, {}, AuditCategory.SECURITY, AuditLevel.WARNING);
+    return { success: true };
+  }
+
+  private async ensureMembersManager(slug: string, user: AuthUser): Promise<string> {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_MEMBERS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    return workspaceId;
+  }
+
+  private async auditMember(action: AuditAction, workspaceId: string, userId: string, actor: AuthUser, metadata: Record<string, unknown>, category = AuditCategory.USER, level = AuditLevel.INFO) {
+    const target = await this.userRepository.findById(userId);
+    if (target && metadata.email === undefined) metadata = { email: target.email, ...metadata };
+    return new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action,
+      entityType: "user",
+      entityId: userId,
+      userId: actor.userId,
+      workspaceId,
+      metadata,
+      category,
+      level,
+      source: "ui",
+    });
+  }
+
   @Patch(":slug/members/:userId/name")
   async updateContactName(
     @Param("slug") slug: string,
@@ -610,19 +867,10 @@ export class WorkspaceController {
       isSystemAdmin: user.isSystemAdmin,
     });
 
-    // A contact is a global user: renaming it here renames it in every workspace it belongs to.
-    const memberships = await this.memberRepository.findByUserId(userId);
-    if (!memberships.some((m) => m.workspaceId === workspaceId))
-      throw new EntityNotFoundError("User not found");
-
-    const targetUser = await this.userRepository.findById(userId);
-    if (!targetUser) throw new EntityNotFoundError("User not found");
-    if (!targetUser.autoCreated)
-      throw new BadRequestException("Only auto-created contacts can be edited");
-    if (memberships.length > 1)
-      throw new BadRequestException(
-        "This contact also belongs to another workspace and cannot be renamed from here",
-      );
+    // The name is the person's own, as their email and preferences: a workspace admin renames them
+    // only when this workspace is the one place they belong to and they are no admin; an
+    // installation admin always. It is a global user: the new name shows in every workspace.
+    const targetUser = await new EnsureWorkspaceManagesMember(this.memberRepository, this.userRepository).execute({ workspaceId, userId, actorIsSystemAdmin: user.isSystemAdmin });
 
     const before = {
       firstName: targetUser.firstName,
@@ -726,6 +974,50 @@ export class WorkspaceController {
     return { organizationId: member.organizationId };
   }
 
+  @Patch(":slug/members/:userId/emails")
+  async setMemberEmails(
+    @Param("slug") slug: string,
+    @Param("userId") userId: string,
+    @Body() body: { disabled: boolean },
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_MEMBERS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    if (typeof body?.disabled !== "boolean") throw new BadRequestException("disabled must be true or false");
+
+    const admin = await this.userRepository.findById(user.userId);
+    const { member, changed } = await new SetMemberEmails(this.memberRepository).execute({
+      workspaceId,
+      userId,
+      disabled: body.disabled,
+      by: { userId: user.userId, userName: admin ? `${admin.firstName} ${admin.lastName}`.trim() || admin.email : user.userId },
+    });
+    if (changed) {
+      const target = await this.userRepository.findById(userId);
+      await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+        action: AuditAction.MEMBER_EMAILS_CHANGED,
+        entityType: "workspace-member",
+        entityId: member.getId(),
+        userId: user.userId,
+        workspaceId,
+        metadata: {
+          target: target?.email ?? userId,
+          before: { emailsDisabled: !member.emailsDisabled },
+          after: { emailsDisabled: member.emailsDisabled },
+        },
+        category: AuditCategory.WORKSPACE,
+        level: AuditLevel.INFO,
+        source: "ui",
+      });
+    }
+    return { emailsDisabled: member.emailsDisabled, emailsDisabledReason: member.emailsDisabledReason };
+  }
+
   @Delete(":slug/members/:userId")
   async removeMember(
     @Param("slug") slug: string,
@@ -759,7 +1051,7 @@ export class WorkspaceController {
     });
   }
 
-  /** The language of emails to people who have no account yet, such as a new invitee */
+  /** The workspace's default language, picked by an admin: see Workspace.defaultLanguageChosen */
   @Patch(":slug/default-language")
   async updateDefaultLanguage(
     @Param("slug") slug: string,
@@ -794,6 +1086,102 @@ export class WorkspaceController {
     });
 
     return { defaultLanguage: after };
+  }
+
+  /** Where the workspace's tickets open, for the members who keep its choice; null keeps the installation's */
+  @Patch(":slug/ticket-open-mode")
+  async updateTicketOpenMode(
+    @Param("slug") slug: string,
+    @Body() body: UpdateWorkspaceTicketOpenModeRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    const { before, after } = await new SetWorkspaceTicketOpenMode(this.workspaceRepository).execute({
+      workspaceId,
+      ticketOpenMode: body.ticketOpenMode,
+    });
+
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.WORKSPACE_TICKET_OPEN_MODE_UPDATED,
+      entityType: "workspace",
+      entityId: workspaceId,
+      userId: user.userId,
+      workspaceId,
+      metadata: { before: { ticketOpenMode: before }, after: { ticketOpenMode: after } },
+      category: AuditCategory.WORKSPACE,
+      level: AuditLevel.INFO,
+      source: "ui",
+    });
+
+    return { ticketOpenMode: after };
+  }
+
+  /** How many days after it is resolved the customer writing reopens a ticket, instead of opening a follow-up */
+  @Patch(":slug/reopen-window")
+  async updateReopenWindow(
+    @Param("slug") slug: string,
+    @Body() body: UpdateWorkspaceReopenWindowRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    const { before, after } = await new SetWorkspaceReopenWindow(this.workspaceRepository).execute({ workspaceId, days: body.days });
+
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.WORKSPACE_REOPEN_WINDOW_UPDATED,
+      entityType: "workspace",
+      entityId: workspaceId,
+      userId: user.userId,
+      workspaceId,
+      metadata: { before: { reopenWindowDays: before }, after: { reopenWindowDays: after } },
+      category: AuditCategory.WORKSPACE,
+      level: AuditLevel.INFO,
+      source: "ui",
+    });
+
+    return { reopenWindowDays: after };
+  }
+
+  /** Gives every member the workspace's default language, once picked; their other workspaces see it too */
+  @Post(":slug/default-language/apply")
+  async applyDefaultLanguage(
+    @Param("slug") slug: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    const result = await new ApplyWorkspaceDefaultLanguage(this.workspaceRepository, this.memberRepository, this.userRepository).execute({ workspaceId });
+
+    // Many people's language changes at once and is not kept to undo: recorded with how many
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.WORKSPACE_DEFAULT_LANGUAGE_APPLIED,
+      entityType: "workspace",
+      entityId: workspaceId,
+      userId: user.userId,
+      workspaceId,
+      metadata: result,
+      category: AuditCategory.WORKSPACE,
+      level: AuditLevel.WARNING,
+      source: "ui",
+    });
+
+    return result;
   }
 
   /** Opens or closes the portal and, separately, the public knowledge base */
@@ -893,8 +1281,9 @@ export class WorkspaceController {
 
   /**
    * How the workspace shows its ticket references: sequential (TK-000042) or random
-   * (TK-7QX4M2K), and with which prefix. The response carries a sample so the change can be
-   * seen before anyone looks for a ticket.
+   * (TK-7QX4M2K), with which prefix, and whether the organization's reference goes after it
+   * (TK-ABC-000042). The response carries a sample, also with a sample organization when it is
+   * included, so the change can be seen before anyone looks for a ticket.
    */
   @Get(":slug/ticket-reference")
   async getTicketReference(@Param("slug") slug: string, @CurrentUser() user: AuthUser) {
@@ -909,15 +1298,18 @@ export class WorkspaceController {
     return {
       style: settings?.style ?? "sequential",
       prefix: settings?.prefix ?? "TK",
+      includeOrganization: settings?.includeOrganization ?? false,
       example: formatTicketReference(42, ticketReferenceFormatOf(settings)),
+      organizationExample: settings?.includeOrganization ? formatTicketReference(42, ticketReferenceFormatOf(settings), SAMPLE_ORGANIZATION_REFERENCE) : null,
       toConvert: await this.countTicketsToConvert(workspaceId),
+      organizationsWithoutReference: await this.countOrganizationsWithoutReference(workspaceId),
     };
   }
 
   @Patch(":slug/ticket-reference")
   async updateTicketReference(
     @Param("slug") slug: string,
-    @Body() body: { style?: string; prefix?: string },
+    @Body() body: { style?: string; prefix?: string; includeOrganization?: boolean; convert?: boolean; confirmName?: string },
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
@@ -927,8 +1319,13 @@ export class WorkspaceController {
       permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
       isSystemAdmin: user.isSystemAdmin,
     });
-    const { settings, before, after } = await new UpdateTicketReferenceFormat(this.ticketReferenceRepository)
-      .execute({ workspaceId, style: body?.style, prefix: body?.prefix });
+    const changes = { style: body?.style, prefix: body?.prefix, includeOrganization: body?.includeOrganization };
+    // With "convert", the existing tickets take the new format too, in the same transaction
+    const result = body?.convert === true
+      ? await new UpdateAndConvertTicketReferences(this.workspaceRepository, this.ticketReferenceRepository, new SqlTicketReferenceRewriter(this.dataSource))
+        .execute({ workspaceId, confirmName: body?.confirmName ?? "", ...changes })
+      : { ...(await new UpdateTicketReferenceFormat(this.ticketReferenceRepository).execute({ workspaceId, ...changes })), converted: null };
+    const { settings, before, after, converted } = result;
 
     await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
       action: AuditAction.WORKSPACE_TICKET_REFERENCE_UPDATED,
@@ -941,19 +1338,64 @@ export class WorkspaceController {
       level: AuditLevel.INFO,
       source: "ui",
     });
+    if (converted !== null) {
+      await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+        action: AuditAction.WORKSPACE_TICKET_REFERENCES_CONVERTED,
+        entityType: "workspace",
+        entityId: workspaceId,
+        userId: user.userId,
+        workspaceId,
+        metadata: { converted, style: settings.style, prefix: settings.prefix },
+        category: AuditCategory.CONFIG,
+        level: AuditLevel.WARNING,
+        source: "ui",
+      });
+    }
 
     return {
+      ...(converted !== null ? { converted } : {}),
       style: settings.style,
       prefix: settings.prefix,
+      includeOrganization: settings.includeOrganization,
       example: formatTicketReference(42, ticketReferenceFormatOf(settings)),
+      organizationExample: settings.includeOrganization ? formatTicketReference(42, ticketReferenceFormatOf(settings), SAMPLE_ORGANIZATION_REFERENCE) : null,
       toConvert: await this.countTicketsToConvert(workspaceId),
+      organizationsWithoutReference: await this.countOrganizationsWithoutReference(workspaceId),
     };
   }
 
+  /** Organizations a reference with the organization in it cannot name yet, so the settings can say so. */
+  private countOrganizationsWithoutReference(workspaceId: string) {
+    return new CountOrganizationsWithoutReference(new SqlOrganizationReferenceCoverage(this.dataSource)).execute({ workspaceId });
+  }
+
   /** Tickets whose reference a conversion would change; none means there is nothing to convert. */
-  private countTicketsToConvert(workspaceId: string): Promise<number> {
+  private countTicketsToConvert(workspaceId: string, changes?: { style?: string; prefix?: string; includeOrganization?: boolean }): Promise<number> {
     return new CountTicketsToConvert(this.ticketReferenceRepository, new SqlTicketReferenceRewriter(this.dataSource))
-      .execute({ workspaceId });
+      .execute({ workspaceId, changes });
+  }
+
+  /**
+   * How many tickets would change with a format not saved yet, so the settings can offer to save
+   * and convert them at once. Nothing is saved.
+   */
+  @Get(":slug/ticket-reference/to-convert")
+  async countTicketReferencesToConvert(
+    @Param("slug") slug: string,
+    @Query("style") style: string | undefined,
+    @Query("prefix") prefix: string | undefined,
+    @Query("includeOrganization") includeOrganization: string | undefined,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
+      workspaceId,
+      userId: user.userId,
+      permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
+      isSystemAdmin: user.isSystemAdmin,
+    });
+    const flag = includeOrganization === undefined ? undefined : includeOrganization === "true";
+    return { toConvert: await this.countTicketsToConvert(workspaceId, { style, prefix, includeOrganization: flag }) };
   }
 
   /**
@@ -1042,48 +1484,6 @@ export class WorkspaceController {
     return result;
   }
 
-  @Patch(":slug/system-mailbox")
-  async toggleSystemMailbox(
-    @Param("slug") slug: string,
-    @Body() body: { enabled: boolean },
-    @CurrentUser() user: AuthUser,
-  ) {
-    const workspaceId = await this.resolveWorkspaceId(slug);
-    const ensurePermission = new EnsureWorkspacePermission(
-      this.memberRepository,
-    );
-    await ensurePermission.execute({
-      workspaceId,
-      userId: user.userId,
-      permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
-      isSystemAdmin: user.isSystemAdmin,
-    });
-
-    const workspace = await this.workspaceRepository.findById(workspaceId);
-    if (!workspace) throw new EntityNotFoundError("Workspace not found");
-
-    workspace.systemMailboxEnabled = body.enabled;
-    await this.workspaceRepository.update(workspace);
-
-    const auditLog = new CreateAuditLogEntry(
-      this.idGenerator,
-      this.auditLogRepository,
-    );
-    await auditLog.execute({
-      action: AuditAction.WORKSPACE_SYSTEM_MAILBOX_TOGGLED,
-      entityType: "workspace",
-      entityId: workspaceId,
-      userId: user.userId,
-      workspaceId,
-      metadata: { systemMailboxEnabled: body.enabled },
-      category: AuditCategory.WORKSPACE,
-      level: AuditLevel.INFO,
-      source: "ui",
-    });
-
-    return { systemMailboxEnabled: workspace.systemMailboxEnabled };
-  }
-
   @Post(":slug/export")
   @HttpCode(200)
   async exportWorkspace(
@@ -1124,7 +1524,7 @@ export class WorkspaceController {
     context: ExportKeyContext,
     includeCredentials: boolean,
   ): Promise<{ summary: ExportSummary; completed: boolean }> {
-    const bundle = await new ExportWorkspace(this.dataSource, this.storage).prepare(workspaceId, { includeCredentials });
+    const bundle = await new ExportWorkspace(this.dataSource, this.secrets, this.storage).prepare(workspaceId, { includeCredentials });
     const summary = exportSummaryOf(bundle, includeCredentials);
     const files = bundle.files.map((file) => ({
       path: file.path,
@@ -1246,9 +1646,11 @@ export class WorkspaceController {
 
     // The import is committed: what follows cannot make it a failed one
     const workspace = await this.workspaceRepository.findById(workspaceId);
+    // A member imported as "do not email" gets no welcome either
+    const stopped = new Set((await this.memberRepository.findByWorkspaceId(workspaceId)).filter((m) => m.emailsDisabled).map((m) => m.userId));
     await sendImportWelcomeEmails(
       { tokenService: this.tokenService, emailService: this.emailService, recordEmailSend: new RecordEmailSend(this.idGenerator, this.auditLogRepository) },
-      newMembers,
+      newMembers.map((m) => ({ ...m, emailsDisabled: stopped.has(m.userId) })),
       { name: workspace?.name ?? slug, frontendUrl: await this.frontendResolver.resolve(workspaceId), id: workspaceId },
     );
 
@@ -1286,7 +1688,7 @@ export class WorkspaceController {
     try {
       primaryHost = new URL(this.config.get<string>("FRONTEND_URL", "")).hostname;
     } catch {}
-    const service = new ImportWorkspace(this.dataSource, this.storage, (key, error) =>
+    const service = new ImportWorkspace(this.dataSource, this.secrets, this.storage, (key, error) =>
       this.logger.warn(`Could not delete storage object ${key} after a workspace import: ${(error as Error)?.message}`),
     );
     // Nothing is written until the whole file has been decoded and verified into the temp directory
@@ -1405,16 +1807,25 @@ export class WorkspaceController {
     const sender =
       await this.emailSenderRepository.findByWorkspaceId(workspaceId);
     if (!sender) return null;
+    const linked = sender.mailbox;
     return {
       id: sender.getId(),
+      // Its own server: while linked to a mailbox, the one kept for going back to it
       smtpHost: sender.smtpHost,
       smtpPort: sender.smtpPort,
       smtpUser: sender.smtpUser,
-      hasPassword: true,
+      hasPassword: !!sender.smtpPass,
+      // Saved encrypted, but the key changed: it has to be typed again
+      passwordUnreadable: sender.smtpPassUnreadable,
       smtpFrom: sender.smtpFrom,
       encryption: sender.encryption,
       fromName: sender.fromName,
       fromEmail: sender.fromEmail,
+      // The mailbox it sends as, with that mailbox's server; never its passwords
+      mailboxId: sender.mailboxId,
+      mailbox: linked
+        ? { id: linked.getId(), address: linked.address, fromName: linked.fromName, smtpHost: linked.smtpHost }
+        : null,
     };
   }
 
@@ -1423,11 +1834,13 @@ export class WorkspaceController {
     @Param("slug") slug: string,
     @Body()
     body: {
-      smtpHost: string;
-      smtpPort: number;
-      smtpUser: string;
-      smtpPass: string;
-      smtpFrom: string;
+      /** One of the workspace's mailboxes that sends with its own server; absent or null: the server below */
+      mailboxId?: string | null;
+      smtpHost?: string;
+      smtpPort?: number;
+      smtpUser?: string;
+      smtpPass?: string;
+      smtpFrom?: string;
       encryption?: string;
       fromName?: string | null;
       fromEmail?: string | null;
@@ -1445,46 +1858,23 @@ export class WorkspaceController {
       isSystemAdmin: user.isSystemAdmin,
     });
 
-    let resultId: string;
-    const existing =
-      await this.emailSenderRepository.findByWorkspaceId(workspaceId);
-    // Where the workspace's mail goes out from, before the change; the password is never kept
-    const senderBefore = existing
-      ? { smtpHost: existing.smtpHost, smtpPort: existing.smtpPort, smtpUser: existing.smtpUser, smtpFrom: existing.smtpFrom, encryption: existing.encryption, fromName: existing.fromName, fromEmail: existing.fromEmail }
-      : null;
-    if (existing) {
-      ensureSavedPasswordStaysWithItsServer(
-        { host: body.smtpHost, user: body.smtpUser, password: body.smtpPass },
-        { host: existing.smtpHost, user: existing.smtpUser, password: existing.smtpPass },
-      );
-      existing.smtpHost = body.smtpHost;
-      existing.smtpPort = body.smtpPort;
-      existing.smtpUser = body.smtpUser;
-      if (body.smtpPass) existing.smtpPass = body.smtpPass;
-      existing.smtpFrom = body.smtpFrom;
-      if (body.encryption) existing.encryption = body.encryption;
-      if (body.fromName !== undefined)
-        existing.fromName = body.fromName || null;
-      if (body.fromEmail !== undefined)
-        existing.fromEmail = body.fromEmail || null;
-      await this.emailSenderRepository.update(existing);
-      resultId = existing.getId();
-    } else {
-      const sender = new WorkspaceEmailSender({
-        id: this.idGenerator.create(),
-        workspaceId,
-        smtpHost: body.smtpHost,
-        smtpPort: body.smtpPort,
-        smtpUser: body.smtpUser,
-        smtpPass: body.smtpPass,
-        smtpFrom: body.smtpFrom,
-        encryption: body.encryption,
-        fromName: body.fromName,
-        fromEmail: body.fromEmail,
-      });
-      await this.emailSenderRepository.create(sender);
-      resultId = sender.getId();
-    }
+    const service = new SaveWorkspaceEmailSender(this.idGenerator, this.emailSenderRepository, this.mailboxRepository);
+    const { sender, before, passwordChanged } = await service.execute({
+      workspaceId,
+      mailboxId: body.mailboxId,
+      smtpHost: body.smtpHost,
+      smtpPort: body.smtpPort,
+      smtpUser: body.smtpUser,
+      smtpPass: body.smtpPass,
+      smtpFrom: body.smtpFrom,
+      encryption: body.encryption,
+      fromName: body.fromName,
+      fromEmail: body.fromEmail,
+    });
+    // Where the workspace's mail goes out from, before and after: the mailbox's address when it is
+    // one, and never a password
+    const linked = sender.mailbox;
+    const after = linked ? { mailbox: linked.address } : senderSnapshot(sender);
 
     const auditLog = new CreateAuditLogEntry(
       this.idGenerator,
@@ -1497,18 +1887,19 @@ export class WorkspaceController {
       userId: user.userId,
       workspaceId,
       metadata: {
-        smtpHost: body.smtpHost,
-        smtpFrom: body.smtpFrom,
-        before: senderBefore,
-        after: { smtpHost: body.smtpHost, smtpPort: body.smtpPort, smtpUser: body.smtpUser, smtpFrom: body.smtpFrom, encryption: body.encryption ?? senderBefore?.encryption ?? null, fromName: body.fromName ?? senderBefore?.fromName ?? null, fromEmail: body.fromEmail ?? senderBefore?.fromEmail ?? null },
-        passwordChanged: !!body.smtpPass,
+        smtpHost: linked ? linked.smtpHost : sender.smtpHost,
+        smtpFrom: linked ? linked.address : sender.smtpFrom,
+        ...(linked && { mailbox: linked.address }),
+        before,
+        after,
+        passwordChanged,
       },
       category: AuditCategory.CONFIG,
       level: AuditLevel.INFO,
       source: "ui",
     });
 
-    return { id: resultId };
+    return { id: sender.getId() };
   }
 
   @Delete(":slug/email-sender")
@@ -1534,13 +1925,16 @@ export class WorkspaceController {
       this.idGenerator,
       this.auditLogRepository,
     );
+    const linked = existing?.mailbox;
     await auditLog.execute({
       action: AuditAction.EMAIL_SENDER_DELETED,
       entityType: "email-sender",
       entityId: workspaceId,
       userId: user.userId,
       workspaceId,
-      metadata: { smtpHost: existing?.smtpHost, smtpFrom: existing?.smtpFrom },
+      metadata: linked
+        ? { smtpHost: linked.smtpHost, smtpFrom: linked.address, mailbox: linked.address }
+        : { smtpHost: existing?.smtpHost, smtpFrom: existing?.smtpFrom },
       category: AuditCategory.CONFIG,
       level: AuditLevel.INFO,
       source: "ui",
@@ -1552,10 +1946,12 @@ export class WorkspaceController {
     @Param("slug") slug: string,
     @Body()
     body: {
-      smtpHost: string;
-      smtpPort: number;
-      smtpUser: string;
-      smtpPass: string;
+      /** Tests how that mailbox sends, with its saved settings: the server fields are then not used */
+      mailboxId?: string | null;
+      smtpHost?: string;
+      smtpPort?: number;
+      smtpUser?: string;
+      smtpPass?: string;
       encryption?: string;
     },
     @CurrentUser() user: AuthUser,
@@ -1570,13 +1966,32 @@ export class WorkspaceController {
       permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
       isSystemAdmin: user.isSystemAdmin,
     });
-    const existing =
-      await this.emailSenderRepository.findByWorkspaceId(workspaceId);
-    const password = passwordForConnectionTest(
-      { host: body.smtpHost, user: body.smtpUser, password: body.smtpPass },
-      existing && { host: existing.smtpHost, user: existing.smtpUser, password: existing.smtpPass },
-    );
-    if (!password) return PASSWORD_REQUIRED;
+
+    let config: Omit<SmtpConfig, "from">;
+    let mailboxAddress: string | null = null;
+    if (body.mailboxId) {
+      // The mailbox's own server as saved, as the sender would use it: only a mailbox of this
+      // workspace that can be the sender
+      const mailbox = await this.mailboxRepository.findById(body.mailboxId);
+      ensureCanBeWorkspaceSender(mailbox, workspaceId);
+      const mailboxConfig = mailbox.smtpConfig(null);
+      if (!mailboxConfig?.pass) return PASSWORD_REQUIRED;
+      config = mailboxConfig;
+      mailboxAddress = mailbox.address;
+    } else {
+      // Not a number, nodemailer would test its default port instead; out of range, a raw socket error
+      ensureMailPort(body.smtpPort, "The SMTP port");
+      if (!body.smtpHost?.trim()) return { success: false, error: "Fill in the outgoing server and its port", errorCode: "missing-settings" };
+      const existing =
+        await this.emailSenderRepository.findByWorkspaceId(workspaceId);
+      const password = passwordForConnectionTest(
+        { host: body.smtpHost, user: body.smtpUser, password: body.smtpPass },
+        existing && { host: existing.smtpHost, user: existing.smtpUser, password: existing.smtpPass },
+      );
+      if (!password) return PASSWORD_REQUIRED;
+      const port = body.smtpPort as number;
+      config = { host: body.smtpHost, port, user: body.smtpUser ?? "", pass: password, secure: port === 465, encryption: body.encryption ?? "tls" };
+    }
 
     const auditLog = new CreateAuditLogEntry(
       this.idGenerator,
@@ -1584,24 +1999,7 @@ export class WorkspaceController {
     );
 
     try {
-      const encryption = body.encryption ?? "tls";
-      const tls =
-        encryption === "tls-insecure"
-          ? { rejectUnauthorized: false }
-          : encryption === "none"
-            ? { rejectUnauthorized: false }
-            : { rejectUnauthorized: true };
-      const transporter = nodemailer.createTransport({
-        host: body.smtpHost,
-        port: body.smtpPort,
-        secure: body.smtpPort === 465,
-        auth: { user: body.smtpUser, pass: password },
-        tls,
-        ...(encryption === "none" && { ignoreTLS: true }),
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-      } as any);
-      await transporter.verify();
+      await createSmtpTransport(config).verify();
 
       await auditLog.execute({
         action: AuditAction.EMAIL_SENDER_TEST_CONNECTION,
@@ -1609,7 +2007,7 @@ export class WorkspaceController {
         entityId: workspaceId,
         userId: user.userId,
         workspaceId,
-        metadata: { success: true, smtpHost: body.smtpHost },
+        metadata: { success: true, smtpHost: config.host, ...(mailboxAddress && { mailbox: mailboxAddress }) },
         category: AuditCategory.CONFIG,
         level: AuditLevel.INFO,
         source: "ui",
@@ -1626,7 +2024,7 @@ export class WorkspaceController {
         entityId: workspaceId,
         userId: user.userId,
         workspaceId,
-        metadata: { success: false, error: msg, errorCode, smtpHost: body.smtpHost },
+        metadata: { success: false, error: msg, errorCode, smtpHost: config.host, ...(mailboxAddress && { mailbox: mailboxAddress }) },
         category: AuditCategory.CONFIG,
         level: AuditLevel.WARNING,
         source: "ui",
@@ -1834,7 +2232,7 @@ export class WorkspaceController {
   @Patch(":slug/branding")
   async setBranding(
     @Param("slug") slug: string,
-    @Body() body: { appName?: string | null; appSubtitle?: string | null },
+    @Body() body: { appName?: string | null; appSubtitle?: string | null; avatarStyle?: string | null },
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
@@ -1859,6 +2257,7 @@ export class WorkspaceController {
       userId: user.userId,
       appName: body.appName,
       appSubtitle: body.appSubtitle,
+      avatarStyle: body.avatarStyle,
     });
   }
 

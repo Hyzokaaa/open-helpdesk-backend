@@ -1,7 +1,7 @@
 import { t } from './i18n';
-import { emailLayout, ticketActionHtml } from './base.template';
-import { escapeAttr, escapeHtml } from '../../shared/domain/sanitize-html';
+import { actionButtonHtml, customSubject, dataTableHtml, formattedTextHtml, emailLayout, headlineHtml, paragraphsHtml, secondaryHtml, ticketActionHtml, ticketFooter, ticketRows, workspaceBrand } from './base.template';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
+import type { CustomEmailText } from '../../email-template/domain/email-template-render';
 
 interface Data {
   ticketName: string;
@@ -11,27 +11,36 @@ interface Data {
   ticketUrl: string | null;
   /** Whether a reply to this email reaches the ticket (a mailbox reads it). */
   canReply?: boolean;
+  /** The workspace the ticket was opened in: it heads the email. */
+  workspaceName?: string;
+  /** The workspace's own wording (see email-template); a part left out keeps the app's text. */
+  custom?: CustomEmailText | null;
+  /** The workspace's footer lines (phone, website, hours), already HTML. */
+  footerExtra?: string[];
   lang: string;
 }
 
 export class TicketConfirmationTemplate {
   subject(data: Data): string {
+    if (data.custom?.subject) return singleLineText(customSubject(data.custom.subject, data.ticketNumber));
     const ref = data.ticketNumber ? ` — ${data.ticketNumber}` : '';
     return singleLineText(`${t('ticketConfirmation.subject', data.lang)}: ${data.ticketName}${ref}`);
   }
 
   html(data: Data): string {
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${t('ticketConfirmation.title', data.lang)}</h2>
-      <p style="color: #4b5563;">${t('ticketConfirmation.body', data.lang)}</p>
-      <table style="width: 100%; margin: 20px 0;">
-        <tr><td style="color: #6b7280; padding: 4px 0;">${t('ticketConfirmation.fieldTitle', data.lang)}</td><td style="color: #1f2937; font-weight: bold;">${escapeHtml(data.ticketName)}</td></tr>
-      </table>
-      ${data.ticketUrl ? `<p style="color: #4b5563;">${t('ticketConfirmation.trackInfo', data.lang)}</p>
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${escapeAttr(data.ticketUrl)}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">${t('ticketConfirmation.button', data.lang)}</a>
-      </div>` : ticketActionHtml(data.lang, null, !!data.canReply)}
-      <p style="color: #9ca3af; font-size: 13px;">${t('ticketConfirmation.updates', data.lang)}</p>`;
-    return emailLayout(data.lang, content, { replyMarker: data.canReply });
+    const action = data.ticketUrl
+      ? [paragraphsHtml(t('ticketConfirmation.trackInfo', data.lang)), actionButtonHtml(data.ticketUrl, t('ticketConfirmation.button', data.lang))]
+      : [ticketActionHtml(data.lang, null, !!data.canReply)];
+    return emailLayout(data.lang, [
+      headlineHtml(data.custom?.headlineHtml ?? t('ticketConfirmation.title', data.lang), data.custom?.bodyHtml ? undefined : t('ticketConfirmation.body', data.lang)),
+      data.custom?.bodyHtml ? formattedTextHtml(data.custom.bodyHtml) : '',
+      dataTableHtml(ticketRows(data.lang, data.ticketNumber, data.ticketName, t('ticketConfirmation.fieldTitle', data.lang))),
+      ...action,
+      secondaryHtml(t('ticketConfirmation.updates', data.lang)),
+    ], {
+      replyMarker: data.canReply,
+      brand: workspaceBrand(data.workspaceName),
+      footer: [...ticketFooter(data.lang, data.ticketNumber, t('email.why.participant', data.lang)), ...(data.footerExtra ?? [])],
+    });
   }
 }

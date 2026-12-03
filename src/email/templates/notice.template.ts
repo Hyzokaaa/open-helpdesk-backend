@@ -1,6 +1,6 @@
 import { t } from './i18n';
-import { emailLayout } from './base.template';
-import { escapeAttr, escapeHtml } from '../../shared/domain/sanitize-html';
+import { actionButtonHtml, emailLayout, headlineHtml } from './base.template';
+import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
 interface Data {
@@ -21,12 +21,9 @@ export class NoticeTemplate {
 
   html(data: Data): string {
     const footer = data.mandatory ? t('notice.mandatory', data.lang) : t('notice.manage', data.lang);
-    const content = `
-      <h2 style="color: #1f2937; margin-top: 0;">${escapeHtml(data.headline)}</h2>
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${escapeAttr(data.url)}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">${escapeHtml(data.action)}</a>
-      </div>
-      <p style="color: #9ca3af; font-size: 13px;">${footer}</p>`;
-    return emailLayout(data.lang, content);
+    return emailLayout(data.lang, [
+      headlineHtml(escapeHtml(data.headline)),
+      actionButtonHtml(data.url, escapeHtml(data.action)),
+    ], { footer: [footer] });
   }
 }

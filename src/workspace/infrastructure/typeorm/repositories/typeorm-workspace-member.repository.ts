@@ -5,6 +5,7 @@ import { WorkspaceMember } from '../../../domain/entities/workspace-member';
 import { WorkspaceRole } from '../../../domain/enums/workspace-role.enum';
 import { WorkspaceMemberRepository } from '../../../domain/repositories/workspace-member.repository';
 import { WorkspaceMemberModel } from '../models/workspace-member.model';
+import { TicketCustomerNotice } from '../../../../ticket/domain/enums/ticket-customer-notice.enum';
 
 @Injectable()
 export class TypeOrmWorkspaceMemberRepository implements WorkspaceMemberRepository {
@@ -69,6 +70,12 @@ export class TypeOrmWorkspaceMemberRepository implements WorkspaceMemberReposito
       userId: model.userId,
       role: model.role as WorkspaceRole,
       organizationId: model.organizationId ?? null,
+      emailsDisabled: model.emailsDisabled ?? false,
+      emailsDisabledReason: model.emailsDisabledReason ?? null,
+      suspended: model.suspended ?? false,
+      mutedCustomerNotices: (model.mutedCustomerNotices ?? []) as TicketCustomerNotice[],
+      notes: model.notes ?? null,
+      joinedAt: model.createdAt ?? null,
     });
   }
 
@@ -79,6 +86,11 @@ export class TypeOrmWorkspaceMemberRepository implements WorkspaceMemberReposito
     model.userId = member.userId;
     model.role = member.role;
     model.organizationId = member.organizationId;
+    model.emailsDisabled = member.emailsDisabled;
+    model.emailsDisabledReason = member.emailsDisabled ? member.emailsDisabledReason : null;
+    model.suspended = member.suspended;
+    model.mutedCustomerNotices = member.mutedCustomerNotices;
+    model.notes = member.notes;
     return model;
   }
 }

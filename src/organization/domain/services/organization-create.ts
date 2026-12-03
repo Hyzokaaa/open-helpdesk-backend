@@ -1,11 +1,14 @@
 import { IdGenerator } from '../../../shared/domain/id-generator';
 import { Organization } from '../entities/organization';
 import { OrganizationRepository } from '../repositories/organization.repository';
+import { ResolveOrganizationReference } from './organization-resolve-reference';
 
 interface CreateOrganizationProps {
   name: string;
   description: string | null;
   domains: string[];
+  /** Optional short code; empty or absent means none. */
+  reference?: string | null;
   workspaceId: string;
 }
 
@@ -16,6 +19,11 @@ export class CreateOrganization {
   ) {}
 
   async execute(props: CreateOrganizationProps): Promise<Organization> {
+    const reference = await new ResolveOrganizationReference(this.repository).execute({
+      workspaceId: props.workspaceId,
+      reference: props.reference ?? null,
+    });
+
     const org = new Organization({
       id: this.idGenerator.create(),
       name: props.name,
@@ -23,6 +31,7 @@ export class CreateOrganization {
       notes: null,
       logo: null,
       domains: props.domains.map((d) => d.toLowerCase().trim()).filter(Boolean),
+      reference,
       workspaceId: props.workspaceId,
     });
 

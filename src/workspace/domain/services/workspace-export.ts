@@ -1,12 +1,15 @@
 import { DataSource } from 'typeorm';
 import { ulid } from 'ulid';
-import { WorkspaceExportData, WorkspaceExportFile, WorkspaceExportMissingFile } from '../workspace-export';
+import { WorkspaceExportEmailTemplates, WorkspaceExportData, WorkspaceExportEmailSender, WorkspaceExportFile, WorkspaceExportMissingFile } from '../workspace-export';
 import { CURRENT_VERSION } from './workspace-export-transforms';
 import { formatTicketReference, ticketReferenceFormatOf } from '../../../ticket/domain/ticket-reference';
 import { WorkspaceTicketReference } from '../entities/workspace-ticket-reference';
 import { ExtractMentions } from '../../../comment/domain/services/comment-extract-mentions';
 import { StorageService } from '../../../shared/domain/storage-service';
+import { SecretCipher } from '../../../shared/domain/secret-cipher';
+import { readStoredSecret } from '../../../shared/domain/stored-secret';
 import { IMPORT_LINK_TYPES as LINK, ImportLinkType } from '../workspace-import-link';
+import { cleanCustomerNotices } from '../../../ticket/domain/customer-notices';
 
 const extractMentions = new ExtractMentions();
 
@@ -57,7 +60,85 @@ export interface ExportOptions {
 
 export class ExportWorkspace {
   /** Without storage, files are listed as carried without checking them (no bytes can follow). */
-  constructor(private readonly dataSource: DataSource, private readonly storage?: StorageService) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    /** Reads the passwords and secrets the database keeps encrypted: a file with credentials carries them readable. */
+    private readonly secrets: SecretCipher,
+    private readonly storage?: StorageService,
+  ) {}
+
+  /** A saved password as the file carries it; one that cannot be read any more is left out. */
+  /**
+   * The wording of the workspace's customer emails and their footer, null when it wrote none and has
+   * no footer. An address's texts name it by its origin, as the email rules do.
+   */
+  private exportedEmailTemplates(rows: any[], settings: any | null, mailboxOrigin: (id: string) => string): WorkspaceExportEmailTemplates | null {
+    const hours = settings?.hours && typeof settings.hours === 'object' ? settings.hours : {};
+    const footer = { phone: settings?.phone ?? null, website: settings?.website ?? null, hours };
+    const own: string[] = Array.isArray(settings?.mailboxesWithOwnTemplates) ? settings.mailboxesWithOwnTemplates : [];
+    if (rows.length === 0 && !footer.phone && !footer.website && Object.keys(hours).length === 0 && own.length === 0) return null;
+    return {
+      templates: rows.map((r) => ({
+        kind: r.kind,
+        lang: r.lang,
+        mailboxOriginId: r.mailboxId ? mailboxOrigin(r.mailboxId) : null,
+        subject: r.subject ?? null,
+        headline: r.headline ?? null,
+        body: r.body ?? null,
+        before: r.before ?? null,
+        after: r.after ?? null,
+      })),
+      footer,
+      mailboxOriginIdsWithOwnTemplates: own.map(mailboxOrigin),
+    };
+  }
+
+  private plain(stored: string | null | undefined): string | null {
+    return readStoredSecret(this.secrets, stored ?? null).value;
+  }
+
+  /**
+   * The workspace sender as the file carries it. Linked to one of its mailboxes, it says which
+   * (by origin id, remapped on import) and carries a copy of that mailbox's server as its own, as
+   * the sender would send with it now: an import that cannot link it uses the copy. A sender with
+   * no server to carry (linked from the start to a mailbox that is not exported) is left out.
+   */
+  private exportedSender(
+    sender: any,
+    mailboxes: any[],
+    includeCredentials: boolean,
+    mailboxOriginOf: (id: string) => string,
+  ): WorkspaceExportEmailSender | null {
+    const linked = sender.mailboxId ? mailboxes.find((m) => m.id === sender.mailboxId) : null;
+    if (linked && linked.type === 'imap' && linked.sendMode === 'own-smtp' && linked.smtpHost && linked.smtpPort) {
+      // As Mailbox.smtpConfig: user and password left empty take the receiving account's, the
+      // password only on the same server
+      const sameServer = !!linked.imapHost && String(linked.smtpHost).trim().toLowerCase() === String(linked.imapHost).trim().toLowerCase();
+      const smtpPass = this.plain(linked.smtpPass) || (sameServer ? this.plain(linked.imapPass) : null) || '';
+      return {
+        smtpHost: linked.smtpHost,
+        smtpPort: linked.smtpPort,
+        smtpUser: linked.smtpUser || linked.imapUser || linked.address,
+        ...(includeCredentials ? { smtpPass } : {}),
+        smtpFrom: linked.address,
+        encryption: linked.smtpEncryption ?? 'tls',
+        fromName: linked.fromName ?? null,
+        fromEmail: linked.address,
+        mailboxOriginId: mailboxOriginOf(linked.id),
+      };
+    }
+    if (!sender.smtpHost?.trim()) return null;
+    return {
+      smtpHost: sender.smtpHost,
+      smtpPort: sender.smtpPort,
+      smtpUser: sender.smtpUser,
+      ...(includeCredentials ? { smtpPass: this.plain(sender.smtpPass) ?? '' } : {}),
+      smtpFrom: sender.smtpFrom,
+      encryption: sender.encryption,
+      fromName: sender.fromName ?? null,
+      fromEmail: sender.fromEmail ?? null,
+    };
+  }
 
   async execute(workspaceId: string, options: ExportOptions = {}): Promise<WorkspaceExportData> {
     return (await this.prepare(workspaceId, options)).data;
@@ -132,13 +213,13 @@ export class ExportWorkspace {
       const ws = workspace[0];
 
       const members = await qr.query(`
-        SELECT u.id, u.email, u."firstName", u."lastName", u."isActive", wm.role, wm."organizationId"
+        SELECT u.id, u.email, u."firstName", u."lastName", u."isActive", wm.role, wm."organizationId", wm."emailsDisabled", wm."emailsDisabledReason"
         FROM workspace_members wm JOIN users u ON u.id = wm."userId"
         WHERE wm."workspaceId" = $1
       `, [workspaceId]);
 
       const organizations = await qr.query(`
-        SELECT id, name, description, notes, domains, logo, "createdAt"
+        SELECT id, name, description, notes, domains, reference, logo, "createdAt"
         FROM organizations WHERE "workspaceId" = $1 AND "deletedAt" IS NULL
       `, [workspaceId]);
 
@@ -157,7 +238,7 @@ export class ExportWorkspace {
       );
 
       const categories = await qr.query(
-        `SELECT id, name, slug, color, "createdAt" FROM ticket_categories WHERE "workspaceId" = $1`, [workspaceId],
+        `SELECT id, name, "nameLanguage", translations, slug, color, "createdAt" FROM ticket_categories WHERE "workspaceId" = $1`, [workspaceId],
       );
 
       const projects = await qr.query(`
@@ -179,6 +260,7 @@ export class ExportWorkspace {
           t."resolvedById", t."firstResponseBreached", t."resolutionBreached",
           t."organizationId", t."departmentId", t."projectId", t.source, t."registeredById", t."mailboxId",
           t."originDate", t."descriptionEditedAt", t."firstResolvedAt", t."reopenCount", t."lastReopen", t."createdAt", t."updatedAt",
+          t."statusId", t."slaPausedAt", t."slaPausedSeconds", t."customerNotices", t."receivedAddress",
           COALESCE(array_agg(tt."tagsId") FILTER (WHERE tt."tagsId" IS NOT NULL), '{}') as "tagIds"
         FROM tickets t
         LEFT JOIN ticket_categories tc ON tc.id = t."categoryId"
@@ -262,15 +344,17 @@ export class ExportWorkspace {
       // travel: they are credentials of this installation.
       const mailboxes = await qr.query(`
         SELECT id, address, type, "imapHost", "imapPort", "imapUser", ${includeCredentials ? '"imapPass", ' : ''}encryption,
-          "imapFolder", "pollInterval", "addressMode", "acceptedAddresses", "autoReply", "postProcessAction", "postProcessFolder"
+          "imapFolder", "pollInterval", "addressMode", "acceptedAddresses", "customerNotices", "readFrom", "postProcessAction", "postProcessFolder",
+          "sendMode", "smtpHost", "smtpPort", "smtpUser", ${includeCredentials ? '"smtpPass", ' : ''}"smtpEncryption", "fromName",
+          "saveSentCopy", "sentFolder"
         FROM mailboxes WHERE "workspaceId" = $1 ORDER BY "createdAt", id
       `, [workspaceId]);
       const emailRules = await qr.query(`
-        SELECT id, name, position, "isActive", conditions, actions, "mailboxIds"
+        SELECT id, name, position, "isActive", "stopProcessing", conditions, actions, "mailboxIds"
         FROM email_rules WHERE "workspaceId" = $1 ORDER BY position, "createdAt"
       `, [workspaceId]);
       const senders = await qr.query(`
-        SELECT "smtpHost", "smtpPort", "smtpUser", ${includeCredentials ? '"smtpPass", ' : ''}"smtpFrom", encryption, "fromName", "fromEmail"
+        SELECT "smtpHost", "smtpPort", "smtpUser", ${includeCredentials ? '"smtpPass", ' : ''}"smtpFrom", encryption, "fromName", "fromEmail", "mailboxId"
         FROM workspace_email_senders WHERE "workspaceId" = $1
       `, [workspaceId]);
       const webhooks = await qr.query(`
@@ -278,7 +362,18 @@ export class ExportWorkspace {
         FROM webhooks WHERE "workspaceId" = $1 ORDER BY "createdAt", id
       `, [workspaceId]);
       const ticketReference = await qr.query(
-        `SELECT style, prefix, secret FROM workspace_ticket_references WHERE "workspaceId" = $1`, [workspaceId],
+        `SELECT style, prefix, secret, "includeOrganization" FROM workspace_ticket_references WHERE "workspaceId" = $1`, [workspaceId],
+      );
+      const ticketStatuses = await qr.query(
+        `SELECT id, behaviour, name, "nameLanguage", translations, color, position, "isDefault", "isActive", "isSystem" FROM ticket_statuses WHERE "workspaceId" = $1 ORDER BY position, id`,
+        [workspaceId],
+      );
+      const emailTemplates = await qr.query(
+        `SELECT kind, lang, "mailboxId", subject, headline, body, "before", "after" FROM email_templates WHERE "workspaceId" = $1 ORDER BY kind, "mailboxId" NULLS FIRST, lang`,
+        [workspaceId],
+      );
+      const emailSettings = await qr.query(
+        `SELECT phone, website, hours, "mailboxesWithOwnTemplates" FROM workspace_email_settings WHERE "workspaceId" = $1`, [workspaceId],
       );
       // For a ticket stored without its reference, the one the workspace showed for it
       const referenceFormat = ticketReferenceFormatOf(
@@ -353,6 +448,7 @@ export class ExportWorkspace {
           role: u.role,
           isActive: u.isActive !== false,
           ...(u.role ? { organizationId: u.organizationId ?? null } : {}),
+          ...(u.role && u.emailsDisabled ? { emailsDisabled: true, emailsDisabledReason: u.emailsDisabledReason ?? null } : {}),
         })),
         departments: departments.map((d: any) => ({
           id: d.id,
@@ -372,6 +468,7 @@ export class ExportWorkspace {
           description: o.description ?? null,
           notes: o.notes ?? null,
           domains: o.domains ?? [],
+          reference: o.reference ?? null,
           createdAt: o.createdAt?.toISOString(),
           logoFile: o.logo ? imageFile(o.logo, { kind: 'organization-logo', id: o.id }) : null,
         })),
@@ -386,6 +483,8 @@ export class ExportWorkspace {
           id: c.id,
           originId: originOf(LINK.category, c.id),
           name: c.name,
+          nameLanguage: c.nameLanguage ?? null,
+          translations: c.translations ?? {},
           slug: c.slug,
           color: c.color,
           createdAt: c.createdAt?.toISOString(),
@@ -439,6 +538,11 @@ export class ExportWorkspace {
               previousResolvedAt: t.lastReopen.previousResolvedAt ?? null,
             }
             : null,
+          statusId: t.statusId,
+          slaPausedAt: t.slaPausedAt?.toISOString() ?? null,
+          slaPausedSeconds: t.slaPausedSeconds ?? 0,
+          customerNotices: cleanCustomerNotices(t.customerNotices),
+          receivedAddress: t.receivedAddress ?? null,
           createdAt: t.createdAt?.toISOString() ?? null,
           updatedAt: t.updatedAt?.toISOString() ?? null,
         })),
@@ -565,15 +669,25 @@ export class ExportWorkspace {
           imapHost: m.imapHost ?? null,
           imapPort: m.imapPort ?? null,
           imapUser: m.imapUser ?? null,
-          ...(includeCredentials ? { imapPass: m.imapPass ?? null } : {}),
+          ...(includeCredentials ? { imapPass: this.plain(m.imapPass) } : {}),
           encryption: m.encryption,
           imapFolder: m.imapFolder ?? null,
           pollInterval: m.pollInterval ?? null,
           addressMode: m.addressMode,
           acceptedAddresses: Array.isArray(m.acceptedAddresses) ? m.acceptedAddresses : [],
-          autoReply: m.autoReply !== false,
+          customerNotices: { muted: cleanCustomerNotices(m.customerNotices).muted },
+          readFrom: m.readFrom ? new Date(m.readFrom).toISOString() : null,
           postProcessAction: m.postProcessAction,
           postProcessFolder: m.postProcessFolder ?? null,
+          sendMode: m.sendMode ?? 'workspace',
+          smtpHost: m.smtpHost ?? null,
+          smtpPort: m.smtpPort ?? null,
+          smtpUser: m.smtpUser ?? null,
+          ...(includeCredentials ? { smtpPass: this.plain(m.smtpPass) } : {}),
+          smtpEncryption: m.smtpEncryption ?? null,
+          fromName: m.fromName ?? null,
+          saveSentCopy: m.saveSentCopy === true,
+          sentFolder: m.sentFolder ?? null,
         })),
         emailRules: emailRules.map((r: any) => ({
           id: r.id,
@@ -581,28 +695,18 @@ export class ExportWorkspace {
           name: r.name,
           position: r.position,
           isActive: r.isActive !== false,
+          stopProcessing: r.stopProcessing === true,
           conditions: Array.isArray(r.conditions) ? r.conditions : [],
           actions: Array.isArray(r.actions) ? r.actions : [],
           mailboxOriginIds: (Array.isArray(r.mailboxIds) ? r.mailboxIds : []).map((id: string) => originOf(LINK.mailbox, id)),
         })),
-        emailSender: senders.length
-          ? {
-            smtpHost: senders[0].smtpHost,
-            smtpPort: senders[0].smtpPort,
-            smtpUser: senders[0].smtpUser,
-            ...(includeCredentials ? { smtpPass: senders[0].smtpPass } : {}),
-            smtpFrom: senders[0].smtpFrom,
-            encryption: senders[0].encryption,
-            fromName: senders[0].fromName ?? null,
-            fromEmail: senders[0].fromEmail ?? null,
-          }
-          : null,
+        emailSender: senders.length ? this.exportedSender(senders[0], mailboxes, includeCredentials, (id) => originOf(LINK.mailbox, id)) : null,
         webhooks: webhooks.map((w: any) => ({
           id: w.id,
           originId: originOf(LINK.webhook, w.id),
           url: w.url,
           events: simpleArrayOf(w.events),
-          ...(includeCredentials ? { secret: w.secret } : {}),
+          ...(includeCredentials ? { secret: this.plain(w.secret) ?? '' } : {}),
         })),
         customDomain: ws.customDomain ?? null,
         analytics: analytics.length
@@ -618,8 +722,26 @@ export class ExportWorkspace {
         // The key is not a credential: it only orders the references, and without it a workspace
         // moved elsewhere would show different ones
         ticketReference: ticketReference.length
-          ? { style: ticketReference[0].style, prefix: ticketReference[0].prefix, secret: ticketReference[0].secret ?? null }
+          ? {
+            style: ticketReference[0].style,
+            prefix: ticketReference[0].prefix,
+            secret: ticketReference[0].secret ?? null,
+            includeOrganization: ticketReference[0].includeOrganization === true,
+          }
           : null,
+        ticketStatuses: ticketStatuses.map((s: any) => ({
+          id: s.id,
+          behaviour: s.behaviour,
+          name: s.name ?? null,
+          nameLanguage: s.nameLanguage ?? null,
+          translations: s.translations ?? {},
+          color: s.color,
+          position: s.position,
+          isDefault: s.isDefault,
+          isActive: s.isActive,
+          isSystem: s.isSystem,
+        })),
+        emailTemplates: this.exportedEmailTemplates(emailTemplates, emailSettings[0] ?? null, (id) => originOf(LINK.mailbox, id)),
         credentialsIncluded: includeCredentials,
       };
     } finally {

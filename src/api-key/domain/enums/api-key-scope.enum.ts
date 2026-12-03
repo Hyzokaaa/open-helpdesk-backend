@@ -4,6 +4,7 @@ export enum ApiKeyScope {
   COMMENTS_READ = 'comments:read',
   COMMENTS_WRITE = 'comments:write',
   MEMBERS_READ = 'members:read',
+  ORGANIZATIONS_READ = 'organizations:read',
   AUTH_EXCHANGE = 'auth:exchange',
   /** With AUTH_EXCHANGE: also create and sign in supervisors and admins of the workspace. */
   AUTH_EXCHANGE_ADMIN = 'auth:exchange:admin',

@@ -14,10 +14,24 @@ export class TypeOrmWorkspaceTicketReferenceRepository implements WorkspaceTicke
 
   async findByWorkspaceId(workspaceId: string): Promise<WorkspaceTicketReference | null> {
     const model = await this.repository.findOneBy({ workspaceId });
-    return model ? new WorkspaceTicketReference({ workspaceId: model.workspaceId, style: model.style, prefix: model.prefix, secret: model.secret }) : null;
+    return model
+      ? new WorkspaceTicketReference({
+        workspaceId: model.workspaceId,
+        style: model.style,
+        prefix: model.prefix,
+        secret: model.secret,
+        includeOrganization: model.includeOrganization,
+      })
+      : null;
   }
 
   async save(reference: WorkspaceTicketReference): Promise<void> {
-    await this.repository.save({ workspaceId: reference.workspaceId, style: reference.style, prefix: reference.prefix, secret: reference.secret });
+    await this.repository.save({
+      workspaceId: reference.workspaceId,
+      style: reference.style,
+      prefix: reference.prefix,
+      secret: reference.secret,
+      includeOrganization: reference.includeOrganization,
+    });
   }
 }

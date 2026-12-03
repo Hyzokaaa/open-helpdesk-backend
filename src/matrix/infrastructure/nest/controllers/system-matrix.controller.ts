@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Post } from '@nestjs/common';
 import { CurrentUser } from '../../../../shared/nest/decorators/current-user.decorator';
 import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
 import { AccessDeniedError } from '../../../../shared/domain/errors';
@@ -17,6 +17,9 @@ import { TypeOrmMatrixDirectRoomRepository } from '../../typeorm/repositories/ty
 import { CloseMatrixDirectRooms } from '../../../domain/services/matrix-direct-rooms-close';
 import { HandOverMatrixRooms } from '../../../domain/services/matrix-rooms-hand-over';
 import { ConnectMatrixBotRequest } from '../dto/connect-matrix-bot.request';
+import { ResolveMatrixHomeserverRequest } from '../dto/resolve-matrix-homeserver.request';
+import { ResolveMatrixHomeserver } from '../../../domain/services/matrix-homeserver-resolve';
+import { ResolveMatrixHomeserverQuery } from '../../../application/queries/resolve-matrix-homeserver.query';
 
 /** The installation's Matrix bot, which workspaces without one of their own write with. */
 @Controller('system/matrix')
@@ -40,6 +43,15 @@ export class SystemMatrixController {
     this.ensureAdmin(user);
     const bot = await this.botRepository.findInstallation();
     return { bot: bot ? matrixBotView(bot, this.cipher) : null };
+  }
+
+  /** The homeserver a bot's Matrix ID leads to, for the form to fill in its address. */
+  @Post('resolve-server')
+  @HttpCode(200)
+  async resolveServer(@Body() body: ResolveMatrixHomeserverRequest, @CurrentUser() user: AuthUser) {
+    this.ensureAdmin(user);
+    // The installation's administrator may use a server on the private network
+    return new ResolveMatrixHomeserverQuery(new ResolveMatrixHomeserver(this.client, async () => undefined)).execute({ userId: body.userId });
   }
 
   @Post('bot')

@@ -16,6 +16,7 @@ import { ResolveTicketReferenceLabels, TicketReferenceLabels, TicketReferenceVal
 import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { TicketFieldChange, TicketUpdatedEvent } from '../../../email/domain/events';
 import { ticketReferenceOf } from '../../domain/ticket-reference';
+import { isClosedStatus } from '../../domain/ticket-status-behaviour';
 
 const REFERENCE_FIELDS = ['categoryId', 'departmentId', 'organizationId', 'projectId'] as const;
 
@@ -71,7 +72,7 @@ export class UpdateTicketCommand implements Command<Props, UpdateTicketResponse>
     const ticket = await this.ticketRepository.findById(props.ticketId);
     if (!ticket || ticket.workspaceId !== props.workspaceId) throw new EntityNotFoundError('Ticket not found');
 
-    const isTerminal = ticket.status === 'discarded' || ticket.status === 'resolved';
+    const isTerminal = isClosedStatus(ticket.status);
 
     await this.ensurePermission.execute({
       workspaceId: props.workspaceId,

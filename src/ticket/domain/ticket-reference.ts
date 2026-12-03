@@ -1,4 +1,5 @@
 import { createHmac } from 'crypto';
+import { normalizeReferenceCode } from '../../shared/domain/reference-code';
 import { WorkspaceTicketReference } from '../../workspace/domain/entities/workspace-ticket-reference';
 
 /**
@@ -9,8 +10,12 @@ import { WorkspaceTicketReference } from '../../workspace/domain/entities/worksp
  * - random: TK-7QX4M2K, the counter run through a keyed permutation, so references reveal
  *   neither how many tickets there are nor their order, and one cannot be guessed from another.
  *
+ * A workspace can also put the reference of the ticket's organization between the prefix and the
+ * code (TK-ACME-000042); tickets without an organization, or whose organization has none, keep
+ * the plain form.
+ *
  * Each ticket stores the reference it was created with (tickets.reference), so a later change of
- * format or prefix applies to new tickets only. Both formats are also reversible, which lets a
+ * format, prefix or organization applies to new tickets only. Both formats are also reversible, which lets a
  * reference typed in a search find its ticket through the counter as well.
  */
 export enum TicketReferenceStyle {
@@ -23,6 +28,8 @@ export interface TicketReferenceFormat {
   prefix: string;
   /** The workspace's permutation key; only used, and only present, for random references. */
   secret: string | null;
+  /** Whether the reference of the ticket's organization goes after the prefix; absent means no. */
+  includeOrganization?: boolean;
 }
 
 export const DEFAULT_TICKET_REFERENCE_PREFIX = 'TK';
@@ -31,6 +38,7 @@ export const DEFAULT_TICKET_REFERENCE_FORMAT: TicketReferenceFormat = {
   style: TicketReferenceStyle.SEQUENTIAL,
   prefix: DEFAULT_TICKET_REFERENCE_PREFIX,
   secret: null,
+  includeOrganization: false,
 };
 
 /** The reference format a workspace has chosen; the default when it never changed it. */
@@ -40,6 +48,7 @@ export function ticketReferenceFormatOf(settings: WorkspaceTicketReference | nul
     style: settings.style === TicketReferenceStyle.RANDOM ? TicketReferenceStyle.RANDOM : TicketReferenceStyle.SEQUENTIAL,
     prefix: settings.prefix || DEFAULT_TICKET_REFERENCE_PREFIX,
     secret: settings.secret,
+    includeOrganization: settings.includeOrganization === true,
   };
 }
 
@@ -54,12 +63,9 @@ const HALF = BASE ** 3;
 const DOMAIN = HALF * HALF;
 const ROUNDS = 8;
 
-const PREFIX_PATTERN = /^[A-Z0-9]{1,10}$/;
-
 /** A prefix as stored and shown: 1 to 10 letters or digits, upper case. Null when invalid. */
 export function normalizeTicketReferencePrefix(prefix: string): string | null {
-  const value = String(prefix ?? '').trim().toUpperCase();
-  return PREFIX_PATTERN.test(value) ? value : null;
+  return normalizeReferenceCode(prefix);
 }
 
 // ── Keyed permutation (balanced Feistel network over Z_HALF × Z_HALF) ──
@@ -142,9 +148,17 @@ function sequential(prefix: string, ticketNumber: number): string {
   return `${prefix}-${digits.padStart(MIN_DIGITS, '0')}`;
 }
 
-/** The reference people see for a ticket of a workspace with this format. */
-export function formatTicketReference(ticketNumber: number, format: TicketReferenceFormat = DEFAULT_TICKET_REFERENCE_FORMAT): string {
-  const prefix = format.prefix || DEFAULT_TICKET_REFERENCE_PREFIX;
+/**
+ * The reference people see for a ticket of a workspace with this format. The reference of the
+ * ticket's organization goes after the prefix only when the format includes it and there is one.
+ */
+export function formatTicketReference(
+  ticketNumber: number,
+  format: TicketReferenceFormat = DEFAULT_TICKET_REFERENCE_FORMAT,
+  organizationReference: string | null = null,
+): string {
+  const organization = format.includeOrganization ? normalizeReferenceCode(organizationReference) : null;
+  const prefix = (format.prefix || DEFAULT_TICKET_REFERENCE_PREFIX) + (organization ? `-${organization}` : '');
   const value = Math.trunc(ticketNumber);
   // Past the permutation's range (887 million tickets) a workspace falls back to its counter
   if (format.style !== TicketReferenceStyle.RANDOM || !format.secret || value < 0 || value >= DOMAIN) {
@@ -154,15 +168,45 @@ export function formatTicketReference(ticketNumber: number, format: TicketRefere
   return `${prefix}-${code}${checkCharacter(code)}`;
 }
 
+/**
+ * A reference without its organization's (TK-ACME-000042 → TK-000042). References that share it
+ * show the same code, which typed alone must lead to one ticket only.
+ */
+export function ticketReferenceWithoutOrganization(reference: string): string {
+  const parts = reference.split('-');
+  return parts.length === 3 ? `${parts[0]}-${parts[2]}` : reference;
+}
+
+/**
+ * The first number from `from` on whose reference is free, and that reference. A number is
+ * skipped while a ticket already holds its reference or its code, with or without an
+ * organization: tickets imported from elsewhere may hold any. `isTaken` is asked with the
+ * reference and with its form without organization.
+ */
+export async function firstFreeTicketReference(
+  from: number,
+  format: TicketReferenceFormat,
+  organizationReference: string | null,
+  isTaken: (reference: string, withoutOrganization: string) => boolean | Promise<boolean>,
+): Promise<{ ticketNumber: number; reference: string }> {
+  for (let ticketNumber = from; ; ticketNumber++) {
+    const reference = formatTicketReference(ticketNumber, format, organizationReference);
+    if (!(await isTaken(reference, formatTicketReference(ticketNumber, format)))) return { ticketNumber, reference };
+  }
+}
+
 const COUNTER_TERM = /^0*(\d{1,9})$/;
 const CODE_TERM = new RegExp(`^[${ALPHABET}]{${CODE_LENGTH + 1}}$`);
+const WITH_ORGANIZATION = /^[A-Z0-9]{1,10}-([A-Z0-9]+)$/;
 
 /**
  * Reads a search term as a ticket reference of this workspace and returns its internal counter,
  * or null when the term is not one (callers then search by text). Accepts the counter in any of
  * its forms ('TK-000042', '42'), so references from before a format change are still found, and,
  * for random references, the code with or without its prefix. Only this workspace's prefix, or
- * the default one, is recognised. A code whose check character does not match is not a reference.
+ * the default one, is recognised; an organization's reference may follow it (TK-ACME-000042),
+ * whatever the format says now, since tickets keep the reference they were created with. A code
+ * whose check character does not match is not a reference.
  */
 export function parseTicketReference(term: string, format: TicketReferenceFormat = DEFAULT_TICKET_REFERENCE_FORMAT): number | null {
   const value = String(term ?? '').trim().toUpperCase();
@@ -171,7 +215,12 @@ export function parseTicketReference(term: string, format: TicketReferenceFormat
   // The term itself, and what is left after each prefix it may start with
   const candidates = [value];
   for (const prefix of new Set([format.prefix || DEFAULT_TICKET_REFERENCE_PREFIX, DEFAULT_TICKET_REFERENCE_PREFIX])) {
-    if (value.startsWith(prefix)) candidates.push(value.slice(prefix.length).replace(/^[-\s]/, ''));
+    if (!value.startsWith(prefix)) continue;
+    const rest = value.slice(prefix.length).replace(/^[-\s]/, '');
+    candidates.push(rest);
+    // And what is left after an organization's reference (TK-ACME-000042)
+    const organization = value.startsWith(`${prefix}-`) ? WITH_ORGANIZATION.exec(rest) : null;
+    if (organization) candidates.push(organization[1]);
   }
 
   // A code can be made only of digits (2-9), so under random references a valid code is read

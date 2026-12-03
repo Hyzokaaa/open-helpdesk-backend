@@ -12,16 +12,16 @@ import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.en
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { TicketReopen } from '../../domain/ticket-reopen';
 import { DescribeUser } from '../../../user/domain/user-audit-label';
-import { TicketStatus } from '../../domain/enums/ticket-status.enum';
+import { TicketStatusRequest } from '../../../ticket-status/domain/ticket-status-catalog';
+import { isQueueStatus } from '../../domain/ticket-status-behaviour';
 
-interface Props {
+interface Props extends TicketStatusRequest {
   ticketId: string;
   reason: TicketReopenReason;
   note: string;
   /** Who takes it; left out, whoever had it. Choosing needs the assign permission. */
   assigneeId?: string | null;
-  /** Where it goes back to (open, pending or in-progress); left out, In progress. */
-  status?: TicketStatus;
+  // status or statusId: where it goes back to (the queue, pending or in progress); left out, In progress
   workspaceId: string;
   workspaceName: string;
   workspaceSlug: string;
@@ -29,6 +29,10 @@ interface Props {
   isSystemAdmin: boolean;
   /** The requester from the portal: no team permission, the portal rules apply. */
   byRequester?: boolean;
+  /** The customer wrote to it by email: no team permission, the same rules as the portal. */
+  byCustomerReply?: boolean;
+  /** The workspace's window for the customer side, in days. */
+  windowDays?: number;
   /** Set when the action came through the public API, with the key that made it. */
   apiKeyId?: string;
 }
@@ -36,6 +40,7 @@ interface Props {
 export interface ReopenTicketResponse {
   id: string;
   status: string;
+  statusId: string;
   assigneeId: string | null;
   reopenCount: number;
   lastReopen: TicketReopen;
@@ -51,7 +56,8 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
   ) {}
 
   async execute(props: Props): Promise<ReopenTicketResponse> {
-    if (!props.byRequester) {
+    const byCustomer = !!props.byRequester || !!props.byCustomerReply;
+    if (!byCustomer) {
       const ctx = await this.ensurePermission.execute({
         workspaceId: props.workspaceId,
         userId: props.userId,
@@ -59,21 +65,25 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
         isSystemAdmin: props.isSystemAdmin,
       });
       // Sending it to the queue is choosing nobody, so it needs the same permission
-      const choosesWho = props.assigneeId !== undefined || props.status === TicketStatus.OPEN;
+      const choosesWho = props.assigneeId !== undefined
+        || ((!!props.status || !!props.statusId) && isQueueStatus((await this.reopenTicket.target(props.workspaceId, props)).behaviour));
       if (choosesWho && !props.isSystemAdmin && !hasPermission(ctx.role, PERMISSIONS.TICKET_ASSIGN)) {
         throw new AccessDeniedError('Choosing who takes it needs the assign permission');
       }
     }
 
-    const { ticket, previousStatus, previousAssigneeId, reopen } = await this.reopenTicket.execute({
+    const { ticket, previousStatus, previousStatusId, previousAssigneeId, reopen } = await this.reopenTicket.execute({
       ticketId: props.ticketId,
       workspaceId: props.workspaceId,
       userId: props.userId,
       byRequester: props.byRequester,
+      byCustomerReply: props.byCustomerReply,
+      windowDays: props.windowDays,
       reason: props.reason,
       note: props.note,
-      assigneeId: props.byRequester ? undefined : props.assigneeId,
-      status: props.byRequester ? undefined : props.status,
+      assigneeId: byCustomer ? undefined : props.assigneeId,
+      status: byCustomer ? undefined : props.status,
+      statusId: byCustomer ? undefined : props.statusId,
     });
 
     const workspace = { workspaceId: props.workspaceId, workspaceName: props.workspaceName, workspaceSlug: props.workspaceSlug };
@@ -83,6 +93,8 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       ticketName: ticket.name,
       oldStatus: previousStatus,
       newStatus: ticket.status,
+      oldStatusId: previousStatusId,
+      newStatusId: ticket.statusId,
       changedById: props.userId,
       ...workspace,
       quiet: true,
@@ -93,8 +105,10 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       ticketName: ticket.name,
       oldStatus: previousStatus,
       newStatus: ticket.status,
+      oldStatusId: previousStatusId,
+      newStatusId: ticket.statusId,
       reopenedById: props.userId,
-      byRequester: !!props.byRequester,
+      byRequester: byCustomer,
       reason: reopen.reason,
       note: reopen.note,
       previousResolvedById: reopen.previousResolvedById,
@@ -110,7 +124,7 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       action: AuditAction.TICKET_REOPENED,
       category: AuditCategory.TICKET,
       level: AuditLevel.WARNING,
-      source: props.apiKeyId ? 'api' : props.byRequester ? 'portal' : 'ui',
+      source: props.apiKeyId ? 'api' : props.byRequester ? 'portal' : props.byCustomerReply ? 'email' : 'ui',
       entityType: 'ticket',
       entityId: props.ticketId,
       userId: props.userId,
@@ -120,6 +134,8 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
         ticketName: ticket.name,
         before: { status: previousStatus, assignee: await label(previousAssigneeId) },
         after: { status: ticket.status, assignee: await label(ticket.assigneeId) },
+        beforeStatusId: previousStatusId,
+        afterStatusId: ticket.statusId,
         reason: reopen.reason,
         note: reopen.note,
         previousResolvedBy: await label(reopen.previousResolvedById),
@@ -131,6 +147,7 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
     return {
       id: ticket.getId(),
       status: ticket.status,
+      statusId: ticket.statusId,
       assigneeId: ticket.assigneeId,
       reopenCount: ticket.reopenCount,
       lastReopen: reopen,

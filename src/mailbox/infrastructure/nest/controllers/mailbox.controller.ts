@@ -1,3 +1,4 @@
+import { MailboxType } from '../../../domain/enums/mailbox-type.enum';
 import { BadRequestException, Body, Controller, Delete, Get, Inject, Param, Patch, Post } from '@nestjs/common';
 import { CurrentUser } from '../../../../shared/nest/decorators/current-user.decorator';
 import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
@@ -19,11 +20,21 @@ import { DeleteMailbox } from '../../../domain/services/mailbox-delete';
 import { Mailbox } from '../../../domain/entities/mailbox';
 import { NestEventPublisher } from '../../../../shared/infrastructure/nest-event-publisher';
 import { CreateMailboxRequest } from '../dto/create-mailbox.request';
-import { UpdateMailboxRequest } from '../dto/update-mailbox.request';
+import { TestMailboxSenderRequest, UpdateMailboxRequest } from '../dto/update-mailbox.request';
+import { MailboxSendMode } from '../../../domain/enums/mailbox-send-mode.enum';
+import { sameHost } from '../../../domain/entities/mailbox';
+import { createSmtpTransport } from '../../../../email/domain/workspace-email-send';
+import { TypeOrmWorkspaceEmailSenderRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-email-sender.repository';
 import { TestMailboxConnectionRequest } from '../dto/test-mailbox-connection.request';
 import { connectionErrorDetail } from '../../../../shared/infrastructure/connection-error-detail';
 import { connectionErrorKind } from '../../../../shared/infrastructure/connection-error-kind';
 import { PASSWORD_REQUIRED, passwordForConnectionTest } from '../../../../shared/domain/stored-password';
+import { parseReadFrom } from '../../../domain/mailbox-read-from';
+import { TypeOrmTicketRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket.repository';
+import { ApplyMailboxCustomerNoticesToOpenTickets } from '../../../../ticket/domain/services/ticket-customer-notices-apply-mailbox';
+import { CustomerNotices, sameMutedNotices } from '../../../../ticket/domain/customer-notices';
+import { imapConnectionOptions } from '../../../../shared/infrastructure/imap-connection-options';
+import { MailFolderEntry, pickSentFolder } from '../../../domain/mailbox-sent-copy';
 
 @Controller('workspaces/:slug/mailboxes')
 export class MailboxController {
@@ -34,6 +45,8 @@ export class MailboxController {
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     @Inject() private readonly eventPublisher: NestEventPublisher,
+    @Inject() private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
+    @Inject() private readonly ticketRepository: TypeOrmTicketRepository,
   ) {}
 
   @Get()
@@ -41,7 +54,9 @@ export class MailboxController {
     const workspaceId = await this.resolveWorkspaceId(slug);
     await this.ensurePermission(workspaceId, user);
 
-    const mailboxes = await this.mailboxRepository.findAllByWorkspaceId(workspaceId);
+    const mailboxes = (await this.mailboxRepository.findAllByWorkspaceId(workspaceId)).filter((m) => m.type === MailboxType.IMAP);
+    // One grouped count for the whole list: what "apply to open tickets" would change
+    const openTickets = await this.ticketRepository.countOpenByMailbox(workspaceId);
     return mailboxes.map((m) => ({
       id: m.getId(),
       address: m.address,
@@ -51,6 +66,8 @@ export class MailboxController {
       imapPort: m.imapPort,
       imapUser: m.imapUser,
       hasPassword: !!m.imapPass,
+      // Saved encrypted, but the key changed: it has to be typed again
+      passwordUnreadable: m.imapPassUnreadable,
       imapTls: m.imapTls,
       encryption: m.encryption,
       imapFolder: m.imapFolder,
@@ -60,9 +77,31 @@ export class MailboxController {
       lastError: m.lastError,
       addressMode: m.addressMode,
       acceptedAddresses: m.acceptedAddresses,
-      autoReply: m.autoReply,
+      // The template for its new tickets: { muted: 'all' | kinds[] }
+      customerNotices: m.customerNotices,
+      readFrom: m.readFrom,
+      pausedAt: m.pausedAt,
       postProcessAction: m.postProcessAction,
       postProcessFolder: m.postProcessFolder,
+      // How replies to its tickets go out; never the SMTP password itself
+      sendMode: m.sendMode,
+      smtpHost: m.smtpHost,
+      smtpPort: m.smtpPort,
+      smtpUser: m.smtpUser,
+      hasSmtpPassword: !!m.smtpPass,
+      smtpPasswordUnreadable: m.smtpPassUnreadable,
+      smtpEncryption: m.smtpEncryption,
+      fromName: m.fromName,
+      lastSendError: m.lastSendError,
+      lastSendErrorAt: m.lastSendErrorAt,
+      catchAllRemoved: m.catchAllRemoved,
+      replyFromAlias: m.replyFromAlias,
+      // A copy of what it sends in its Sent folder; null folder: detected
+      saveSentCopy: m.saveSentCopy,
+      sentFolder: m.sentFolder,
+      lastSentCopyError: m.lastSentCopyError,
+      lastSentCopyErrorAt: m.lastSentCopyErrorAt,
+      openTicketCount: openTickets.get(m.getId()) ?? 0,
     }));
   }
 
@@ -89,9 +128,23 @@ export class MailboxController {
       pollInterval: body.pollInterval,
       addressMode: body.addressMode,
       acceptedAddresses: body.acceptedAddresses,
-      autoReply: body.autoReply,
+      customerNotices: body.customerNotices,
+      readFrom: parseReadFrom(body.readFrom) ?? null,
+      startPaused: body.startPaused,
       postProcessAction: body.postProcessAction,
       postProcessFolder: body.postProcessFolder,
+      // Saved with it, not by a later edit: an active mailbox starts reading (and replying) right away
+      sendMode: body.sendMode,
+      smtpHost: body.smtpHost,
+      smtpPort: body.smtpPort,
+      smtpUser: body.smtpUser,
+      smtpPass: body.smtpPass,
+      smtpEncryption: body.smtpEncryption,
+      fromName: body.fromName,
+      replyFromAlias: body.replyFromAlias,
+      // Absent: the domain decides by how it sends (defaultSaveSentCopy)
+      saveSentCopy: body.saveSentCopy,
+      sentFolder: body.sentFolder,
     }).catch(async (err: unknown) => {
       // Recorded after the permission check, so only a member allowed to try leaves this entry
       await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
@@ -123,11 +176,27 @@ export class MailboxController {
         pollInterval: mailbox.pollInterval,
         addressMode: mailbox.addressMode,
         acceptedAddresses: mailbox.acceptedAddresses,
+        isActive: mailbox.isActive,
+        readFrom: mailbox.readFrom?.toISOString() ?? null,
+        customerNotices: mailbox.customerNotices,
+        sendMode: mailbox.sendMode,
+        smtpHost: mailbox.smtpHost,
+        smtpPort: mailbox.smtpPort,
+        smtpUser: mailbox.smtpUser,
+        smtpEncryption: mailbox.smtpEncryption,
+        fromName: mailbox.fromName,
+        replyFromAlias: mailbox.replyFromAlias,
+        saveSentCopy: mailbox.saveSentCopy,
+        sentFolder: mailbox.sentFolder,
+        // Never the password itself: only whether the IMAP one is used instead
+        ...(mailbox.smtpHost && { smtpUsesImapPassword: mailbox.reusesImapPassword() }),
       },
       category: AuditCategory.CONFIG,
       level: AuditLevel.INFO,
       source: 'ui',
     });
+    // An active mailbox starts reading now, not at the next refresh of the pollers
+    this.eventPublisher.emit('mailbox.saved', { mailboxId: mailbox.getId() });
 
     return {
       id: mailbox.getId(),
@@ -151,12 +220,35 @@ export class MailboxController {
     if (!existing || existing.workspaceId !== workspaceId) {
       throw new EntityNotFoundError('Mailbox not found');
     }
+    // Copied before the edit: the comparison and the audit below must not see the saved values, also
+    // when the repository hands back the same object it then saves
+    const existingNotices: CustomerNotices = { ...existing.customerNotices };
+    const before = {
+      imapHost: existing.imapHost,
+      imapFolder: existing.imapFolder,
+      pollInterval: existing.pollInterval,
+      addressMode: existing.addressMode,
+      acceptedAddresses: [...(existing.acceptedAddresses ?? [])],
+      isActive: existing.isActive,
+      sendMode: existing.sendMode,
+      smtpHost: existing.smtpHost,
+      smtpPort: existing.smtpPort,
+      smtpUser: existing.smtpUser,
+      smtpEncryption: existing.smtpEncryption,
+      fromName: existing.fromName,
+      replyFromAlias: existing.replyFromAlias,
+      saveSentCopy: existing.saveSentCopy,
+      sentFolder: existing.sentFolder,
+      readFrom: existing.readFrom?.toISOString() ?? null,
+      pausedAt: existing.pausedAt?.toISOString() ?? null,
+      customerNotices: existingNotices,
+    };
 
     if (body.postProcessAction === 'move' && body.postProcessFolder) {
       await this.ensureImapFolder(existing, body.postProcessFolder);
     }
 
-    const service = new UpdateMailbox(this.mailboxRepository);
+    const service = new UpdateMailbox(this.mailboxRepository, this.emailSenderRepository);
     const mailbox = await service.execute({
       id: mailboxId,
       workspaceId,
@@ -172,10 +264,31 @@ export class MailboxController {
       pollInterval: body.pollInterval,
       addressMode: body.addressMode,
       acceptedAddresses: body.acceptedAddresses,
-      autoReply: body.autoReply,
+      customerNotices: body.customerNotices,
+      readFrom: parseReadFrom(body.readFrom),
       postProcessAction: body.postProcessAction,
       postProcessFolder: body.postProcessFolder,
+      sendMode: body.sendMode,
+      smtpHost: body.smtpHost,
+      smtpPort: body.smtpPort,
+      smtpUser: body.smtpUser,
+      smtpPass: body.smtpPass,
+      smtpEncryption: body.smtpEncryption,
+      fromName: body.fromName,
+      replyFromAlias: body.replyFromAlias,
+      saveSentCopy: body.saveSentCopy,
+      sentFolder: body.sentFolder,
     });
+
+    // Asked for with the change: its open tickets take the new choice too; closed ones never do
+    const noticesChanged = !sameMutedNotices(existingNotices, mailbox.customerNotices);
+    const applied = body.applyToOpenTickets === true && noticesChanged;
+    const ticketsChanged = applied
+      ? await new ApplyMailboxCustomerNoticesToOpenTickets(this.ticketRepository).execute({
+        workspaceId,
+        mailbox: { id: mailbox.getId(), address: mailbox.address, customerNotices: mailbox.customerNotices },
+      })
+      : 0;
 
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
     await auditLog.execute({
@@ -186,14 +299,7 @@ export class MailboxController {
       workspaceId: workspaceId,
       metadata: {
         address: mailbox.address,
-        before: {
-          imapHost: existing.imapHost,
-          imapFolder: existing.imapFolder,
-          pollInterval: existing.pollInterval,
-          addressMode: existing.addressMode,
-          acceptedAddresses: existing.acceptedAddresses,
-          isActive: existing.isActive,
-        },
+        before,
         after: {
           imapHost: mailbox.imapHost,
           imapFolder: mailbox.imapFolder,
@@ -201,18 +307,37 @@ export class MailboxController {
           addressMode: mailbox.addressMode,
           acceptedAddresses: mailbox.acceptedAddresses,
           isActive: mailbox.isActive,
+          sendMode: mailbox.sendMode,
+          smtpHost: mailbox.smtpHost,
+          smtpPort: mailbox.smtpPort,
+          smtpUser: mailbox.smtpUser,
+          smtpEncryption: mailbox.smtpEncryption,
+          fromName: mailbox.fromName,
+          replyFromAlias: mailbox.replyFromAlias,
+          saveSentCopy: mailbox.saveSentCopy,
+          sentFolder: mailbox.sentFolder,
+          readFrom: mailbox.readFrom?.toISOString() ?? null,
+          pausedAt: mailbox.pausedAt?.toISOString() ?? null,
+          customerNotices: mailbox.customerNotices,
         },
+        // Never the password itself: only that it changed, and whether the IMAP one is used instead
+        ...(body.smtpPass !== undefined && { smtpPasswordChanged: true, smtpUsesImapPassword: mailbox.reusesImapPassword() }),
+        ...(applied && { applyToOpenTickets: true, ticketsChanged }),
       },
       category: AuditCategory.CONFIG,
       level: AuditLevel.INFO,
       source: 'ui',
     });
+    // A new "read from" or pause takes effect now, not at the next refresh of the pollers
+    this.eventPublisher.emit('mailbox.saved', { mailboxId: mailbox.getId() });
 
     return {
       id: mailbox.getId(),
       address: mailbox.address,
       type: mailbox.type,
       isActive: mailbox.isActive,
+      // How many open tickets took the new customer emails choice; 0 when none were asked to
+      ticketsChanged,
     };
   }
 
@@ -232,34 +357,32 @@ export class MailboxController {
       { host: body.imapHost, user: body.imapUser, password: body.imapPass },
       existing && { host: existing.imapHost, user: existing.imapUser, password: existing.imapPass },
     );
-    if (!password) return { ...PASSWORD_REQUIRED, folders: [] };
+    if (!password) return { ...PASSWORD_REQUIRED, folders: [], sentFolder: null };
 
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { ImapFlow } = require('imapflow');
 
-      const encryption = body.encryption ?? (body.imapTls === false ? 'none' : 'tls');
-      const secure = encryption === 'tls' || encryption === 'tls-insecure';
-      const tlsOptions = encryption === 'tls-insecure' ? { rejectUnauthorized: false } : undefined;
-
-      const client = new ImapFlow({
+      const client = new ImapFlow(imapConnectionOptions({
         host: body.imapHost,
         port: body.imapPort,
-        secure,
-        ...(tlsOptions && { tls: tlsOptions }),
-        auth: { user: body.imapUser, pass: password },
-        logger: false,
-      });
+        user: body.imapUser,
+        pass: password,
+        encryption: body.encryption,
+        tls: body.imapTls,
+      }));
 
       client.on('error', () => {});
 
       await client.connect();
 
       const folders: string[] = [];
-      const mailboxes = await client.list();
+      const mailboxes: MailFolderEntry[] = await client.list();
       for (const mb of mailboxes) {
         folders.push(mb.path);
       }
+      // The folder the server marks as Sent, so the settings can show which one is detected
+      const sentFolder = pickSentFolder(mailboxes);
 
       try { await client.logout(); } catch { /* ignore */ }
 
@@ -276,7 +399,7 @@ export class MailboxController {
         source: 'ui',
       });
 
-      return { success: true, folders };
+      return { success: true, folders, sentFolder };
     } catch (err) {
       const msg = connectionErrorDetail(err);
       const errorCode = connectionErrorKind(err);
@@ -294,8 +417,73 @@ export class MailboxController {
         source: 'ui',
       });
 
-      return { success: false, error: msg, errorCode, folders: [] };
+      return { success: false, error: msg, errorCode, folders: [], sentFolder: null };
     }
+  }
+
+  /**
+   * Checks the way a mailbox would send: signs in to its SMTP server (no email is sent), or, when
+   * it borrows the workspace's server, says whether the workspace has one.
+   */
+  @Post('test-sender')
+  async testSender(
+    @Param('slug') slug: string,
+    @Body() body: TestMailboxSenderRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    await this.ensurePermission(workspaceId, user);
+
+    if (body.sendMode !== MailboxSendMode.OWN_SMTP) {
+      const workspaceSender = await this.emailSenderRepository.findByWorkspaceId(workspaceId);
+      if (body.sendMode === MailboxSendMode.WORKSPACE_AS_ADDRESS && !workspaceSender?.hasServer()) {
+        return { success: false, error: 'The workspace sender has no server of its own: set it up first, or choose another way of replying', errorCode: 'no-workspace-sender' };
+      }
+      return { success: true };
+    }
+    if (!body.smtpHost || !body.smtpPort) return { success: false, error: 'Fill in the outgoing server and its port', errorCode: 'missing-settings' };
+
+    // Only a mailbox of this workspace lends its saved password, and only to the server it is for
+    const found = body.mailboxId ? await this.mailboxRepository.findById(body.mailboxId) : null;
+    const existing = found?.workspaceId === workspaceId ? found : null;
+    // An empty password (as an empty user) means "the receiving account": never a saved SMTP one
+    const useReceivingAccount = body.smtpPass === '';
+    const user_ = (useReceivingAccount ? '' : body.smtpUser || existing?.smtpUser) || body.imapUser || existing?.imapUser || existing?.address || '';
+    let password = useReceivingAccount ? null : passwordForConnectionTest(
+      { host: body.smtpHost, user: user_, password: body.smtpPass },
+      existing && { host: existing.smtpHost, user: existing.smtpUser || existing.imapUser, password: existing.smtpPass },
+    );
+    // The IMAP password, only for SMTP on the same server as IMAP
+    if (!password && existing?.imapPass && sameHost(body.smtpHost, existing.imapHost) && sameHost(body.smtpHost, body.imapHost ?? existing.imapHost)) {
+      password = existing.imapPass;
+    }
+    if (!password) return { ...PASSWORD_REQUIRED };
+
+    const encryption = body.smtpEncryption ?? 'tls';
+    try {
+      await createSmtpTransport({ host: body.smtpHost, port: body.smtpPort, user: user_, pass: password, secure: body.smtpPort === 465, encryption }).verify();
+      await this.recordSenderTest(workspaceId, user.userId, body, true);
+      return { success: true };
+    } catch (err) {
+      const error = connectionErrorDetail(err);
+      const errorCode = connectionErrorKind(err);
+      await this.recordSenderTest(workspaceId, user.userId, body, false, error, errorCode);
+      return { success: false, error, errorCode };
+    }
+  }
+
+  private async recordSenderTest(workspaceId: string, userId: string, body: TestMailboxSenderRequest, success: boolean, error?: string, errorCode?: string) {
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.MAILBOX_TEST_CONNECTION,
+      entityType: 'mailbox',
+      entityId: body.mailboxId ?? workspaceId,
+      userId,
+      workspaceId,
+      metadata: { kind: 'smtp', host: body.smtpHost, port: body.smtpPort, success, ...(error && { error, errorCode }) },
+      category: AuditCategory.CONFIG,
+      level: success ? AuditLevel.INFO : AuditLevel.WARNING,
+      source: 'ui',
+    });
   }
 
   @Delete(':mailboxId')
@@ -312,8 +500,8 @@ export class MailboxController {
       throw new EntityNotFoundError('Mailbox not found');
     }
 
-    const service = new DeleteMailbox(this.mailboxRepository);
-    await service.execute(mailboxId);
+    const service = new DeleteMailbox(this.mailboxRepository, this.emailSenderRepository);
+    const { workspaceSenderCopied } = await service.execute(mailboxId);
     this.eventPublisher.emit('mailbox.deleted', { mailboxId });
 
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
@@ -323,11 +511,31 @@ export class MailboxController {
       entityId: mailboxId,
       userId: user.userId,
       workspaceId: workspaceId,
-      metadata: { address: existing.address },
+      metadata: { address: existing.address, ...(workspaceSenderCopied && { workspaceSenderCopied: true }) },
       category: AuditCategory.CONFIG,
       level: AuditLevel.INFO,
       source: 'ui',
     });
+    if (workspaceSenderCopied) {
+      // The workspace sender changed too: from the mailbox to a copy of its server. Never the password
+      await auditLog.execute({
+        action: AuditAction.EMAIL_SENDER_CONFIGURED,
+        entityType: 'email-sender',
+        entityId: workspaceId,
+        userId: user.userId,
+        workspaceId,
+        metadata: {
+          reason: 'linked-mailbox-deleted',
+          smtpHost: existing.smtpHost,
+          smtpFrom: existing.address,
+          before: { mailbox: existing.address },
+          after: { mailbox: null, smtpHost: existing.smtpHost, smtpPort: existing.smtpPort, smtpFrom: existing.address, encryption: existing.smtpEncryption ?? 'tls', fromName: existing.fromName, fromEmail: existing.address },
+        },
+        category: AuditCategory.CONFIG,
+        level: AuditLevel.INFO,
+        source: 'ui',
+      });
+    }
   }
 
   private async resolveWorkspaceId(slug: string): Promise<string> {
@@ -343,18 +551,13 @@ export class MailboxController {
 
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { ImapFlow } = require('imapflow');
-    const encryption = mailbox.encryption ?? 'tls';
-    const secure = encryption === 'tls' || encryption === 'tls-insecure';
-    const tlsOptions = encryption === 'tls-insecure' ? { rejectUnauthorized: false } : undefined;
-
-    const client = new ImapFlow({
+    const client = new ImapFlow(imapConnectionOptions({
       host: mailbox.imapHost,
-      port: mailbox.imapPort ?? (secure ? 993 : 143),
-      secure,
-      ...(tlsOptions && { tls: tlsOptions }),
-      auth: { user: mailbox.imapUser, pass: mailbox.imapPass },
-      logger: false,
-    });
+      port: mailbox.imapPort,
+      user: mailbox.imapUser,
+      pass: mailbox.imapPass,
+      encryption: mailbox.encryption ?? 'tls',
+    }));
 
     try {
       await client.connect();

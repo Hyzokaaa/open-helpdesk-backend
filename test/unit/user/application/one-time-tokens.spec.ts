@@ -98,6 +98,13 @@ describe('Single-use sign-in codes and reset links', () => {
       return email.sent[0].html.match(/token=([A-Za-z0-9_-]+)/)![1];
     };
 
+    it('is marked as sent automatically, so an out-of-office or a robot does not answer it', async () => {
+      const email = new CapturingEmailService();
+      await new RequestPasswordResetCommand(new RequestPasswordReset(users), tokenService, email as unknown as EmailService)
+        .execute({ email: 'john@example.com', frontendUrl: 'https://app' });
+      expect(email.sent[0].headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+    });
+
     it('sets the password once, and someone holding the same link afterwards cannot set it again', async () => {
       const token = await issueLink();
 

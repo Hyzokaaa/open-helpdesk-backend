@@ -6,6 +6,8 @@ import { UlidGenerator } from '../../../../shared/infrastructure/ulid-generator'
 import { EnvSecretCipher } from '../../../../shared/infrastructure/aes-secret-cipher';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { TypeOrmUserRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
+import { AvatarImportService } from '../../../../user/infrastructure/nest/services/avatar-import.service';
+import { UserAvatarSource } from '../../../../user/domain/enums/user-avatar-source.enum';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { FindMatrixDirectBot } from '../../../domain/services/matrix-direct-bot-find';
@@ -44,11 +46,12 @@ export class UserMatrixController {
     @Inject() private readonly cipher: EnvSecretCipher,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
+    @Inject() private readonly avatarImports: AvatarImportService,
   ) {}
 
   @Get()
   get(@CurrentUser() user: AuthUser) {
-    return new GetMyMatrixQuery(this.identityRepository, this.findBot(), this.listChats(), new FindMatrixSetup(this.memberRepository, this.workspaceRepository, this.userRepository)).execute({ userId: user.userId });
+    return new GetMyMatrixQuery(this.identityRepository, this.findBot(), this.listChats(), new FindMatrixSetup(this.memberRepository, this.workspaceRepository, this.userRepository), this.botRepository).execute({ userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 
   /** Sends a code to that Matrix account; the service spaces codes out and caps them per day. */
@@ -72,9 +75,12 @@ export class UserMatrixController {
   @Post('verify')
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 10 } })
-  verify(@CurrentUser() user: AuthUser, @Body() body: VerifyMatrixIdentityRequest) {
+  async verify(@CurrentUser() user: AuthUser, @Body() body: VerifyMatrixIdentityRequest) {
     const service = new VerifyMatrixIdentity(this.idGenerator, this.identityRepository, this.auditLogRepository, this.directRoomRepository, this.closeRooms());
-    return new VerifyMatrixIdentityCommand(service).execute({ userId: user.userId, code: body.code });
+    const result = await new VerifyMatrixIdentityCommand(service).execute({ userId: user.userId, code: body.code });
+    // Without an avatar yet, their Matrix picture becomes it: fetched meanwhile, linking does not wait for it
+    this.avatarImports.importIfMissingLater(user.userId, UserAvatarSource.MATRIX);
+    return result;
   }
 
   /** After the user left or rejected one bot's chat: that bot invites them to a new one. */

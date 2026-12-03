@@ -1,15 +1,15 @@
 import { Command } from '../../../shared/domain/command';
 import { UpdateEmailRule } from '../../domain/services/email-rule-update';
-import { RuleCondition, RuleAction } from '../../domain/entities/email-rule';
 
 interface Props {
   id: string;
   workspaceId: string;
   name?: string;
   isActive?: boolean;
+  stopProcessing?: boolean;
   mailboxIds?: string[];
-  conditions?: RuleCondition[];
-  actions?: RuleAction[];
+  conditions?: unknown;
+  actions?: unknown;
 }
 
 export class UpdateEmailRuleCommand implements Command<Props, void> {

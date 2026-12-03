@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { outgoingHeaders } from '../domain/auto-submitted';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import {
@@ -126,6 +127,7 @@ export class SmtpEmailService implements EmailService {
           ...(params.messageId && { messageId: params.messageId }),
           ...(params.inReplyTo && { inReplyTo: params.inReplyTo }),
           ...(params.references && { references: params.references }),
+          headers: outgoingHeaders(params.headers),
         });
 
         this.logger.log(`Email sent to ${recipient}: ${params.subject}`);

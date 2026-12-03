@@ -8,8 +8,8 @@ import { TicketAssignedTemplate } from '../../../src/email/templates/ticket-assi
 import { TicketConfirmationTemplate } from '../../../src/email/templates/ticket-confirmation.template';
 import { TicketCreatedTemplate } from '../../../src/email/templates/ticket-created.template';
 import { TransferRequestTemplate } from '../../../src/email/templates/transfer-request.template';
-import { UpgradeAvailableTemplate } from '../../../src/email/templates/upgrade-available.template';
 import { invitationEmail } from '../../../src/email/templates/workspace-invitation.template';
+import { NoticeTemplate } from '../../../src/email/templates/notice.template';
 
 const EVIL = '<a href="https://evil.example">x</a><script>1</script>';
 const EVIL_ESCAPED = '&lt;a href=&quot;https://evil.example&quot;&gt;x&lt;/a&gt;&lt;script&gt;1&lt;/script&gt;';
@@ -42,7 +42,7 @@ function render(lang: string): Rendered[] {
   const commentData = { ticketName: EVIL, ticketNumber: EVIL, ticketUrl: EVIL_URL, authorName: EVIL, commentContent: '<script>1</script>line', canReply: true, workspaceName: EVIL, lang };
 
   const status = new StatusChangedTemplate();
-  const statusData = { ticketName: EVIL, ticketUrl: EVIL_URL, oldStatus: 'open', newStatus: 'closed', workspaceName: EVIL, lang };
+  const statusData = { ticketName: EVIL, ticketUrl: EVIL_URL, oldStatus: 'open', newStatus: 'closed', newStatusName: { name: EVIL, translations: { en: EVIL } }, workspaceName: EVIL, lang };
 
   const assigned = new TicketAssignedTemplate();
   const assignedData = { ticketName: EVIL, ticketUrl: EVIL_URL, workspaceName: EVIL, assigneeName: EVIL, lang };
@@ -57,10 +57,11 @@ function render(lang: string): Rendered[] {
   const transferCreated = { ticketName: EVIL, ticketUrl: EVIL_URL, requesterName: EVIL, workspaceName: EVIL, lang };
   const transferResolved = { ticketName: EVIL, ticketUrl: EVIL_URL, resolution: 'accepted' as const, workspaceName: EVIL, lang };
 
-  const upgrade = new UpgradeAvailableTemplate();
-  const upgradeData = { version: EVIL, releaseUrl: EVIL_URL, lang };
+  const notice = new NoticeTemplate();
+  const noticeData = { headline: EVIL, action: EVIL, url: EVIL_URL, mandatory: false, lang };
 
   return [
+    { name: 'notice', html: notice.html(noticeData), subject: notice.subject(noticeData) },
     { name: 'csat-survey', html: csat.html(csatData), subject: csat.subject(csatData) },
     { name: 'email-verification', html: verification.html(verificationData), subject: verification.subject(verificationData) },
     { name: 'password-reset', html: reset.html(resetData), subject: reset.subject(resetData) },
@@ -74,7 +75,6 @@ function render(lang: string): Rendered[] {
     { name: 'ticket-created', html: created.html(createdData), subject: created.subject(createdData) },
     { name: 'transfer-request-created', html: transfer.createdHtml(transferCreated), subject: transfer.createdSubject(transferCreated) },
     { name: 'transfer-request-resolved', html: transfer.resolvedHtml(transferResolved), subject: transfer.resolvedSubject(transferResolved) },
-    { name: 'upgrade-available', html: upgrade.html(upgradeData), subject: upgrade.subject(upgradeData) },
   ];
 }
 
@@ -101,11 +101,11 @@ describe('email templates escape user and tenant values', () => {
   it('escapes every field that is displayed (spot check per template)', () => {
     const count = (html: string) => html.split('&lt;script&gt;').length - 1;
     const byName = Object.fromEntries(render('en').map((r) => [r.name, r.html]));
-    expect(count(byName['ticket-created'])).toBe(4); // reporter, workspace, title, category
-    expect(count(byName['new-comment'])).toBe(4); // author, plain-text comment, ticket number, workspace
-    expect(count(byName['ticket-assigned'])).toBe(3); // assignee, workspace, title
-    expect(count(byName['workspace-invitation'])).toBe(2); // inviter, workspace
-    expect(count(byName['upgrade-available'])).toBe(2); // version in title and body
+    expect(count(byName['ticket-created'])).toBe(6); // header, reporter, workspace, title, category, footer's workspace
+    expect(count(byName['new-comment'])).toBe(7); // header, author, plain-text comment, reference row, title row, footer's ticket number and workspace
+    expect(count(byName['ticket-assigned'])).toBe(5); // header, assignee, workspace, title row, footer's workspace
+    expect(count(byName['workspace-invitation'])).toBe(3); // header, inviter, workspace
+    expect(count(byName['notice'])).toBe(2); // headline and action
   });
 
   it('keeps line breaks of a plain-text comment as <br>', () => {

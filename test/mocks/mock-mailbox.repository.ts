@@ -1,6 +1,6 @@
 import { Mailbox } from '../../src/mailbox/domain/entities/mailbox';
 import { MailboxType } from '../../src/mailbox/domain/enums/mailbox-type.enum';
-import { MailboxRepository } from '../../src/mailbox/domain/repositories/mailbox.repository';
+import { MailboxRepository, MailboxSyncState } from '../../src/mailbox/domain/repositories/mailbox.repository';
 
 export class MockMailboxRepository implements MailboxRepository {
   private mailboxes: Mailbox[] = [];
@@ -29,6 +29,21 @@ export class MockMailboxRepository implements MailboxRepository {
     return this.mailboxes.filter((m) => m.type === type && m.isActive);
   }
 
+  async updateSendState(id: string, state: { lastSendError: string | null; lastSendErrorAt: Date | null }): Promise<void> {
+    const mailbox = this.mailboxes.find((m) => m.getId() === id);
+    if (mailbox) Object.assign(mailbox, state);
+  }
+
+  async updateSentCopyState(id: string, state: { lastSentCopyError: string | null; lastSentCopyErrorAt: Date | null }): Promise<void> {
+    const mailbox = this.mailboxes.find((m) => m.getId() === id);
+    if (mailbox) Object.assign(mailbox, state);
+  }
+
+  async updateSyncState(id: string, state: MailboxSyncState): Promise<void> {
+    const mailbox = this.mailboxes.find((m) => m.getId() === id);
+    if (mailbox) Object.assign(mailbox, state);
+  }
+
   async update(mailbox: Mailbox): Promise<void> {
     const index = this.mailboxes.findIndex((m) => m.getId() === mailbox.getId());
     if (index >= 0) this.mailboxes[index] = mailbox;
@@ -38,9 +53,6 @@ export class MockMailboxRepository implements MailboxRepository {
     this.mailboxes = this.mailboxes.filter((m) => m.getId() !== id);
   }
 
-  async findSystemMailbox(): Promise<Mailbox | null> {
-    return this.mailboxes.find((m) => m.workspaceId === null) ?? null;
-  }
 
   seed(mailbox: Mailbox): void {
     this.mailboxes.push(mailbox);

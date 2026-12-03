@@ -1,8 +1,18 @@
 import { Workspace } from '../../src/workspace/domain/entities/workspace';
-import { WorkspaceRepository } from '../../src/workspace/domain/repositories/workspace.repository';
+import { WorkspaceListStats, WorkspaceRepository } from '../../src/workspace/domain/repositories/workspace.repository';
 
 export class MockWorkspaceRepository implements WorkspaceRepository {
   private workspaces: Workspace[] = [];
+  private stats = new Map<string, WorkspaceListStats>();
+
+  /** What findListStats returns for a workspace; without it, zeros and no date. */
+  setStats(id: string, stats: WorkspaceListStats): void {
+    this.stats.set(id, stats);
+  }
+
+  async findListStats(ids: string[]): Promise<Map<string, WorkspaceListStats>> {
+    return new Map(ids.map((id) => [id, this.stats.get(id) ?? { memberCount: 0, ticketCount: 0, createdAt: null }]));
+  }
 
   async create(workspace: Workspace): Promise<void> {
     this.workspaces.push(workspace);

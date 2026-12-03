@@ -17,8 +17,6 @@ interface Props {
   inAppTicketUnassigned?: boolean;
   inAppCommentCreated?: boolean;
   inAppTransferRequest?: boolean;
-  emailUpgradeAvailable?: boolean;
-  inAppUpgradeAvailable?: boolean;
   inAppInvitationExpired?: boolean;
   inAppUnattendedReply?: boolean;
   emailUnattendedReply?: boolean;
@@ -51,8 +49,6 @@ export interface UpdatePreferencesResponse {
   inAppTicketUnassigned: boolean;
   inAppCommentCreated: boolean;
   inAppTransferRequest: boolean;
-  emailUpgradeAvailable: boolean;
-  inAppUpgradeAvailable: boolean;
   inAppInvitationExpired: boolean;
   inAppUnattendedReply: boolean;
   emailUnattendedReply: boolean;
@@ -72,7 +68,8 @@ export interface UpdatePreferencesResponse {
 
 export class UpdatePreferencesCommand implements Command<Props, UpdatePreferencesResponse> {
   constructor(
-    private readonly updatePreference: UpdateNotificationPreference,
+    // The person's own, or an admin's for them (UpdateNotificationPreferenceByAdmin)
+    private readonly updatePreference: Pick<UpdateNotificationPreference, 'execute'>,
   ) {}
 
   async execute(props: Props): Promise<UpdatePreferencesResponse> {
@@ -93,8 +90,6 @@ export class UpdatePreferencesCommand implements Command<Props, UpdatePreference
       inAppTicketUnassigned: pref.inAppTicketUnassigned,
       inAppCommentCreated: pref.inAppCommentCreated,
       inAppTransferRequest: pref.inAppTransferRequest,
-      emailUpgradeAvailable: pref.emailUpgradeAvailable,
-      inAppUpgradeAvailable: pref.inAppUpgradeAvailable,
       inAppInvitationExpired: pref.inAppInvitationExpired,
       inAppUnattendedReply: pref.inAppUnattendedReply,
       emailUnattendedReply: pref.emailUnattendedReply,

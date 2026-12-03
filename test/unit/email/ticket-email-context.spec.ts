@@ -58,23 +58,33 @@ describe('ResolveTicketEmailLink', () => {
 });
 
 describe('ResolveTicketReplyMailbox', () => {
-  const mailbox = (id: string, isActive: boolean, type = MailboxType.IMAP) => ({ id, address: `${id}@x.com`, isActive, type }) as any;
+  const mailbox = (id: string, isActive: boolean, type = MailboxType.IMAP, workspaceId = 'ws') => ({ id, address: `${id}@x.com`, isActive, type, workspaceId }) as any;
   const repo = (byId: Record<string, any>, all: any[]) => ({
     findById: async (id: string) => byId[id] ?? null,
     findAllByWorkspaceId: async () => all,
   }) as any;
 
-  it("uses the ticket's own mailbox while it is active", async () => {
+  it("uses the ticket's own mailbox", async () => {
     const own = mailbox('own', true);
     expect(await new ResolveTicketReplyMailbox(repo({ own }, [own, mailbox('other', true)])).execute({ ticketMailboxId: 'own', workspaceId: 'ws' })).toBe(own);
   });
 
-  it('falls back to an active mailbox of the workspace, IMAP first', async () => {
-    const webhook = mailbox('hook', true, MailboxType.WEBHOOK);
+  it('falls back to an active mailbox of the workspace', async () => {
     const imap = mailbox('imap', true);
-    const resolve = new ResolveTicketReplyMailbox(repo({ old: mailbox('old', false) }, [mailbox('off', false), webhook, imap]));
+    const resolve = new ResolveTicketReplyMailbox(repo({ old: mailbox('old', false) }, [mailbox('off', false), imap]));
     expect(await resolve.execute({ ticketMailboxId: null, workspaceId: 'ws' })).toBe(imap);
-    expect(await resolve.execute({ ticketMailboxId: 'old', workspaceId: 'ws' })).toBe(imap);
+  });
+
+  it("keeps the ticket's own mailbox while it is paused: pausing only stops reading", async () => {
+    const paused = mailbox('paused', false);
+    expect(await new ResolveTicketReplyMailbox(repo({ paused }, [paused, mailbox('imap', true)])).execute({ ticketMailboxId: 'paused', workspaceId: 'ws' })).toBe(paused);
+  });
+
+  it('never uses a mailbox of another workspace, nor one deleted', async () => {
+    const imap = mailbox('imap', true);
+    const resolve = new ResolveTicketReplyMailbox(repo({ foreign: mailbox('foreign', true, MailboxType.IMAP, 'other') }, [imap]));
+    expect(await resolve.execute({ ticketMailboxId: 'foreign', workspaceId: 'ws' })).toBe(imap);
+    expect(await resolve.execute({ ticketMailboxId: 'gone', workspaceId: 'ws' })).toBe(imap);
   });
 
   it('is null when the workspace reads no mailbox', async () => {

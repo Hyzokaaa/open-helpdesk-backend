@@ -20,8 +20,9 @@ export interface WorkspaceResponse {
   description: string;
   palette: string | null;
   defaultLanguage: string | null;
+  /** Whether an admin picked defaultLanguage, so that it also leads the portal and new users */
+  defaultLanguageChosen: boolean;
   supportEmail: string | null;
-  systemMailboxEnabled: boolean;
   portalEnabled: boolean;
   publicKbEnabled: boolean;
   customDomain: string | null;
@@ -35,6 +36,12 @@ export interface WorkspaceResponse {
   appSubtitle: string | null;
   logo: string | null;
   icon: string | null;
+  /** The workspace's own avatar style; null keeps the installation's (public config). */
+  avatarStyle: string | null;
+  /** Where the workspace's tickets open; null keeps the installation's (public config). */
+  ticketOpenMode: string | null;
+  /** Days a resolved ticket stays reopenable by its customer writing to it; 0: never. */
+  reopenWindowDays: number;
   /** Whether the caller owns it: only the owner (or a system admin) can delete it. */
   isOwner: boolean;
   ticketReference: { style: string; prefix: string };
@@ -81,8 +88,8 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       description: workspace.description,
       palette: workspace.palette,
       defaultLanguage: workspace.defaultLanguage,
+      defaultLanguageChosen: workspace.defaultLanguageChosen,
       supportEmail: mailbox?.address ?? null,
-      systemMailboxEnabled: workspace.systemMailboxEnabled,
       portalEnabled: workspace.portalEnabled,
       publicKbEnabled: workspace.publicKbEnabled,
       customDomain: workspace.customDomain,
@@ -94,6 +101,9 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       appSubtitle: workspace.appSubtitle,
       logo: workspace.logo,
       icon: workspace.icon,
+      avatarStyle: workspace.avatarStyle,
+      ticketOpenMode: workspace.ticketOpenMode,
+      reopenWindowDays: workspace.reopenWindowDays,
       isOwner: !!account && account.ownerId === props.userId,
       ticketReference: { style: reference?.style ?? 'sequential', prefix: reference?.prefix ?? 'TK' },
     };

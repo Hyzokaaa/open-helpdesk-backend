@@ -4,6 +4,7 @@ import { TypeOrmWorkspaceRepository } from '../../typeorm/repositories/typeorm-w
 import { StorageService } from '../../../../shared/domain/storage-service';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { isCustomDomainTrusted } from '../../../domain/services/workspace-custom-domain-trust';
+import { workspaceLanguage } from '../../../domain/workspace-language';
 
 @Controller('internal')
 export class DomainCheckController {
@@ -55,6 +56,8 @@ export class DomainCheckController {
         publicKbEnabled: w.publicKbEnabled,
         // Whether the installation hands sessions over to this domain (#37): its DNS still points here
         sessionHandoff: isCustomDomainTrusted(w),
+        // The language its sign-in page and portal start in, before the browser's; null when not picked
+        defaultLanguage: workspaceLanguage(w),
       })),
     );
 

@@ -5,12 +5,19 @@ import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.en
 import { TicketRepository } from '../repositories/ticket.repository';
 import { TicketParticipantRepository } from '../repositories/ticket-participant.repository';
 import { ParticipantRole } from '../enums/participant-role.enum';
+import { isQueueStatus } from '../ticket-status-behaviour';
 
 /**
  * `full` manages the ticket (status, assignment, fields). `readonly` cannot, but still takes part
  * in the conversation: see `ensureCanContribute`.
  */
 export type TicketAccessLevel = 'full' | 'readonly';
+
+/** The access, and whether the viewer answers for the workspace (an installation admin or any role but contact). */
+export interface TicketViewer {
+  level: TicketAccessLevel;
+  isTeam: boolean;
+}
 
 /**
  * The one place a participant's role becomes access. Collaborators are not assigned anywhere yet,
@@ -40,6 +47,12 @@ export class EnsureTicketAccess {
    * `workspaceId` is not found for everyone, so neither reveals that a ticket exists.
    */
   async execute(props: Props): Promise<TicketAccessLevel> {
+    return (await this.viewer(props)).level;
+  }
+
+  /** As execute, also saying whether the viewer is on the team: what the customer side must not read depends on it. */
+  async viewer(props: Props): Promise<TicketViewer> {
+    const isTeam = (ctx: { role: WorkspaceRole } | null) => !ctx || ctx.role !== WorkspaceRole.USER;
     const ctx = props.isSystemAdmin
       ? null
       : await this.ensurePermission.execute({
@@ -54,18 +67,18 @@ export class EnsureTicketAccess {
       throw new EntityNotFoundError('Ticket not found');
     }
 
-    if (!ctx || hasPermission(ctx.role, PERMISSIONS.TICKET_VIEW)) return 'full';
+    if (!ctx || hasPermission(ctx.role, PERMISSIONS.TICKET_VIEW)) return { level: 'full', isTeam: isTeam(ctx) };
 
     const isAgent = ctx.role === WorkspaceRole.AGENT;
     const hasDirectAccess = isAgent
-      ? (ticket.assigneeId === props.userId || ticket.status === 'open')
+      ? (ticket.assigneeId === props.userId || isQueueStatus(ticket.status))
       : ticket.reporterId === props.userId;
 
-    if (hasDirectAccess) return 'full';
+    if (hasDirectAccess) return { level: 'full', isTeam: isTeam(ctx) };
 
     const participants = await this.participantRepository.findByTicketId(props.ticketId);
     const participant = participants.find((p) => p.userId === props.userId);
-    if (participant) return PARTICIPANT_ACCESS[participant.role];
+    if (participant) return { level: PARTICIPANT_ACCESS[participant.role], isTeam: isTeam(ctx) };
 
     throw new AccessDeniedError('You do not have access to this ticket');
   }

@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { outgoingHeaders } from '../domain/auto-submitted';
 import { ConfigService } from '@nestjs/config';
 import * as postmark from 'postmark';
 import {
@@ -48,7 +49,7 @@ export class PostmarkEmailService implements EmailService {
     let lastErrorCode: string | undefined;
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
       try {
-        const headers: postmark.Models.Header[] = [];
+        const headers: postmark.Models.Header[] = Object.entries(outgoingHeaders(params.headers)).map(([Name, Value]) => ({ Name, Value }));
         if (params.messageId) headers.push({ Name: 'Message-ID', Value: params.messageId });
         if (params.inReplyTo) headers.push({ Name: 'In-Reply-To', Value: params.inReplyTo });
         if (params.references) headers.push({ Name: 'References', Value: params.references });

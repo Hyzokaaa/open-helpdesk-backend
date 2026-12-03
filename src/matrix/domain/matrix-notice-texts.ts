@@ -43,10 +43,11 @@ const texts = {
     dmSkipped: '{count} more notices were not sent here in the last minute, so as not to flood the chat: you can see them in {app}.',
     dmResumed: 'Your {app} notices from this bot go on in this chat.',
     'status.open': 'open',
-    'status.pending': 'pending',
+    'status.pending': 'assigned',
     'status.in-progress': 'in progress',
     'status.resolved': 'resolved',
     'status.discarded': 'discarded',
+    'status.waiting': 'waiting on customer',
     'priority.low': 'low',
     'priority.medium': 'medium',
     'priority.high': 'high',
@@ -96,10 +97,11 @@ const texts = {
     dmSkipped: 'No se enviaron aquí {count} avisos más en el último minuto, para no llenar el chat: puedes verlos en {app}.',
     dmResumed: 'Tus avisos de {app} de este bot siguen en este chat.',
     'status.open': 'abierto',
-    'status.pending': 'pendiente',
+    'status.pending': 'asignado',
     'status.in-progress': 'en progreso',
     'status.resolved': 'resuelto',
     'status.discarded': 'descartado',
+    'status.waiting': 'esperando al cliente',
     'priority.low': 'baja',
     'priority.medium': 'media',
     'priority.high': 'alta',
@@ -109,9 +111,18 @@ const texts = {
 
 export type MatrixTextKey = keyof (typeof texts)['en'];
 
+/** British English: only the texts spelt differently, the rest read the English ones. */
+export const BRITISH_MATRIX_TEXTS: Partial<Record<MatrixTextKey, string>> = {
+  testOrganization: 'Test notice from {app}: this room will receive the notices of the organisation {name} in the workspace {workspace}.',
+};
+
+/** The English texts, for the test that keeps the British ones complete. */
+export const ENGLISH_MATRIX_TEXTS: Record<MatrixTextKey, string> = texts.en;
+
 /** A notice text in the room's language (the workspace's default language), English otherwise. */
 export function matrixText(lang: string | null | undefined, key: MatrixTextKey, vars: Record<string, string | number> = {}): string {
   const table = lang && lang in texts ? texts[lang as keyof typeof texts] : texts.en;
-  const template: string = table[key] ?? texts.en[key];
+  const british = lang?.toLowerCase() === 'en-gb' ? BRITISH_MATRIX_TEXTS[key] : undefined;
+  const template: string = british ?? table[key] ?? texts.en[key];
   return template.replace(/\{(\w+)\}/g, (_, name: string) => String(vars[name] ?? `{${name}}`));
 }

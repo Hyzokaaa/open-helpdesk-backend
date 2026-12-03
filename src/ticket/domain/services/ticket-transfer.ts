@@ -2,6 +2,9 @@ import { AccessDeniedError, EntityNotFoundError } from '../../../shared/domain/e
 import { Ticket } from '../entities/ticket';
 import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketRepository } from '../repositories/ticket.repository';
+import { isQueueStatus } from '../ticket-status-behaviour';
+import { applyStatus } from '../ticket-status-apply';
+import { TicketStatusCatalog } from '../../../ticket-status/domain/ticket-status-catalog';
 
 interface TransferTicketProps {
   ticketId: string;
@@ -10,7 +13,10 @@ interface TransferTicketProps {
 }
 
 export class TransferTicket {
-  constructor(private readonly repository: TicketRepository) {}
+  constructor(
+    private readonly repository: TicketRepository,
+    private readonly statuses: TicketStatusCatalog,
+  ) {}
 
   async execute(props: TransferTicketProps): Promise<Ticket> {
     const ticket = await this.repository.findById(props.ticketId);
@@ -25,8 +31,8 @@ export class TransferTicket {
 
     ticket.assigneeId = props.toUserId;
 
-    if (ticket.status === TicketStatus.OPEN) {
-      ticket.status = TicketStatus.PENDING;
+    if (isQueueStatus(ticket.status)) {
+      applyStatus(ticket, await this.statuses.defaultFor(ticket.workspaceId, TicketStatus.PENDING));
     }
 
     await this.repository.update(ticket);

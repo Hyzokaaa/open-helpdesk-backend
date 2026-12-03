@@ -31,4 +31,9 @@ export class ReopenTicketRequest {
   @IsIn(REOPEN_TARGETS)
   @IsOptional()
   status?: TicketStatus;
+
+  @ApiPropertyOptional({ description: "One of the workspace's ticket statuses to go back to, of the queue, pending or in-progress; it wins over `status`, which must agree with it." })
+  @IsString()
+  @IsOptional()
+  statusId?: string;
 }

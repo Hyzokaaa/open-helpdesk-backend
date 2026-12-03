@@ -28,6 +28,12 @@ export interface NoticeKind {
   label: NoticeText;
   /** One line under the name in the settings. */
   description: NoticeText;
+  /**
+   * The name and line as an admin reads them on someone else's page ("tells them", not "tells you"),
+   * when they differ; without them the usual ones are shown.
+   */
+  labelOther?: NoticeText;
+  descriptionOther?: NoticeText;
   /** The notice itself: "{name} joined {workspace} as {role}". */
   headline: NoticeText;
   /** The button in the email and the link in Matrix. */

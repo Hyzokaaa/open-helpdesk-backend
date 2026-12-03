@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
 import { SortOptions } from '../../../../shared/domain/sort-options';
 import { Workspace } from '../../../domain/entities/workspace';
-import { WorkspaceRepository } from '../../../domain/repositories/workspace.repository';
+import { WorkspaceListStats, WorkspaceRepository } from '../../../domain/repositories/workspace.repository';
 import { WorkspaceModel } from '../models/workspace.model';
 
 @Injectable()
@@ -61,6 +61,23 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     qb.orderBy(expr, sortOrder);
     const models = await qb.getMany();
     return models.map((m) => this.toDomain(m));
+  }
+
+  async findListStats(ids: string[]): Promise<Map<string, WorkspaceListStats>> {
+    const stats = new Map<string, WorkspaceListStats>();
+    if (ids.length === 0) return stats;
+    // One query for the whole list; tickets are another module's table, read here only to count them
+    const rows: { id: string; createdAt: Date; members: string; tickets: string }[] = await this.repository.query(
+      `SELECT w."id", w."createdAt",
+         (SELECT COUNT(*) FROM "workspace_members" m WHERE m."workspaceId" = w."id") AS "members",
+         (SELECT COUNT(*) FROM "tickets" t WHERE t."workspaceId" = w."id" AND t."deletedAt" IS NULL) AS "tickets"
+       FROM "workspaces" w WHERE w."id" = ANY($1)`,
+      [ids],
+    );
+    for (const row of rows) {
+      stats.set(row.id, { memberCount: Number(row.members), ticketCount: Number(row.tickets), createdAt: row.createdAt ?? null });
+    }
+    return stats;
   }
 
   async update(workspace: Workspace): Promise<void> {
@@ -142,8 +159,8 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
       accountId: model.accountId,
       palette: (model.metadata as any)?.palette ?? null,
       defaultLanguage: (model.metadata as any)?.defaultLanguage ?? null,
+      defaultLanguageChosen: model.defaultLanguageChosen ?? false,
       slaPolicy: model.slaPolicy as any ?? null,
-      systemMailboxEnabled: model.systemMailboxEnabled ?? true,
       portalEnabled: model.portalEnabled ?? true,
       publicKbEnabled: model.publicKbEnabled ?? true,
       customDomain: model.customDomain ?? null,
@@ -155,6 +172,9 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
       appSubtitle: model.appSubtitle ?? null,
       logo: model.logo ?? null,
       icon: model.icon ?? null,
+      avatarStyle: model.avatarStyle ?? null,
+      ticketOpenMode: model.ticketOpenMode ?? null,
+      reopenWindowDays: model.reopenWindowDays,
       deletedAt: model.deletedAt ?? null,
       deletedById: model.deletedById ?? null,
       purgeAt: model.purgeAt ?? null,
@@ -170,8 +190,8 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     model.description = workspace.description;
     model.accountId = workspace.accountId;
     model.metadata = { palette: workspace.palette, defaultLanguage: workspace.defaultLanguage };
+    model.defaultLanguageChosen = workspace.defaultLanguageChosen;
     model.slaPolicy = workspace.slaPolicy as any;
-    model.systemMailboxEnabled = workspace.systemMailboxEnabled;
     model.portalEnabled = workspace.portalEnabled;
     model.publicKbEnabled = workspace.publicKbEnabled;
     model.customDomain = workspace.customDomain;
@@ -183,6 +203,9 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     model.appSubtitle = workspace.appSubtitle;
     model.logo = workspace.logo;
     model.icon = workspace.icon;
+    model.avatarStyle = workspace.avatarStyle;
+    model.ticketOpenMode = workspace.ticketOpenMode;
+    model.reopenWindowDays = workspace.reopenWindowDays;
     return model;
   }
 }

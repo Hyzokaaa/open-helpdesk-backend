@@ -17,6 +17,7 @@ describe('UpdateTicket', () => {
       description: 'Original desc',
       priority: TicketPriority.LOW,
       status: TicketStatus.PENDING,
+      statusId: 'status-seeded',
       categoryId: 'cat-bug',
       workspaceId: 'ws-1',
       reporterId: 'user-1',

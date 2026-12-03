@@ -19,6 +19,8 @@ import { StorageService } from '../../../../shared/domain/storage-service';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { AccessDeniedError, DomainValidationError } from '../../../../shared/domain/errors';
 import { SystemBranding } from '../../../domain/entities/system-branding';
+import { DEFAULT_AVATAR_STYLE } from '../../../domain/enums/avatar-style.enum';
+import { parseAvatarStyle } from '../../../domain/services/avatar-style-parse';
 import { TypeOrmSystemBrandingRepository } from '../../typeorm/repositories/typeorm-system-branding.repository';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { CreateAuditLogEntry } from '../../../../audit-log/domain/services/audit-log-create';
@@ -68,15 +70,17 @@ export class SystemBrandingController {
       appSubtitle: branding?.appSubtitle ?? null,
       logo: branding?.logo ? await this.storage.getPresignedUrl(branding.logo) : null,
       icon: branding?.icon ? await this.storage.getPresignedUrl(branding.icon) : null,
+      avatarStyle: branding?.avatarStyle ?? DEFAULT_AVATAR_STYLE,
     };
   }
 
   @Patch('branding')
   async update(
-    @Body() body: { appName?: string | null; appSubtitle?: string | null },
+    @Body() body: { appName?: string | null; appSubtitle?: string | null; avatarStyle?: string | null },
     @CurrentUser() user: AuthUser,
   ) {
     this.ensureAdmin(user);
+    const avatarStyle = body.avatarStyle === undefined ? undefined : parseAvatarStyle(body.avatarStyle);
 
     let branding = await this.repository.find();
     if (!branding) {
@@ -89,6 +93,7 @@ export class SystemBrandingController {
     if (body.appSubtitle !== undefined) {
       branding.appSubtitle = this.validateField(body.appSubtitle, 'Subtitle', APP_SUBTITLE_MAX_LENGTH);
     }
+    if (avatarStyle !== undefined) branding.avatarStyle = avatarStyle;
 
     await this.repository.save(branding);
 
@@ -99,7 +104,7 @@ export class SystemBrandingController {
       entityId: branding.id,
       userId: user.userId,
       workspaceId: null,
-      metadata: { appName: branding.appName, appSubtitle: branding.appSubtitle },
+      metadata: { appName: branding.appName, appSubtitle: branding.appSubtitle, avatarStyle: branding.avatarStyle ?? DEFAULT_AVATAR_STYLE },
       category: AuditCategory.SYSTEM,
       level: AuditLevel.INFO,
       source: 'ui',
@@ -110,6 +115,7 @@ export class SystemBrandingController {
       appSubtitle: branding.appSubtitle,
       logo: branding.logo ? await this.storage.getPresignedUrl(branding.logo) : null,
       icon: branding.icon ? await this.storage.getPresignedUrl(branding.icon) : null,
+      avatarStyle: branding.avatarStyle ?? DEFAULT_AVATAR_STYLE,
     };
   }
 

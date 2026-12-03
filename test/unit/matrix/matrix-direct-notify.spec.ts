@@ -71,7 +71,7 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
     await bots.save(new MatrixBot({ id: 'bot', workspaceId: null, homeserverUrl: 'https://m.example.org', userId: '@helpdesk:example.org', deviceId: null, encryptedAccessToken: 'enc:tok' }));
     await workspaces.create(new Workspace({ id: 'ws-1', name: 'Acme', slug: 'acme', description: '' }));
     await tickets.create(new Ticket({
-      id: 'ticket-1', name: 'Printer on fire', description: '<p>secret</p>', priority: TicketPriority.HIGH, status: TicketStatus.PENDING,
+      id: 'ticket-1', name: 'Printer on fire', description: '<p>secret</p>', priority: TicketPriority.HIGH, status: TicketStatus.PENDING, statusId: 'status-seeded',
       categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'bob', assigneeId: 'ana', ticketNumber: 7, tagIds: [], customFields: {},
       discardReason: null, resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null,
     }));
@@ -90,7 +90,7 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
     await bots.save(new MatrixBot({ id: 'globex-bot', workspaceId: 'ws-2', homeserverUrl: 'https://m.globex.test', userId: '@bot:globex.test', deviceId: null, encryptedAccessToken: 'enc:globex' }));
     await workspaces.create(new Workspace({ id: 'ws-2', name: 'Globex', slug: 'globex', description: '' }));
     await tickets.create(new Ticket({
-      id: 'ticket-2', name: 'VPN down', description: '', priority: TicketPriority.LOW, status: TicketStatus.OPEN,
+      id: 'ticket-2', name: 'VPN down', description: '', priority: TicketPriority.LOW, status: TicketStatus.OPEN, statusId: 'status-seeded',
       categoryId: 'cat', workspaceId: 'ws-2', reporterId: 'bob', assigneeId: null, ticketNumber: 3, tagIds: [], customFields: {},
       discardReason: null, resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null,
     }));
@@ -119,8 +119,16 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
   it('writes in each user\'s language', async () => {
     await notify.execute(event({ kind: 'status-changed', oldStatus: 'open', newStatus: 'pending', userIds: ['ana', 'eva'] }));
     expect(bodies().map((b) => b.split('\n')[0])).toEqual([
-      '🔄 TK-000007: open → pending · Printer on fire',
-      '🔄 TK-000007: abierto → pendiente · Printer on fire',
+      '🔄 TK-000007: open → assigned · Printer on fire',
+      '🔄 TK-000007: abierto → asignado · Printer on fire',
+    ]);
+  });
+
+  it('names a status somebody named the same in every language', async () => {
+    await notify.execute(event({ kind: 'status-changed', oldStatus: 'open', newStatus: 'resolved', newStatusName: { name: 'Deployed', translations: {} }, userIds: ['ana', 'eva'] }));
+    expect(bodies().map((b) => b.split('\n')[0])).toEqual([
+      '🔄 TK-000007: open → Deployed · Printer on fire',
+      '🔄 TK-000007: abierto → Deployed · Printer on fire',
     ]);
   });
 

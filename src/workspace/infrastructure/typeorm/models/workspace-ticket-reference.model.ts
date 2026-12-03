@@ -21,6 +21,10 @@ export class WorkspaceTicketReferenceModel {
   @Column({ type: 'varchar', length: 64, nullable: true })
   secret!: string | null;
 
+  /** Whether new tickets carry their organization's reference after the prefix (TK-ACME-000042). */
+  @Column({ default: false })
+  includeOrganization!: boolean;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 

@@ -14,7 +14,13 @@ interface SendOutcome {
   response?: string;
   messageId?: string;
   rejected?: string[];
-  via?: 'workspace' | 'global';
+  via?: 'mailbox' | 'workspace' | 'global';
+  /** The mailbox whose server it went out through: as itself (via 'mailbox'), or as the workspace sender linked to it (via 'workspace'). */
+  mailboxId?: string;
+  /** Not sent on purpose: the person must not be emailed (see EmailOptOuts). */
+  optedOut?: boolean;
+  /** Not sent on purpose because the ticket mutes this kind of customer email: which kind and who muted it. */
+  muted?: { notice: string | null; setBy: unknown };
 }
 
 interface RecordEmailSendProps {
@@ -60,6 +66,7 @@ export class RecordEmailSend {
       ...(props.ticketReference && { ticketReference: props.ticketReference }),
       ...(props.ticketName && { ticketName: props.ticketName }),
       ...(result.via && !result.mock && { via: result.via }),
+      ...(result.mailboxId && { mailboxId: result.mailboxId }),
     };
     if (sent) {
       // The server's own words with its queue id, so the email can be followed in its logs
@@ -67,7 +74,11 @@ export class RecordEmailSend {
       if (result.messageId) metadata.messageId = result.messageId;
       if (result.rejected?.length) metadata.rejected = result.rejected;
     } else {
-      metadata.reason = result.mock ? 'no-email-service' : 'send-failed';
+      metadata.reason = result.muted ? 'customer-notice-muted' : result.optedOut ? 'recipient-opted-out' : result.mock ? 'no-email-service' : 'send-failed';
+      if (result.muted) {
+        metadata.notice = result.muted.notice;
+        metadata.setBy = result.muted.setBy ?? null;
+      }
       if (result.error) metadata.error = result.error;
       if (result.errorCode) metadata.errorCode = result.errorCode;
     }
@@ -82,7 +93,7 @@ export class RecordEmailSend {
       workspaceId: props.workspaceId,
       metadata,
       category: AuditCategory.EMAIL,
-      level: sent ? AuditLevel.INFO : result.mock ? AuditLevel.WARNING : AuditLevel.ERROR,
+      level: sent || result.optedOut ? AuditLevel.INFO : result.mock ? AuditLevel.WARNING : AuditLevel.ERROR,
       source: props.source ?? 'system',
     }).catch(() => undefined);
   }

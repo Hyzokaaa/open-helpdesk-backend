@@ -37,6 +37,18 @@ describe('FindRepliedTicket', () => {
     const ticket = makeTicket({ id: 'T1', workspaceId: 'ws-1', reporterId: 'carla' });
     ticket.reference = 'TK-000003';
     await tickets.create(ticket);
+    const withOrganization = makeTicket({ id: 'T2', workspaceId: 'ws-1', reporterId: 'carla' });
+    withOrganization.reference = 'TK-AVM-8RZSHRY';
+    await tickets.create(withOrganization);
+    const shortOrganization = makeTicket({ id: 'T3', workspaceId: 'ws-1', reporterId: 'carla' });
+    shortOrganization.reference = 'TK-A1-000007';
+    await tickets.create(shortOrganization);
+    const plain = makeTicket({ id: 'T4', workspaceId: 'ws-1', reporterId: 'carla' });
+    plain.reference = 'TK-000042';
+    await tickets.create(plain);
+    const acme = makeTicket({ id: 'T5', workspaceId: 'ws-1', reporterId: 'carla' });
+    acme.reference = 'TK-ACME-000042';
+    await tickets.create(acme);
     await tickets.create(makeTicket({ id: 'T-OTHER-WS', workspaceId: 'ws-2' }));
     await comments.create(new Comment({ id: 'C1', content: 'hi', ticketId: 'T1', authorId: 'agent' }));
     participants.seed(new TicketParticipant({ id: 'p1', ticketId: 'T1', userId: 'colega', role: ParticipantRole.FOLLOWER }));
@@ -62,6 +74,30 @@ describe('FindRepliedTicket', () => {
   it('falls back to the reference in the subject for someone taking part in the ticket', async () => {
     expect((await find({ subject: 'RE: La impresora — tk-000003' }))?.getId()).toBe('T1');
     expect((await find({ subject: 'Re: impresora TK-000003', senderId: 'colega' }))?.getId()).toBe('T1');
+  });
+
+  it('falls back to a reference with the organization in the subject', async () => {
+    expect((await find({ subject: 'Re: [TK-AVM-8RZSHRY] Envío retrasado' }))?.getId()).toBe('T2');
+    expect((await find({ subject: 'RE: tk-avm-8rzshry' }))?.getId()).toBe('T2');
+    expect((await find({ subject: 'Fwd: TK-A1-000007 impresora' }))?.getId()).toBe('T3');
+    expect(await find({ subject: 'Re: TK-AVM-8RZSHRY', senderId: 'stranger' })).toBeNull();
+  });
+
+  it('still finds a reference without the organization followed by a word', async () => {
+    expect((await find({ subject: 'Re: TK-000003-Impresora' }))?.getId()).toBe('T1');
+    expect((await find({ subject: 'Re: TK-000042-Printer' }))?.getId()).toBe('T4');
+    expect((await find({ subject: 'Re: TK-000042 - printer' }))?.getId()).toBe('T4');
+  });
+
+  it('finds a reference with a hyphenated word glued in front of it', async () => {
+    expect((await find({ subject: 'Fwd-TK-000042' }))?.getId()).toBe('T4');
+    expect((await find({ subject: 'Wi-Fi-TK-000042 down' }))?.getId()).toBe('T4');
+    expect((await find({ subject: 'Fwd-TK-ACME-000042' }))?.getId()).toBe('T5');
+  });
+
+  it('finds the form with the organization before the plain one, also followed by a word or in brackets', async () => {
+    expect((await find({ subject: 'Re: TK-ACME-000042-Printer' }))?.getId()).toBe('T5');
+    expect((await find({ subject: 'Re: [TK-ACME-000042] Printer' }))?.getId()).toBe('T5');
   });
 
   it('does not add to a ticket whose reference a stranger writes in a subject', async () => {

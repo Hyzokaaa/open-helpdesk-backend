@@ -5,6 +5,7 @@ import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-prior
 
 import { DomainValidationError } from '../../../../src/shared/domain/errors';
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 
 function makeTicket(overrides: Partial<{ status: TicketStatus; assigneeId: string | null }> = {}) {
   return new Ticket({
@@ -13,6 +14,7 @@ function makeTicket(overrides: Partial<{ status: TicketStatus; assigneeId: strin
     description: '',
     priority: TicketPriority.MEDIUM,
     status: overrides.status ?? TicketStatus.OPEN,
+    statusId: 'status-seeded',
     categoryId: 'cat-issue',
     workspaceId: 'ws-1',
     reporterId: 'creator-1',
@@ -37,13 +39,13 @@ describe('PickupTicket', () => {
 
   beforeEach(() => {
     repository = new MockTicketRepository();
-    service = new PickupTicket(repository);
+    service = new PickupTicket(repository, fakeTicketStatusCatalog());
   });
 
   it('should assign the user and set status to pending', async () => {
     await repository.create(makeTicket());
 
-    const result = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1' });
+    const { ticket: result } = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1' });
 
     expect(result.assigneeId).toBe('agent-1');
     expect(result.status).toBe(TicketStatus.PENDING);
@@ -52,7 +54,7 @@ describe('PickupTicket', () => {
   it('should assign and set status to in-progress when specified', async () => {
     await repository.create(makeTicket());
 
-    const result = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1', status: TicketStatus.IN_PROGRESS });
+    const { ticket: result } = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1', status: TicketStatus.IN_PROGRESS });
 
     expect(result.assigneeId).toBe('agent-1');
     expect(result.status).toBe(TicketStatus.IN_PROGRESS);
@@ -61,7 +63,7 @@ describe('PickupTicket', () => {
   it('should assign and set status to resolved when specified', async () => {
     await repository.create(makeTicket());
 
-    const result = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1', status: TicketStatus.RESOLVED });
+    const { ticket: result } = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1', status: TicketStatus.RESOLVED });
 
     expect(result.assigneeId).toBe('agent-1');
     expect(result.status).toBe(TicketStatus.RESOLVED);

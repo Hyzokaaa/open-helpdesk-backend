@@ -1,4 +1,5 @@
-import { ConnectMatrixBot, matrixServerName } from '../../../src/matrix/domain/services/matrix-bot-connect';
+import { ConnectMatrixBot } from '../../../src/matrix/domain/services/matrix-bot-connect';
+import { matrixServerName } from '../../../src/matrix/domain/services/matrix-homeserver-resolve';
 import { DisconnectMatrixBot } from '../../../src/matrix/domain/services/matrix-bot-disconnect';
 import { ResolveMatrixBot } from '../../../src/matrix/domain/services/matrix-bot-resolve';
 import { MatrixBot } from '../../../src/matrix/domain/entities/matrix-bot';
@@ -60,6 +61,23 @@ describe('Connecting a Matrix bot', () => {
     client.passwords['@bot:plain.org'] = 'pw';
     expect((await connect().execute({ workspaceId: null, userId: '@bot:plain.org', password: 'pw' })).homeserverUrl).toBe('https://plain.org');
     expect((await connect().execute({ workspaceId: 'ws-1', userId: '@bot:plain.org', password: 'pw', homeserverUrl: 'http://10.0.0.5:8008/' })).homeserverUrl).toBe('http://10.0.0.5:8008');
+  });
+
+  it("follows the .well-known of a server name typed as the address, unless a homeserver answers there", async () => {
+    const bot = await connect().execute({ workspaceId: 'ws-1', userId: '@helpdesk:example.org', password: 'secret', homeserverUrl: 'https://example.org' });
+    expect(bot.homeserverUrl).toBe('https://matrix.example.org');
+    expect(reached).toEqual(['https://example.org', 'https://matrix.example.org']);
+
+    client.homeservers.add('https://example.org');
+    expect((await connect().execute({ workspaceId: 'ws-1', userId: '@helpdesk:example.org', password: 'secret', homeserverUrl: 'https://example.org' })).homeserverUrl).toBe('https://example.org');
+  });
+
+  it('connects through the host the federation .well-known names when the client one is missing', async () => {
+    client.passwords['@bot:fed.org'] = 'pw';
+    client.federation['fed.org'] = 'https://matrix.fed.org';
+    client.homeservers.add('https://matrix.fed.org');
+    expect((await connect().execute({ workspaceId: 'ws-1', userId: '@bot:fed.org', password: 'pw' })).homeserverUrl).toBe('https://matrix.fed.org');
+    expect(reached).toContain('https://matrix.fed.org');
   });
 
   it("refuses plain http on the internet, also when the server's .well-known points to it", async () => {

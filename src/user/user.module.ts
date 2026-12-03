@@ -13,11 +13,14 @@ import { TypeOrmUsedTokenRepository } from './infrastructure/typeorm/repositorie
 import { AuthController } from './infrastructure/nest/controllers/auth.controller';
 import { UserController } from './infrastructure/nest/controllers/user.controller';
 import { SessionCleanupScheduler } from './infrastructure/nest/services/session-cleanup.scheduler';
+import { AvatarImportService } from './infrastructure/nest/services/avatar-import.service';
+import { SystemLanguageSettingsModel } from './infrastructure/typeorm/models/system-language-settings.model';
+import { TypeOrmSystemLanguageSettingsRepository } from './infrastructure/typeorm/repositories/typeorm-system-language-settings.repository';
 
 @Module({
-  imports: [SharedModule, AccountModule, AuditLogModule, forwardRef(() => WorkspaceModule), TypeOrmModule.forFeature([UserModel, UserSessionModel, UsedTokenModel])],
+  imports: [SharedModule, AccountModule, AuditLogModule, forwardRef(() => WorkspaceModule), TypeOrmModule.forFeature([UserModel, UserSessionModel, UsedTokenModel, SystemLanguageSettingsModel])],
   controllers: [AuthController, UserController],
-  providers: [TypeOrmUserRepository, TypeOrmUserSessionRepository, TypeOrmUsedTokenRepository, SessionCleanupScheduler],
-  exports: [TypeOrmUserRepository, TypeOrmUserSessionRepository],
+  providers: [TypeOrmUserRepository, TypeOrmUserSessionRepository, TypeOrmUsedTokenRepository, TypeOrmSystemLanguageSettingsRepository, SessionCleanupScheduler, AvatarImportService],
+  exports: [TypeOrmUserRepository, TypeOrmUserSessionRepository, TypeOrmSystemLanguageSettingsRepository, AvatarImportService],
 })
 export class UserModule {}

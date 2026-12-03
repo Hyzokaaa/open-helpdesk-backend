@@ -15,6 +15,9 @@ import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { NewCommentEvent, StatusChangedEvent, TicketAssignedEvent, TicketCreatedEvent, TicketReopenedEvent, TicketSlaBreachedEvent } from '../../../../email/domain/events';
 import { MatrixNoticeEvent } from '../../../domain/enums/matrix-notice-event.enum';
+import { TypeOrmWorkspaceTicketStatusRepository } from '../../../../ticket-status/infrastructure/typeorm/repositories/typeorm-workspace-ticket-status.repository';
+import { TicketStatusNames } from '../../../../ticket-status/domain/ticket-status-names';
+import { LocalizedName } from '../../../../shared/domain/localized-name';
 import { MatrixNoticeThrottle } from '../../../domain/matrix-notice-throttle';
 import { DeliverMatrixNotice } from '../../../domain/services/matrix-notice-deliver';
 import { NotifyMatrixRooms } from '../../../domain/services/matrix-rooms-notify';
@@ -52,6 +55,7 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly frontendResolver: WorkspaceFrontendResolver,
     @Inject() private readonly attachmentRepository: TypeOrmAttachmentRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
   ) {}
 
   onModuleInit(): void {
@@ -73,18 +77,18 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
   async onTicketAssigned(event: TicketAssignedEvent): Promise<void> {
     // The status change that caused it tells both in one notice
     if (event.followsStatusChange) return;
-    await this.notify({ event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: event.newAssigneeId, statusChange: event.statusChange, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `${event.newAssigneeId ?? 'none'}-${Date.now()}` });
+    await this.notify({ event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: event.newAssigneeId, statusChange: event.statusChange && { ...event.statusChange, ...(await this.statusNames(event.statusChange)) }, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `${event.newAssigneeId ?? 'none'}-${Date.now()}` });
   }
 
   @OnEvent('ticket.statusChanged')
   async onStatusChanged(event: StatusChangedEvent): Promise<void> {
     if (event.quiet) return;
-    await this.notify({ event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: event.oldStatus, newStatus: event.newStatus, reopened: false, actorId: event.changedById, assigneeChange: event.assigneeChange, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `${event.newStatus}-${Date.now()}` });
+    await this.notify({ event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: event.oldStatus, newStatus: event.newStatus, ...(await this.statusNames(event)), reopened: false, actorId: event.changedById, assigneeChange: event.assigneeChange, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `${event.newStatus}-${Date.now()}` });
   }
 
   @OnEvent('ticket.reopened')
   async onReopened(event: TicketReopenedEvent): Promise<void> {
-    await this.notify({ event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: event.oldStatus, newStatus: event.newStatus, reopened: true, actorId: event.reopenedById, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `reopened-${event.reopenCount}` });
+    await this.notify({ event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: event.oldStatus, newStatus: event.newStatus, ...(await this.statusNames(event)), reopened: true, actorId: event.reopenedById, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `reopened-${event.reopenCount}` });
   }
 
   @OnEvent('comment.created')
@@ -95,6 +99,12 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
   @OnEvent('ticket.slaBreached')
   async onSlaBreached(event: TicketSlaBreachedEvent): Promise<void> {
     await this.notify({ event: MatrixNoticeEvent.SLA_BREACHED, target: event.target, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: event.target });
+  }
+
+  /** The names of the statuses somebody named; the rest are worded as their behaviour. */
+  private async statusNames(change: { oldStatusId: string; newStatusId: string }): Promise<{ oldStatusName: LocalizedName | null; newStatusName: LocalizedName | null }> {
+    const names = new TicketStatusNames(this.ticketStatusRepository);
+    return { oldStatusName: await names.nameOf(change.oldStatusId), newStatusName: await names.nameOf(change.newStatusId) };
   }
 
   private async notify(props: Parameters<NotifyMatrixRooms['execute']>[0]): Promise<void> {

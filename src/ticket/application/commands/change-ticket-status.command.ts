@@ -2,24 +2,24 @@ import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { Command } from '../../../shared/domain/command';
 import { AccessDeniedError, EntityNotFoundError } from '../../../shared/domain/errors';
 import { TicketDiscardReason } from '../../domain/enums/ticket-discard-reason.enum';
-import { TicketStatus } from '../../domain/enums/ticket-status.enum';
 import { TicketRepository } from '../../domain/repositories/ticket.repository';
-import { ChangeTicketStatus } from '../../domain/services/ticket-change-status';
+import { ChangeTicketStatus, StatusChange } from '../../domain/services/ticket-change-status';
+import { Ticket } from '../../domain/entities/ticket';
+import { TicketStatusRequest } from '../../../ticket-status/domain/ticket-status-catalog';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS, hasPermission } from '../../../workspace/domain/permissions';
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
 import { StatusChangedEvent, TicketAssignedEvent } from '../../../email/domain/events';
 import { EnsureTicketAssignee } from '../../domain/services/ticket-ensure-assignee';
 import { DescribeUser } from '../../../user/domain/user-audit-label';
-import { isWorkStatus } from '../../domain/ticket-assignment-rule';
+import { isDiscardedStatus, isQueueStatus, isWorkStatus } from '../../domain/ticket-status-behaviour';
 import { CreateAuditLogEntry } from '../../../audit-log/domain/services/audit-log-create';
 import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 
-interface Props {
+export interface ChangeTicketStatusProps extends TicketStatusRequest {
   ticketId: string;
-  status: TicketStatus;
   discardReason?: TicketDiscardReason;
   workspaceId: string;
   workspaceName: string;
@@ -38,11 +38,12 @@ interface Props {
 export interface ChangeStatusResponse {
   id: string;
   status: string;
+  statusId: string;
   assigneeId: string | null;
   resolvedAt: Date | null;
 }
 
-export class ChangeTicketStatusCommand implements Command<Props, ChangeStatusResponse> {
+export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProps, ChangeStatusResponse> {
   constructor(
     private readonly changeStatus: ChangeTicketStatus,
     private readonly ticketRepository: TicketRepository,
@@ -54,51 +55,30 @@ export class ChangeTicketStatusCommand implements Command<Props, ChangeStatusRes
     private readonly describeUser: DescribeUser = async () => null,
   ) {}
 
-  async execute(props: Props): Promise<ChangeStatusResponse> {
-    const ticket = await this.ticketRepository.findById(props.ticketId);
-    if (!ticket || ticket.workspaceId !== props.workspaceId) throw new EntityNotFoundError('Ticket not found');
+  /**
+   * Refuses the change as execute would, without making it: a comment sent with a status asks
+   * first, so a refused status leaves no comment behind.
+   */
+  async check(props: ChangeTicketStatusProps): Promise<void> {
+    const { ticket, change } = await this.prepare(props);
+    await this.changeStatus.plan(ticket, change);
+  }
 
-    const permission = ticket.status === 'discarded'
-      ? PERMISSIONS.TICKET_CHANGE_STATUS_DISCARDED
-      : PERMISSIONS.TICKET_CHANGE_STATUS;
-
-    const ctx = await this.ensurePermission.execute({
-      workspaceId: props.workspaceId,
-      userId: props.userId,
-      permission,
-      isSystemAdmin: props.isSystemAdmin,
-    });
-
-    // Roles scoped to their own tickets may only move tickets assigned to them. Open tickets are
-    // visible to every agent, so without this an agent could push one out of the queue without
-    // taking it, leaving it unassigned and out of their own reach. Pickup is the way to take it.
-    // The one exception is discarding straight from the queue (spam, duplicates); the audit entry
-    // below records who did it.
-    const seesAllTickets = props.isSystemAdmin || hasPermission(ctx.role, PERMISSIONS.TICKET_VIEW);
-    const discardsFromQueue = ticket.status === TicketStatus.OPEN && !ticket.assigneeId && props.status === TicketStatus.DISCARDED;
-    if (!seesAllTickets && ticket.assigneeId !== props.userId && !discardsFromQueue) {
-      throw new AccessDeniedError('Only the assignee can change the status of this ticket');
-    }
-
-    const canMoveToOpen = ctx.role === WorkspaceRole.ADMIN || ctx.role === WorkspaceRole.SUPERVISOR;
+  async execute(props: ChangeTicketStatusProps): Promise<ChangeStatusResponse> {
+    const { ticket, change } = await this.prepare(props);
 
     const oldStatus = ticket.status;
+    const oldStatusId = ticket.statusId;
     const previousAssigneeId = ticket.assigneeId;
-    const updated = await this.changeStatus.execute({
-      ticketId: props.ticketId,
-      status: props.status,
-      discardReason: props.discardReason,
-      userId: props.userId,
-      canMoveToOpen,
-      // Only work with nobody assigned needs somebody to take it
-      takerId: props.takeIfUnassigned === false || ticket.assigneeId || !isWorkStatus(props.status) ? null : await this.takerFor(props),
-    });
+    const updated = await this.changeStatus.execute({ ...change, ticketId: props.ticketId, userId: props.userId });
 
     const event: StatusChangedEvent = {
       ticketId: props.ticketId,
       ticketName: ticket.name,
       oldStatus,
       newStatus: updated.status,
+      oldStatusId,
+      newStatusId: updated.statusId,
       changedById: props.userId,
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName,
@@ -121,7 +101,9 @@ export class ChangeTicketStatusCommand implements Command<Props, ChangeStatusRes
         ticketName: ticket.name,
         before: { status: oldStatus },
         after: { status: updated.status },
-        ...(props.status === TicketStatus.DISCARDED && { discardReason: props.discardReason }),
+        beforeStatusId: oldStatusId,
+        afterStatusId: updated.statusId,
+        ...(isDiscardedStatus(updated.status) && { discardReason: updated.discardReason }),
       },
     });
 
@@ -164,13 +146,54 @@ export class ChangeTicketStatusCommand implements Command<Props, ChangeStatusRes
     return {
       id: updated.getId(),
       status: updated.status,
+      statusId: updated.statusId,
       assigneeId: updated.assigneeId,
       resolvedAt: updated.resolvedAt,
     };
   }
 
+  /** The ticket, whether whoever asks may move it, and the change as the service takes it. */
+  private async prepare(props: ChangeTicketStatusProps): Promise<{ ticket: Ticket; change: StatusChange }> {
+    const ticket = await this.ticketRepository.findById(props.ticketId);
+    if (!ticket || ticket.workspaceId !== props.workspaceId) throw new EntityNotFoundError('Ticket not found');
+
+    const permission = isDiscardedStatus(ticket.status)
+      ? PERMISSIONS.TICKET_CHANGE_STATUS_DISCARDED
+      : PERMISSIONS.TICKET_CHANGE_STATUS;
+
+    const ctx = await this.ensurePermission.execute({
+      workspaceId: props.workspaceId,
+      userId: props.userId,
+      permission,
+      isSystemAdmin: props.isSystemAdmin,
+    });
+
+    // Roles scoped to their own tickets may only move tickets assigned to them. Open tickets are
+    // visible to every agent, so without this an agent could push one out of the queue without
+    // taking it, leaving it unassigned and out of their own reach. Pickup is the way to take it.
+    // The one exception is discarding straight from the queue (spam, duplicates); the audit entry
+    // below records who did it.
+    const seesAllTickets = props.isSystemAdmin || hasPermission(ctx.role, PERMISSIONS.TICKET_VIEW);
+    const wanted = (await this.changeStatus.target(ticket, props))?.behaviour ?? ticket.status;
+    const discardsFromQueue = isQueueStatus(ticket.status) && !ticket.assigneeId && isDiscardedStatus(wanted);
+    if (!seesAllTickets && ticket.assigneeId !== props.userId && !discardsFromQueue) {
+      throw new AccessDeniedError('Only the assignee can change the status of this ticket');
+    }
+
+    const canMoveToOpen = ctx.role === WorkspaceRole.ADMIN || ctx.role === WorkspaceRole.SUPERVISOR;
+    const change: StatusChange = {
+      status: props.status,
+      statusId: props.statusId,
+      discardReason: props.discardReason,
+      canMoveToOpen,
+      // Only work with nobody assigned needs somebody to take it
+      takerId: props.takeIfUnassigned === false || ticket.assigneeId || !isWorkStatus(wanted) ? null : await this.takerFor(props),
+    };
+    return { ticket, change };
+  }
+
   /** Whoever moves it, if they can hold tickets; otherwise nobody, and work with nobody is refused. */
-  private async takerFor(props: Props): Promise<string | null> {
+  private async takerFor(props: ChangeTicketStatusProps): Promise<string | null> {
     if (!this.ensureAssignee) return props.userId;
     try {
       await this.ensureAssignee.execute({ workspaceId: props.workspaceId, userId: props.userId });

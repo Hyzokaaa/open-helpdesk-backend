@@ -70,6 +70,7 @@ import { sessionPolicyFromConfig } from '../session-policy';
 import { DomainError, InvalidCredentialsError } from '../../../../shared/domain/errors';
 import { clientInfo } from '../../../../shared/nest/client-info';
 import { RecordEmailSend } from '../../../../audit-log/domain/services/audit-log-record-email-send';
+import { TypeOrmSystemLanguageSettingsRepository } from '../../typeorm/repositories/typeorm-system-language-settings.repository';
 
 @Controller('auth')
 export class AuthController {
@@ -79,6 +80,7 @@ export class AuthController {
 
   constructor(
     @Inject() private readonly userRepository: TypeOrmUserRepository,
+    @Inject() private readonly languageSettingsRepository: TypeOrmSystemLanguageSettingsRepository,
     @Inject() private readonly passwordHasher: BcryptPasswordHasher,
     @Inject() private readonly tokenService: JwtTokenService,
     @Inject() private readonly idGenerator: UlidGenerator,
@@ -196,7 +198,7 @@ export class AuthController {
   @Throttle({ default: { ttl: 3600000, limit: 5 } })
   @Post('signup')
   signup(@Body() body: SignupUserRequest) {
-    const createUser = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher);
+    const createUser = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher, this.languageSettingsRepository);
     const createAccount = new CreateAccountForUser(this.idGenerator, this.accountRepository);
     const acceptInvitation = new AcceptInvitation(this.idGenerator, this.invitationRepository, this.memberRepository);
     const createAuditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
@@ -211,6 +213,7 @@ export class AuthController {
       lastName: body.lastName,
       invitationToken: body.invitationToken,
       signupSource: body.signupSource,
+      language: body.language,
     });
   }
 
@@ -455,7 +458,7 @@ export class AuthController {
     try {
       // Read before signing in: whether this sign-in created the account or verified its address
       const before = await this.userRepository.findByEmail(oauthUser.email);
-      const service = new AuthenticateOAuth(this.idGenerator, this.userRepository, this.passwordHasher);
+      const service = new AuthenticateOAuth(this.idGenerator, this.userRepository, this.passwordHasher, this.languageSettingsRepository);
       const command = new OAuthLoginCommand(service, this.tokenService);
       const result = await command.execute({
         email: oauthUser.email,

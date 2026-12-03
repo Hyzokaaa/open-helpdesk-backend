@@ -26,7 +26,7 @@ const general = (userId: string, overrides: Partial<ConstructorParameters<typeof
   id: `pref-${userId}`, userId, emailEnabled: true, inAppEnabled: true,
   emailTicketCreated: true, emailTicketAssigned: true, emailStatusChanged: true, emailCommentCreated: true, emailCsatSurvey: true, emailTransferRequest: true,
   inAppTicketCreated: true, inAppTicketAssigned: true, inAppStatusChanged: true, inAppTicketUnassigned: true, inAppCommentCreated: true, inAppTransferRequest: true,
-  emailUpgradeAvailable: true, inAppUpgradeAvailable: true, bellUnreadOnly: false, ...overrides,
+  bellUnreadOnly: false, ...overrides,
 });
 
 const kind = (overrides: Partial<NoticeKind> = {}): NoticeKind => ({
@@ -180,6 +180,13 @@ describe('Sending a notice that is not about a ticket', () => {
   it('goes to the people named, for a kind sent to given people', async () => {
     await send({ kind: 'payment-failed', userIds: ['pau'] }, [kind({ key: 'payment-failed', audience: 'given' })]);
     expect(inApp()).toEqual(['pau:Leo joined Acme']);
+  });
+
+  it('goes by none of the ways the installation turned off, mandatory or not', async () => {
+    general_.seed(general('ana', { matrixEnabled: true }));
+    const sent = await send({ channels: { email: false, matrix: false } }, [kind({ mandatory: ['email'] })]);
+    expect(sent).toEqual({ inApp: ['ana', 'eva'], email: [], matrix: [] });
+    expect(events.events).toEqual([]);
   });
 
   it('refuses a kind nobody declared', async () => {

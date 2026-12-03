@@ -39,6 +39,15 @@ import { GetEmailQuoteQuery } from "../../../../ticket/application/queries/get-e
 import { CreateCommentRequest } from "../dto/create-comment.request";
 import { TypeOrmAttachmentRepository } from "../../../../attachment/infrastructure/typeorm/repositories/typeorm-attachment.repository";
 import { ClaimStagedAttachments } from "../../../../attachment/domain/services/attachment-claim-staged";
+import { TypeOrmWorkspaceTicketStatusRepository } from "../../../../ticket-status/infrastructure/typeorm/repositories/typeorm-workspace-ticket-status.repository";
+import { TicketStatusCatalog } from "../../../../ticket-status/domain/ticket-status-catalog";
+import { ChangeTicketStatus } from "../../../../ticket/domain/services/ticket-change-status";
+import { ChangeTicketStatusCommand } from "../../../../ticket/application/commands/change-ticket-status.command";
+import { EnsureTicketAssignee } from "../../../../ticket/domain/services/ticket-ensure-assignee";
+import { userAuditLabel } from "../../../../user/domain/user-audit-label";
+import { RecordTicketReplyCommand } from "../../../../ticket/application/commands/record-ticket-reply.command";
+import { RecordTicketReply } from "../../../../ticket/domain/services/ticket-record-reply";
+import { IsWorkspaceTeamMember } from "../../../../workspace/domain/services/workspace-is-team-member";
 
 @Controller("workspaces/:slug/tickets/:ticketId/comments")
 export class CommentController {
@@ -55,6 +64,7 @@ export class CommentController {
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     @Inject() private readonly commentEditRepository: TypeOrmCommentEditRepository,
     @Inject() private readonly attachmentRepository: TypeOrmAttachmentRepository,
+    @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
   ) {}
 
   @Post()
@@ -80,6 +90,8 @@ export class CommentController {
         ensurePermission: new EnsureWorkspacePermission(this.memberRepository),
         claim: new ClaimStagedAttachments(this.attachmentRepository),
       },
+      this.createSendAs(auditLog),
+      this.createRecordReply(auditLog),
     );
     return command.execute({
       content: body.content,
@@ -88,6 +100,7 @@ export class CommentController {
       workspaceSlug: slug,
       isSystemAdmin: user.isSystemAdmin,
       uploadTokens: body.uploadTokens,
+      statusId: body.statusId,
     });
   }
 
@@ -165,6 +178,28 @@ export class CommentController {
       userId: user.userId,
       isSystemAdmin: user.isSystemAdmin,
     });
+  }
+
+  /** What a reply does to its ticket: the team's first response, or a waiting ticket back to work. */
+  private createRecordReply(auditLog: CreateAuditLogEntry): RecordTicketReplyCommand {
+    return new RecordTicketReplyCommand(
+      new RecordTicketReply(this.ticketRepository, new IsWorkspaceTeamMember(this.memberRepository, this.userRepository), new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator)),
+      this.eventPublisher,
+      auditLog,
+    );
+  }
+
+  /** Moves the ticket when a comment is sent as a status, as PATCH /tickets/:id/status would. */
+  private createSendAs(auditLog: CreateAuditLogEntry): ChangeTicketStatusCommand {
+    return new ChangeTicketStatusCommand(
+      new ChangeTicketStatus(this.ticketRepository, new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator)),
+      this.ticketRepository,
+      new EnsureWorkspacePermission(this.memberRepository),
+      this.eventPublisher,
+      auditLog,
+      new EnsureTicketAssignee(this.memberRepository),
+      userAuditLabel(this.userRepository),
+    );
   }
 
   private createEnsureTicketAccess() {

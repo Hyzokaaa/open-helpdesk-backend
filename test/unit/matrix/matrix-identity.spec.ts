@@ -64,7 +64,7 @@ describe('Connecting a user\'s Matrix account', () => {
   let now: Date;
 
   const listChats = () => new ListMatrixDirectChats(bots, directRooms, members, workspaces, users);
-  const myMatrix = (userId = 'ana') => new GetMyMatrixQuery(identities, findBot(), listChats(), new FindMatrixSetup(members, workspaces, users)).execute({ userId });
+  const myMatrix = (userId = 'ana', isSystemAdmin = false) => new GetMyMatrixQuery(identities, findBot(), listChats(), new FindMatrixSetup(members, workspaces, users), bots).execute({ userId, isSystemAdmin });
   const openRoom = () => new OpenMatrixDirectRoom(new FakeIdGenerator(), client, new FakeSecretCipher(), directRooms);
   const disconnect = () => new DisconnectMatrixIdentity(new FakeIdGenerator(), identities, closeRooms(), audit).execute('ana');
   const findBot = () => new FindMatrixDirectBot(bots, members, users);
@@ -238,7 +238,7 @@ describe('Connecting a user\'s Matrix account', () => {
 
   it('is not offered to customers, nor where no bot can write', async () => {
     await expect(start('@bob:example.org', 'bob')).rejects.toThrow('Matrix notices are not set up');
-    expect(await myMatrix('bob')).toEqual({ available: false, botUserId: null, identity: null, chats: [], setup: null });
+    expect(await myMatrix('bob')).toEqual({ available: false, botUserId: null, identity: null, chats: [], setup: null, installationBot: false });
 
     await bots.delete('helpdesk');
     await expect(start()).rejects.toThrow('Matrix notices are not set up');
@@ -264,7 +264,15 @@ describe('Connecting a user\'s Matrix account', () => {
       identity: { matrixUserId: '@ana:example.org', status: 'pending', codeExpiresAt: '2026-11-15T10:10:00.000Z', pendingMatrixUserId: null },
       chats: [{ botId: 'helpdesk', botUserId: '@helpdesk:example.org', workspaces: ['Acme'], paused: false }],
       setup: null,
+      installationBot: false,
     });
+  });
+
+  it("tells only a system admin whether the installation has its own bot", async () => {
+    expect((await myMatrix('ana', true)).installationBot).toBe(true);
+    expect((await myMatrix('ana', false)).installationBot).toBe(false);
+    await bots.delete('helpdesk');
+    expect((await myMatrix('ana', true)).installationBot).toBe(false);
   });
 
   it('forgets the account on disconnecting: the bots leave its chats', async () => {

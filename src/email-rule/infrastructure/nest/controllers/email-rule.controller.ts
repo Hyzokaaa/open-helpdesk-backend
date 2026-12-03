@@ -18,6 +18,7 @@ import { PERMISSIONS } from '../../../../workspace/domain/permissions';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { TypeOrmEmailRuleRepository } from '../../typeorm/repositories/typeorm-email-rule.repository';
+import { TypeOrmEmailRuleReferences } from '../../typeorm/repositories/typeorm-email-rule-references';
 import { CreateEmailRule } from '../../../domain/services/email-rule-create';
 import { UpdateEmailRule } from '../../../domain/services/email-rule-update';
 import { DeleteEmailRule } from '../../../domain/services/email-rule-delete';
@@ -27,7 +28,7 @@ import { UpdateEmailRuleCommand } from '../../../application/commands/update-ema
 import { DeleteEmailRuleCommand } from '../../../application/commands/delete-email-rule.command';
 import { ReorderEmailRulesCommand } from '../../../application/commands/reorder-email-rules.command';
 import { ListEmailRulesQuery } from '../../../application/queries/list-email-rules.query';
-import { EmailRule, RuleCondition, RuleAction } from '../../../domain/entities/email-rule';
+import { EmailRule } from '../../../domain/entities/email-rule';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { CreateAuditLogEntry } from '../../../../audit-log/domain/services/audit-log-create';
 import { AuditAction } from '../../../../audit-log/domain/enums/audit-action.enum';
@@ -36,7 +37,7 @@ import { AuditLevel } from '../../../../audit-log/domain/enums/audit-level.enum'
 
 /** What a rule does, for before/after in the audit log. */
 function ruleSnapshot(rule: EmailRule) {
-  return { name: rule.name, isActive: rule.isActive, mailboxIds: rule.mailboxIds, conditions: rule.conditions, actions: rule.actions };
+  return { name: rule.name, isActive: rule.isActive, stopProcessing: rule.stopProcessing, mailboxIds: rule.mailboxIds, conditions: rule.conditions, actions: rule.actions };
 }
 
 @Controller('workspaces/:slug/email-rules')
@@ -45,6 +46,7 @@ export class EmailRuleController {
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     @Inject() private readonly emailRuleRepository: TypeOrmEmailRuleRepository,
+    @Inject() private readonly emailRuleReferences: TypeOrmEmailRuleReferences,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
   ) {}
@@ -76,12 +78,12 @@ export class EmailRuleController {
   @Post()
   async create(
     @Param('slug') slug: string,
-    @Body() body: { name: string; mailboxIds?: string[]; conditions: RuleCondition[]; actions: RuleAction[] },
+    @Body() body: { name: string; mailboxIds?: string[]; conditions: unknown; actions: unknown; stopProcessing?: boolean },
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
     await this.ensureAdmin(workspaceId, user);
-    const service = new CreateEmailRule(this.idGenerator, this.emailRuleRepository);
+    const service = new CreateEmailRule(this.idGenerator, this.emailRuleRepository, this.emailRuleReferences);
     const command = new CreateEmailRuleCommand(service);
     const result = await command.execute({
       workspaceId,
@@ -89,10 +91,13 @@ export class EmailRuleController {
       mailboxIds: body.mailboxIds ?? [],
       conditions: body.conditions,
       actions: body.actions,
+      stopProcessing: body.stopProcessing,
     });
+    // What was kept (checked and tidied), not what was sent
+    const created = await this.emailRuleRepository.findById(result.id);
     await this.audit(AuditAction.EMAIL_RULE_CREATED, result.id, workspaceId, user, {
       name: body.name,
-      after: { conditions: body.conditions, actions: body.actions, mailboxIds: body.mailboxIds ?? [] },
+      after: created ? ruleSnapshot(created) : null,
     });
     return result;
   }
@@ -101,19 +106,20 @@ export class EmailRuleController {
   async update(
     @Param('slug') slug: string,
     @Param('id') id: string,
-    @Body() body: { name?: string; isActive?: boolean; mailboxIds?: string[]; conditions?: RuleCondition[]; actions?: RuleAction[] },
+    @Body() body: { name?: string; isActive?: boolean; stopProcessing?: boolean; mailboxIds?: string[]; conditions?: unknown; actions?: unknown },
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
     await this.ensureAdmin(workspaceId, user);
     const previous = await this.emailRuleRepository.findById(id);
-    const service = new UpdateEmailRule(this.emailRuleRepository);
+    const service = new UpdateEmailRule(this.emailRuleRepository, this.emailRuleReferences);
     const command = new UpdateEmailRuleCommand(service);
     await command.execute({
       id,
       workspaceId,
       name: body.name,
       isActive: body.isActive,
+      stopProcessing: body.stopProcessing,
       mailboxIds: body.mailboxIds,
       conditions: body.conditions,
       actions: body.actions,

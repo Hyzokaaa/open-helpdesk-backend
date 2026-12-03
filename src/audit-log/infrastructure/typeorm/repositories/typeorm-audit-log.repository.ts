@@ -21,6 +21,12 @@ export class TypeOrmAuditLogRepository implements AuditLogRepository, AuditActiv
     await this.repository.save(this.toModel(entry));
   }
 
+  async createMany(entries: AuditLogEntry[]): Promise<void> {
+    if (entries.length === 0) return;
+    // save() wraps the chunks in one transaction
+    await this.repository.save(entries.map((e) => this.toModel(e)), { chunk: 500 });
+  }
+
   async findAll(
     workspaceId: string | null,
     filters: AuditLogFilters,

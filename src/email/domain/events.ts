@@ -12,6 +12,8 @@ export interface TicketCreatedEvent {
   portalToken: string;
   source?: 'ui' | 'email' | 'portal' | 'api';
   mailboxId?: string;
+  /** The address of that mailbox the email was sent to (its own or an alias): replies go out from it. */
+  receivedAddress?: string | null;
 }
 
 export interface TicketAssignedEvent {
@@ -25,7 +27,7 @@ export interface TicketAssignedEvent {
   workspaceName: string;
   workspaceSlug: string;
   /** The assignment also moved the status (a queued ticket assigned becomes pending). Not in webhook payloads. */
-  statusChange?: { oldStatus: string; newStatus: string };
+  statusChange?: { oldStatus: string; newStatus: string; oldStatusId: string; newStatusId: string };
   /** Set when a status change caused this assignment: its own event already tells both. Not in webhook payloads. */
   followsStatusChange?: boolean;
 }
@@ -44,13 +46,22 @@ export interface NewCommentEvent {
   workspaceName: string;
   workspaceSlug: string;
   mailboxId?: string | null;
+  /**
+   * Written by a machine (an out-of-office reply, a bounce: see AutomaticEmailReason): only the team
+   * hears of it, the customer side is never emailed about it.
+   */
+  automatic?: boolean;
 }
 
 export interface StatusChangedEvent {
   ticketId: string;
   ticketName: string;
+  /** Behaviours (TicketStatus), as webhooks have always sent them. */
   oldStatus: string;
   newStatus: string;
+  /** The workspace statuses. Not in webhook payloads yet. */
+  oldStatusId: string;
+  newStatusId: string;
   changedById: string;
   workspaceId: string;
   workspaceName: string;
@@ -59,6 +70,8 @@ export interface StatusChangedEvent {
   quiet?: boolean;
   /** The status change also moved the assignee (to work takes, to the queue lets go). Not in webhook payloads. */
   assigneeChange?: { newAssigneeId: string | null };
+  /** The public name of the status it left, when that one was deleted and cannot be looked up. Not in webhook payloads as such. */
+  formerStatusName?: string;
 }
 
 /** A closed ticket taken back to work: by the team with a reason, or by the requester from the portal. */
@@ -67,6 +80,9 @@ export interface TicketReopenedEvent {
   ticketName: string;
   oldStatus: string;
   newStatus: string;
+  /** The workspace statuses. Not in webhook payloads yet. */
+  oldStatusId: string;
+  newStatusId: string;
   reopenedById: string;
   byRequester: boolean;
   reason: string;

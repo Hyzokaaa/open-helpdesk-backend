@@ -7,6 +7,8 @@ import {
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { AvatarStyle } from '../../../../config/domain/enums/avatar-style.enum';
+import { TicketOpenMode } from '../../../../config/domain/enums/ticket-open-mode.enum';
 
 @Entity('workspaces')
 @Index('IDX_workspaces_purge_at', ['purgeAt'])
@@ -32,11 +34,13 @@ export class WorkspaceModel {
   @Column({ type: 'jsonb', nullable: true })
   slaPolicy!: Record<string, unknown> | null;
 
-  @Column({ type: 'boolean', default: true })
-  systemMailboxEnabled!: boolean;
 
   @Column({ type: 'boolean', default: true })
   portalEnabled!: boolean;
+
+  /** Whether an admin picked the default language kept in metadata (see Workspace.defaultLanguageChosen) */
+  @Column({ type: 'boolean', default: false })
+  defaultLanguageChosen!: boolean;
 
   @Column({ type: 'boolean', default: true })
   publicKbEnabled!: boolean;
@@ -67,6 +71,18 @@ export class WorkspaceModel {
 
   @Column({ type: 'varchar', nullable: true })
   icon!: string | null;
+
+  /** Null keeps the installation's avatar style. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  avatarStyle!: AvatarStyle | null;
+
+  /** Null keeps the installation's choice of where tickets open. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  ticketOpenMode!: TicketOpenMode | null;
+
+  /** Days a resolved ticket stays reopenable by its customer writing to it; 0: never. */
+  @Column({ type: 'int', default: 14 })
+  reopenWindowDays!: number;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

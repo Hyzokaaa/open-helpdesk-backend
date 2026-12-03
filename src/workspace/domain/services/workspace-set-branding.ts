@@ -1,11 +1,14 @@
 import { DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
 import { Workspace } from '../entities/workspace';
 import { WorkspaceRepository } from '../repositories/workspace.repository';
+import { parseAvatarStyle } from '../../../config/domain/services/avatar-style-parse';
 
 interface SetBrandingProps {
   workspaceId: string;
   appName?: string | null;
   appSubtitle?: string | null;
+  /** A known style, or null to keep the installation's; left out, it stays as it is. */
+  avatarStyle?: string | null;
 }
 
 const APP_NAME_MAX_LENGTH = 50;
@@ -18,6 +21,8 @@ export class SetBranding {
   async execute(props: SetBrandingProps): Promise<Workspace> {
     const workspace = await this.repository.findById(props.workspaceId);
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
+    // Checked before anything changes, so a wrong style leaves the workspace as it was
+    const avatarStyle = props.avatarStyle === undefined ? undefined : parseAvatarStyle(props.avatarStyle);
 
     if (props.appName !== undefined) {
       workspace.appName = this.validateField(props.appName, 'App name', APP_NAME_MAX_LENGTH);
@@ -26,6 +31,8 @@ export class SetBranding {
     if (props.appSubtitle !== undefined) {
       workspace.appSubtitle = this.validateField(props.appSubtitle, 'Subtitle', APP_SUBTITLE_MAX_LENGTH);
     }
+
+    if (avatarStyle !== undefined) workspace.avatarStyle = avatarStyle;
 
     await this.repository.update(workspace);
     return workspace;

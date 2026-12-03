@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { EmailRule } from '../../../domain/entities/email-rule';
 import { EmailRuleRepository } from '../../../domain/repositories/email-rule.repository';
 import { EmailRuleModel } from '../models/email-rule.model';
+import { conditionSetsFromLegacy, isLegacyConditions } from '../../../domain/email-rule-conditions';
 
 @Injectable()
 export class TypeOrmEmailRuleRepository implements EmailRuleRepository {
@@ -44,8 +45,10 @@ export class TypeOrmEmailRuleRepository implements EmailRuleRepository {
       name: model.name,
       position: model.position,
       isActive: model.isActive,
+      stopProcessing: model.stopProcessing ?? false,
       mailboxIds: model.mailboxIds ?? [],
-      conditions: model.conditions ?? [],
+      // A row the migration somehow missed still reads in the shape the app expects
+      conditions: isLegacyConditions(model.conditions) ? conditionSetsFromLegacy(model.conditions) : model.conditions ?? [],
       actions: model.actions ?? [],
     });
   }
@@ -57,6 +60,7 @@ export class TypeOrmEmailRuleRepository implements EmailRuleRepository {
     model.name = rule.name;
     model.position = rule.position;
     model.isActive = rule.isActive;
+    model.stopProcessing = rule.stopProcessing;
     model.mailboxIds = rule.mailboxIds;
     model.conditions = rule.conditions;
     model.actions = rule.actions;

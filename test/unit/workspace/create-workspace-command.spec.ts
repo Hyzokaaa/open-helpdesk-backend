@@ -11,6 +11,8 @@ import { AccessDeniedError, ConflictError } from '../../../src/shared/domain/err
 import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
 import { MockWorkspaceMemberRepository } from '../../mocks/mock-workspace-member.repository';
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
+import { MockWorkspaceTicketStatusRepository } from '../../mocks/mock-workspace-ticket-status.repository';
+import { SeedDefaultTicketStatuses } from '../../../src/ticket-status/domain/services/ticket-status-seed';
 
 class InMemorySettings implements WorkspaceCreationSettingsRepository {
   settings: WorkspaceCreationSettings | null = null;
@@ -44,6 +46,25 @@ describe('workspace creation', () => {
     it('does not let a regular user create a workspace by default', async () => {
       await expect(create(command(null), false)).rejects.toThrow(AccessDeniedError);
       expect(await workspaces.findAll()).toHaveLength(0);
+    });
+
+    it('gives the new workspace its six default ticket statuses', async () => {
+      const statuses = new MockWorkspaceTicketStatusRepository();
+      const ids = new FakeIdGenerator();
+      const cmd = new CreateWorkspaceCommand(
+        new CreateWorkspace(ids, workspaces),
+        new EnsureCanCreateWorkspace(new ResolveWorkspaceCreationPolicy(settings, null)),
+        new AddWorkspaceMember(ids, new MockWorkspaceMemberRepository()),
+        new CreateAuditLogEntry(ids, { create: async () => {} } as any),
+        undefined,
+        new SeedDefaultTicketStatuses(ids, statuses),
+      );
+
+      const { id } = await create(cmd, true);
+
+      const seeded = await statuses.findByWorkspaceId(id);
+      expect(seeded).toHaveLength(6);
+      expect(seeded.every((s) => s.isDefault && s.isSystem)).toBe(true);
     });
 
     it('always lets a system admin create a workspace', async () => {

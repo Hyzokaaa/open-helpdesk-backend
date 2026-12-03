@@ -17,4 +17,9 @@ export class UpdateOrganizationRequest {
   @IsString({ each: true })
   @IsOptional()
   domains?: string[];
+
+  /** 1 to 10 letters or digits, unique in the workspace; empty or null removes it. */
+  @IsString()
+  @IsOptional()
+  reference?: string | null;
 }

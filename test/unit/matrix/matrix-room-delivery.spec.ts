@@ -70,7 +70,7 @@ describe('Setting a workspace\'s Matrix room', () => {
     await departments.create(new Department({ id: 'dep-it', name: 'IT', description: null, workspaceId: 'ws-1' }));
     await projects.create(new Project({ id: 'prj-web', name: 'Web', description: null, workspaceId: 'ws-1' }));
     await projects.create(new Project({ id: 'prj-other', name: 'Theirs', description: null, workspaceId: 'ws-2' }));
-    await organizations.create(new Organization({ id: 'org-acme', name: 'Acme Ltd', description: null, notes: null, logo: null, domains: [], workspaceId: 'ws-1' }));
+    await organizations.create(new Organization({ id: 'org-acme', name: 'Acme Ltd', description: null, notes: null, logo: null, domains: [], reference: null, workspaceId: 'ws-1' }));
   });
 
   it('joins the room (accepting the invitation) and keeps its ID, not the alias', async () => {
@@ -226,7 +226,7 @@ describe('Setting a workspace\'s Matrix room', () => {
 
     it(`creates at most ${MATRIX_ROOMS_PER_DAY} rooms a day for a workspace, and more the next day`, async () => {
       const scopes = [...Array(MATRIX_ROOMS_PER_DAY + 1).keys()].map((i) => `org-${i}`);
-      for (const id of scopes) await organizations.create(new Organization({ id, name: id, description: null, notes: null, logo: null, domains: [], workspaceId: 'ws-1' }));
+      for (const id of scopes) await organizations.create(new Organization({ id, name: id, description: null, notes: null, logo: null, domains: [], reference: null, workspaceId: 'ws-1' }));
       const forScope = (id: string) => ({ ...props, scope: { scope: MatrixRoomScope.ORGANIZATION, scopeId: id }, room: newRoom() });
 
       for (const id of scopes.slice(0, MATRIX_ROOMS_PER_DAY)) await service().execute(forScope(id));
@@ -542,7 +542,7 @@ describe('The Matrix settings of a workspace', () => {
     const rooms = new MockMatrixRoomRepository();
     const projects = new MockProjectRepository();
     const organizations = new MockOrganizationRepository();
-    await organizations.create(new Organization({ id: 'org-acme', name: 'Acme Ltd', description: null, notes: null, logo: null, domains: [], workspaceId: 'ws-1' }));
+    await organizations.create(new Organization({ id: 'org-acme', name: 'Acme Ltd', description: null, notes: null, logo: null, domains: [], reference: null, workspaceId: 'ws-1' }));
     await rooms.save(room({ id: 'room-org', roomId: '!org', organizationId: 'org-acme' }));
     await rooms.save(room({ id: 'room-gone', roomId: '!gone', projectId: 'prj-gone' }));
     await rooms.save(room({ onlyTicketsWithoutOtherRoom: true }));

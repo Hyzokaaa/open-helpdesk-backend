@@ -10,6 +10,8 @@ export enum AuditAction {
   /** Never emitted: transfers are recorded as transfer-request-* entries. */
   TICKET_TRANSFERRED = 'ticket-transferred',
   TICKET_DELETED = 'ticket-deleted',
+  /** An agent changed which emails the customer side of a ticket gets, with before and after. */
+  TICKET_CUSTOMER_NOTICES_CHANGED = 'ticket-customer-notices-changed',
 
   // Transfer requests
   TRANSFER_REQUEST_CREATED = 'transfer-request-created',
@@ -32,6 +34,7 @@ export enum AuditAction {
   WORKSPACE_PURGED = 'workspace-purged',
   WORKSPACE_PALETTE_UPDATED = 'workspace-palette-updated',
   WORKSPACE_DEFAULT_LANGUAGE_UPDATED = 'workspace-default-language-updated',
+  WORKSPACE_DEFAULT_LANGUAGE_APPLIED = 'workspace-default-language-applied',
   WORKSPACE_SLA_UPDATED = 'workspace-sla-updated',
   /** No longer emitted: older entries were written after an import finished. See WORKSPACE_IMPORT_COMPLETED. */
   WORKSPACE_IMPORT_STARTED = 'workspace-import-started',
@@ -57,6 +60,14 @@ export enum AuditAction {
   /** It points to the installation again after failing. */
   WORKSPACE_CUSTOM_DOMAIN_RECOVERED = 'workspace-custom-domain-recovered',
   WORKSPACE_BRANDING_UPDATED = 'workspace-branding-updated',
+  WORKSPACE_TICKET_OPEN_MODE_UPDATED = 'workspace-ticket-open-mode-updated',
+  WORKSPACE_REOPEN_WINDOW_UPDATED = 'workspace-reopen-window-updated',
+  WORKSPACE_MEMBER_SUSPENDED = 'workspace-member-suspended',
+  WORKSPACE_MEMBER_UNSUSPENDED = 'workspace-member-unsuspended',
+  /** The kinds of customer email the workspace stops for a contact changed. */
+  WORKSPACE_MEMBER_CUSTOMER_EMAILS_CHANGED = 'workspace-member-customer-emails-changed',
+  /** The team's notes about a member changed (the text is not logged). */
+  WORKSPACE_MEMBER_NOTES_CHANGED = 'workspace-member-notes-changed',
   WORKSPACE_LOGO_UPDATED = 'workspace-logo-updated',
   WORKSPACE_LOGO_REMOVED = 'workspace-logo-removed',
   WORKSPACE_ANALYTICS_UPDATED = 'workspace-analytics-updated',
@@ -65,6 +76,8 @@ export enum AuditAction {
   /** Every existing ticket was given a reference in the current format; the old ones stop working. */
   WORKSPACE_TICKET_REFERENCES_CONVERTED = 'workspace-ticket-references-converted',
   SYSTEM_BRANDING_UPDATED = 'system-branding-updated',
+  SYSTEM_LANGUAGE_UPDATED = 'system-language-updated',
+  SYSTEM_INTERFACE_UPDATED = 'system-interface-updated',
   /** The installation's logo or icon; an SVG is accepted, so a change is worth knowing about. */
   SYSTEM_LOGO_UPDATED = 'system-logo-updated',
   SYSTEM_LOGO_REMOVED = 'system-logo-removed',
@@ -88,11 +101,21 @@ export enum AuditAction {
   USER_CREATED = 'user-created',
   USER_ACTIVATED = 'user-activated',
   USER_DEACTIVATED = 'user-deactivated',
+  /** The installation stopped (or resumed) emailing a person. */
+  USER_EMAILS_CHANGED = 'user-emails-changed',
   USER_ADMIN_TOGGLED = 'user-admin-toggled',
   USER_SIGNED_UP = 'user-signed-up',
   USER_NAME_UPDATED = 'user-name-updated',
   USER_LANGUAGE_CHANGED = 'user-language-changed',
   USER_THEME_CHANGED = 'user-theme-changed',
+  USER_TICKET_OPEN_MODE_CHANGED = 'user-ticket-open-mode-changed',
+  /** A workspace admin or a system admin changed someone else's preferences. */
+  USER_PREFERENCES_CHANGED_BY_ADMIN = 'user-preferences-changed-by-admin',
+  USER_EMAIL_VERIFIED_BY_ADMIN = 'user-email-verified-by-admin',
+  /** An admin sent someone the link to set a new password (the admin never sees or sets it). */
+  USER_PASSWORD_RESET_SENT_BY_ADMIN = 'user-password-reset-sent-by-admin',
+  /** An admin signed someone out everywhere. */
+  USER_SESSIONS_REVOKED_BY_ADMIN = 'user-sessions-revoked-by-admin',
   USER_DATE_FORMAT_CHANGED = 'user-date-format-changed',
   USER_TIMEZONE_CHANGED = 'user-timezone-changed',
   USER_PASSWORD_CHANGED = 'user-password-changed',
@@ -125,6 +148,14 @@ export enum AuditAction {
   MAILBOX_CREATE_FAILED = 'mailbox-create-failed',
   MAILBOX_UPDATED = 'mailbox-updated',
   MAILBOX_DELETED = 'mailbox-deleted',
+  /** A customer email's wording was saved (the audit keeps the text before and after). */
+  EMAIL_TEMPLATE_UPDATED = 'email-template-updated',
+  /** A customer email went back to the app's text (the old text is kept here). */
+  EMAIL_TEMPLATE_RESET = 'email-template-reset',
+  EMAIL_TEMPLATE_TEST_SENT = 'email-template-test-sent',
+  EMAIL_FOOTER_UPDATED = 'email-footer-updated',
+  /** An address started or stopped using its own texts. */
+  MAILBOX_OWN_TEMPLATES_CHANGED = 'mailbox-own-templates-changed',
   MAILBOX_PAUSED = 'mailbox-paused',
   MAILBOX_RESUMED = 'mailbox-resumed',
   MAILBOX_POLL_TRIGGERED = 'mailbox-poll-triggered',
@@ -146,6 +177,8 @@ export enum AuditAction {
   EMAIL_RECEIVED = 'email-received',
   EMAIL_SENT = 'email-sent',
   EMAIL_SEND_FAILED = 'email-send-failed',
+  /** The email was sent, but its copy could not be saved in the mailbox's Sent folder. */
+  EMAIL_SENT_COPY_FAILED = 'email-sent-copy-failed',
   /** Never emitted: each message is recorded as email-received on its mailbox. */
   INBOUND_EMAIL_PROCESSED = 'inbound-email-processed',
 
@@ -179,6 +212,8 @@ export enum AuditAction {
   ORGANIZATION_MEMBER_REMOVED = 'organization-member-removed',
   /** A member moved to another organization (or out of one) from the member list. */
   MEMBER_ORGANIZATION_CHANGED = 'member-organization-changed',
+  /** A workspace stopped (or resumed) emailing a contact. */
+  MEMBER_EMAILS_CHANGED = 'member-emails-changed',
   ORGANIZATION_LOGO_UPDATED = 'organization-logo-updated',
   ORGANIZATION_LOGO_REMOVED = 'organization-logo-removed',
 
@@ -193,6 +228,14 @@ export enum AuditAction {
   TICKET_CATEGORY_CREATED = 'ticket-category-created',
   TICKET_CATEGORY_UPDATED = 'ticket-category-updated',
   TICKET_CATEGORY_DELETED = 'ticket-category-deleted',
+
+  // Ticket statuses (the workspace's own; a ticket changing status is TICKET_STATUS_CHANGED)
+  TICKET_STATUS_CREATED = 'ticket-status-created',
+  TICKET_STATUS_UPDATED = 'ticket-status-updated',
+  TICKET_STATUSES_REORDERED = 'ticket-statuses-reordered',
+  TICKET_STATUS_DEACTIVATED = 'ticket-status-deactivated',
+  TICKET_STATUS_ACTIVATED = 'ticket-status-activated',
+  TICKET_STATUS_DELETED = 'ticket-status-deleted',
 
   // Email rules
   EMAIL_RULE_CREATED = 'email-rule-created',
@@ -257,6 +300,8 @@ export enum AuditAction {
 
   // Notifications
   NOTIFICATION_PREFERENCES_UPDATED = 'notification-preferences-updated',
+  /** A workspace admin or a system admin changed someone else's notification choices. */
+  NOTIFICATION_PREFERENCES_CHANGED_BY_ADMIN = 'notification-preferences-changed-by-admin',
 
   // CSAT
   CSAT_RATING_SUBMITTED = 'csat-rating-submitted',

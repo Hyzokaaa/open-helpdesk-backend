@@ -1,13 +1,13 @@
 import { Command } from '../../../shared/domain/command';
 import { CreateEmailRule } from '../../domain/services/email-rule-create';
-import { RuleCondition, RuleAction } from '../../domain/entities/email-rule';
 
 interface Props {
   workspaceId: string;
   name: string;
   mailboxIds: string[];
-  conditions: RuleCondition[];
-  actions: RuleAction[];
+  conditions: unknown;
+  actions: unknown;
+  stopProcessing?: boolean;
 }
 
 export interface CreateEmailRuleResponse {

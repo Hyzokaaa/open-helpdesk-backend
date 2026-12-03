@@ -11,6 +11,13 @@ import { TicketSlaBreachedEvent } from '../../../../email/domain/events';
 
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 
+/**
+ * The clock is running (the ticket is not waiting, which stops it) and the deadline has passed:
+ * created + target hours + the time it was stopped before. $3 is the hours, $4 now.
+ */
+const SLA_RUNNING_AND_PAST = `AND "slaPausedAt" IS NULL
+                 AND "createdAt" + ($3 || ' hours')::interval + "slaPausedSeconds" * interval '1 second' < $4`;
+
 @Injectable()
 export class SlaBreachCheckerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SlaBreachCheckerService.name);
@@ -66,7 +73,7 @@ export class SlaBreachCheckerService implements OnModuleInit, OnModuleDestroy {
                  AND "firstResponseBreached" = false
                  AND status NOT IN ('resolved', 'discarded')
                  AND "deletedAt" IS NULL
-                 AND "createdAt" + ($3 || ' hours')::interval < $4
+                 ${SLA_RUNNING_AND_PAST}
                RETURNING id`,
               [ws.id, priority, String(hours), now],
             );
@@ -92,7 +99,7 @@ export class SlaBreachCheckerService implements OnModuleInit, OnModuleDestroy {
                  AND "resolutionBreached" = false
                  AND status NOT IN ('resolved', 'discarded')
                  AND "deletedAt" IS NULL
-                 AND "createdAt" + ($3 || ' hours')::interval < $4
+                 ${SLA_RUNNING_AND_PAST}
                RETURNING id`,
               [ws.id, priority, String(hours), now],
             );

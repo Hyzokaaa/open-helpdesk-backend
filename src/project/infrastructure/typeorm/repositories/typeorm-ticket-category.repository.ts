@@ -5,6 +5,7 @@ import { TicketCategory } from '../../../domain/entities/ticket-category';
 import { TicketCategoryRepository } from '../../../domain/repositories/ticket-category.repository';
 import { TicketCategoryModel } from '../models/ticket-category.model';
 import { ProjectCategoryModel } from '../models/project-category.model';
+import { cleanTranslations } from '../../../../shared/domain/localized-name';
 
 @Injectable()
 export class TypeOrmTicketCategoryRepository implements TicketCategoryRepository {
@@ -77,6 +78,8 @@ export class TypeOrmTicketCategoryRepository implements TicketCategoryRepository
     return new TicketCategory({
       id: model.id,
       name: model.name,
+      nameLanguage: model.nameLanguage,
+      translations: cleanTranslations(model.translations, 255),
       slug: model.slug,
       color: model.color,
       workspaceId: model.workspaceId,
@@ -87,6 +90,8 @@ export class TypeOrmTicketCategoryRepository implements TicketCategoryRepository
     const model = new TicketCategoryModel();
     model.id = category.getId();
     model.name = category.name;
+    model.nameLanguage = category.nameLanguage;
+    model.translations = category.translations;
     model.slug = category.slug;
     model.color = category.color;
     model.workspaceId = category.workspaceId;

@@ -8,7 +8,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { WorkspaceModel } from '../../../../workspace/infrastructure/typeorm/models/workspace.model';
-import { RuleCondition, RuleAction } from '../../../domain/entities/email-rule';
+import { RuleConditionSet, RuleAction } from '../../../domain/entities/email-rule';
 
 @Entity('email_rules')
 @Index('IDX_email_rules_workspace', ['workspaceId'])
@@ -31,11 +31,14 @@ export class EmailRuleModel {
   @Column({ default: true })
   isActive!: boolean;
 
+  @Column({ default: false })
+  stopProcessing!: boolean;
+
   @Column({ type: 'jsonb', default: [] })
   mailboxIds!: string[];
 
   @Column({ type: 'jsonb', default: [] })
-  conditions!: RuleCondition[];
+  conditions!: RuleConditionSet[];
 
   @Column({ type: 'jsonb', default: [] })
   actions!: RuleAction[];

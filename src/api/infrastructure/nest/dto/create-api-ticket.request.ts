@@ -52,7 +52,7 @@ export class CreateApiTicketRequest {
   customFields?: Record<string, unknown>;
 
   @ApiPropertyOptional({
-    description: 'Email of the customer the ticket is opened for. They become its reporter: their account and their membership of the workspace (as a customer) are created when missing, they get the confirmation email with their link to the ticket in the portal, and the key creator is recorded as who registered it. Needs the key creator to have the permission to open tickets on behalf of others. Without it, the key creator is the reporter.',
+    description: 'Email of the customer the ticket is opened for. They become its reporter: their account (in the default language of the workspace, when one was picked) and their membership of the workspace (as a customer) are created when missing, they get the confirmation email with their link to the ticket in the portal, and the key creator is recorded as who registered it. Needs the key creator to have the permission to open tickets on behalf of others. Without it, the key creator is the reporter.',
     format: 'email',
     example: 'customer@example.com',
   })

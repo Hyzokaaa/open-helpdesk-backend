@@ -2,6 +2,7 @@ import { PaginatedResult } from '../../../shared/domain/paginated-result';
 import { Ticket } from '../entities/ticket';
 import { TicketPriority } from '../enums/ticket-priority.enum';
 import { TicketStatus } from '../enums/ticket-status.enum';
+import { CustomerNotices } from '../customer-notices';
 
 export interface TicketFilters {
   search?: string;
@@ -14,6 +15,8 @@ export interface TicketFilters {
   referenceCandidates?: string[];
   /** Tickets in any of these statuses. */
   statuses?: TicketStatus[];
+  /** Tickets in any of these workspace statuses. */
+  statusIds?: string[];
   excludeStatus?: string;
   priorities?: TicketPriority[];
   /** Tickets with any of these tags. */
@@ -49,4 +52,12 @@ export interface TicketRepository {
   countByWorkspaceIdSince(workspaceId: string, since: Date): Promise<number>;
   /** The ticket of a workspace with this reference as stored (TK-000042), or null. */
   findByReference(workspaceId: string, reference: string): Promise<Ticket | null>;
+  /**
+   * Gives every open ticket (status behaviour not in CLOSED_STATUSES, not deleted) that came in
+   * through this mailbox of this workspace these customer notices, in one statement. Returns how
+   * many tickets it changed. Closed tickets are never touched.
+   */
+  setCustomerNoticesOfOpenByMailbox(workspaceId: string, mailboxId: string, notices: CustomerNotices): Promise<number>;
+  /** How many open tickets (same meaning as above) each mailbox of the workspace has; mailboxes with none are left out. */
+  countOpenByMailbox(workspaceId: string): Promise<Map<string, number>>;
 }

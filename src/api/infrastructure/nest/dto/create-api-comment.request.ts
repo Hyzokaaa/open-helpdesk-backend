@@ -1,5 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateApiCommentRequest {
   @ApiProperty({
@@ -9,4 +9,12 @@ export class CreateApiCommentRequest {
   @IsString()
   @IsNotEmpty()
   content!: string;
+
+  @ApiPropertyOptional({
+    example: '01JABCDEF0123456789ABCDEFG',
+    description: 'Sends it as one of the workspace\'s statuses (see `GET /ticket-statuses`): the ticket moves to it once the comment is in, as `PATCH /tickets/{id}` with `statusId` would. The change is checked first: when it is refused (400, or 403 for a key creator who may not move this ticket), the comment is not added either. Sending the status the ticket already has changes nothing.',
+  })
+  @IsString()
+  @IsOptional()
+  statusId?: string;
 }

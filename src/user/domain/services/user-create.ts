@@ -1,4 +1,6 @@
 import { ConflictError } from '../../../shared/domain/errors';
+import { newUserLanguage } from '../new-user-language';
+import { SystemLanguageSettingsRepository } from '../repositories/system-language-settings.repository';
 import { IdGenerator } from '../../../shared/domain/id-generator';
 import { PasswordHasher } from '../../../shared/domain/password-hasher';
 import { User } from '../entities/user';
@@ -15,6 +17,8 @@ interface CreateUserProps {
   lastName: string;
   isSystemAdmin?: boolean;
   isEmailVerified?: boolean;
+  /** The language picked where the account was made (the page, or the workspace it was created in); else the installation's */
+  language?: string | null;
   autoCreated?: boolean;
   /** How the account came to exist; an auto-created account is a ticket's reporter unless told otherwise */
   signupMethod?: UserSignupMethod;
@@ -27,6 +31,8 @@ export class CreateUser {
     private readonly idGenerator: IdGenerator,
     private readonly repository: UserRepository,
     private readonly passwordHasher: PasswordHasher,
+    /** The installation's default language, for accounts made without one of their own */
+    private readonly languageSettings?: SystemLanguageSettingsRepository,
   ) {}
 
   async execute(props: CreateUserProps): Promise<User> {
@@ -47,7 +53,7 @@ export class CreateUser {
       isActive: true,
       isSystemAdmin: props.isSystemAdmin ?? false,
       isEmailVerified: props.isEmailVerified ?? true,
-      language: 'en',
+      language: await newUserLanguage(props.language, this.languageSettings),
       theme: 'system',
       autoCreated: props.autoCreated ?? false,
       signupMethod: props.signupMethod ?? (props.autoCreated ? UserSignupMethod.REPORTER : null),
@@ -57,4 +63,5 @@ export class CreateUser {
     await this.repository.create(user);
     return user;
   }
+
 }

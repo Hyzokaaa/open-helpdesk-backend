@@ -18,6 +18,10 @@ import { EnsureWorkspacePermission } from '../../../workspace/domain/services/wo
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
 import { ClaimStagedAttachments } from '../../../attachment/domain/services/attachment-claim-staged';
 import { commentPreview } from '../../domain/comment-preview';
+import { ensureOpenForReply } from '../../../ticket/domain/ticket-closed-reply';
+import { DomainError } from '../../../shared/domain/errors';
+import { RecordTicketReplyCommand } from '../../../ticket/application/commands/record-ticket-reply.command';
+import { ChangeStatusResponse, ChangeTicketStatusCommand, ChangeTicketStatusProps } from '../../../ticket/application/commands/change-ticket-status.command';
 
 interface Props {
   content: string;
@@ -29,6 +33,8 @@ interface Props {
   apiKeyId?: string;
   /** Files uploaded beforehand (POST /uploads) that belong to this comment. */
   uploadTokens?: string[];
+  /** Sent as this status: the ticket moves to it once the comment is in. Left out, it stays as it is. */
+  statusId?: string;
 }
 
 /** What a comment needs to take files uploaded beforehand. */
@@ -42,6 +48,10 @@ export interface CreateCommentResponse {
   content: string;
   ticketId: string;
   authorId: string;
+  /** The status change it was sent with. */
+  status?: ChangeStatusResponse;
+  /** Why the status did not change, when it was refused after the comment went in (somebody moved it meanwhile). */
+  statusError?: string;
 }
 
 export class CreateCommentCommand implements Command<Props, CreateCommentResponse> {
@@ -55,6 +65,10 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
     private readonly createAuditLog: CreateAuditLogEntry,
     private readonly followTicket?: FollowTicket,
     private readonly attachments?: CommentAttachments,
+    /** Moves the ticket when the comment is sent as a status; left out, no comment can be. */
+    private readonly sendAs?: ChangeTicketStatusCommand,
+    /** Records the team's first response, and takes a ticket waiting on the customer back to work when they answer. */
+    private readonly recordReply?: RecordTicketReplyCommand,
   ) {}
 
   async execute(props: Props): Promise<CreateCommentResponse> {
@@ -69,6 +83,8 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
     });
     const ticket = await this.ticketRepository.findById(props.ticketId);
     if (!ticket) throw new EntityNotFoundError('Ticket not found');
+    // From the app and the API alike: a closed ticket is reopened before anyone writes on it
+    ensureOpenForReply(ticket);
 
     const uploadTokens = props.uploadTokens ?? [];
     if (uploadTokens.length > 0) {
@@ -80,6 +96,25 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
         permission: PERMISSIONS.ATTACHMENT_UPLOAD,
         isSystemAdmin: props.isSystemAdmin,
       });
+    }
+
+    // Sent as a status: checked before the comment exists, so a refused status leaves no comment
+    // behind. Its own status is no change at all.
+    const statusChange: ChangeTicketStatusProps | null = props.statusId && props.statusId !== ticket.statusId
+      ? {
+        ticketId: props.ticketId,
+        statusId: props.statusId,
+        workspaceId: workspace.getId(),
+        workspaceName: workspace.name,
+        workspaceSlug: workspace.slug,
+        userId: props.authorId,
+        isSystemAdmin: props.isSystemAdmin,
+        apiKeyId: props.apiKeyId,
+      }
+      : null;
+    if (statusChange) {
+      if (!this.sendAs) throw new Error('This comment cannot change the status');
+      await this.sendAs.check(statusChange);
     }
 
     const extractMentions = new ExtractMentions();
@@ -110,10 +145,13 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
 
     const author = await this.userRepository.findById(props.authorId);
 
-    if (ticket.firstResponseAt === null && props.authorId !== ticket.reporterId) {
-      ticket.firstResponseAt = new Date();
-      await this.ticketRepository.update(ticket);
-    }
+    await this.recordReply?.execute({
+      ticketId: props.ticketId,
+      authorId: props.authorId,
+      workspaceName: workspace.name,
+      workspaceSlug: workspace.slug,
+      source,
+    });
 
     if (author) {
 
@@ -153,11 +191,26 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
       metadata: { ...(props.apiKeyId ? { apiKeyId: props.apiKeyId } : {}), ticketName: ticket.name, commentId: comment.getId(), content: commentPreview(props.content), ...(uploadTokens.length > 0 ? { attachmentsClaimed: uploadTokens.length } : {}) },
     });
 
+    // The reply goes first and the status after it, as somebody doing both by hand would
+    let status: ChangeStatusResponse | undefined;
+    let statusError: string | undefined;
+    if (statusChange && this.sendAs) {
+      try {
+        status = await this.sendAs.execute(statusChange);
+      } catch (error) {
+        // Checked above, so only a change made meanwhile gets here: the comment stays, and says so
+        if (!(error instanceof DomainError)) throw error;
+        statusError = error.message;
+      }
+    }
+
     return {
       id: comment.getId(),
       content: comment.content,
       ticketId: comment.ticketId,
       authorId: comment.authorId,
+      ...(status && { status }),
+      ...(statusError && { statusError }),
     };
   }
 }

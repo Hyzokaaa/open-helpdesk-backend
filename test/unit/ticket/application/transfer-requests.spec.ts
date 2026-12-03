@@ -110,7 +110,7 @@ describe('Transfer requests', () => {
   });
 
   describe('respond', () => {
-    const accept = () => new AcceptTransferRequestCommand(new AcceptTransferRequest(requests, w.tickets), w.ensurePermission(), events, w.auditLog());
+    const accept = () => new AcceptTransferRequestCommand(new AcceptTransferRequest(requests, w.tickets, w.statuses()), w.ensurePermission(), events, w.auditLog());
     const reject = () => new RejectTransferRequestCommand(new RejectTransferRequest(requests, w.tickets), w.ensurePermission(), w.tickets, events, w.auditLog());
     const cancel = () => new CancelTransferRequestCommand(new CancelTransferRequest(requests, w.tickets), w.ensurePermission(), w.tickets, events, w.auditLog());
 

@@ -19,6 +19,7 @@ import { DepartmentModule } from "./department/department.module";
 import { OrganizationModule } from "./organization/organization.module";
 import { ProjectModule } from "./project/project.module";
 import { TicketModule } from "./ticket/ticket.module";
+import { TicketStatusSettingsModule } from "./ticket-status/ticket-status-settings.module";
 import { CommentModule } from "./comment/comment.module";
 import { AttachmentModule } from "./attachment/attachment.module";
 import { NotificationModule } from "./notification/notification.module";
@@ -46,9 +47,8 @@ import { AuditLogController } from "./audit-log/infrastructure/nest/controllers/
 import { AdminAuditLogController } from "./audit-log/infrastructure/nest/controllers/admin-audit-log.controller";
 import { AuditRetentionController } from "./audit-log/infrastructure/nest/controllers/audit-retention.controller";
 import { WidgetController } from "./shared/infrastructure/nest/controllers/widget.controller";
-import { SystemMailboxController } from "./mailbox/infrastructure/nest/controllers/system-mailbox.controller";
 @Module({
-  controllers: [HealthController, ChangelogController, AuditLogController, AdminAuditLogController, AuditRetentionController, WidgetController, SystemMailboxController],
+  controllers: [HealthController, ChangelogController, AuditLogController, AdminAuditLogController, AuditRetentionController, WidgetController],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
@@ -88,6 +88,7 @@ import { SystemMailboxController } from "./mailbox/infrastructure/nest/controlle
     OrganizationModule,
     ProjectModule,
     TicketModule,
+    TicketStatusSettingsModule,
     CommentModule,
     AttachmentModule,
     NotificationModule,

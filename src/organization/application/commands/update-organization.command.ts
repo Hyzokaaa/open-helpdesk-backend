@@ -9,6 +9,7 @@ interface Props {
   description?: string | null;
   notes?: string | null;
   domains?: string[];
+  reference?: string | null;
   workspaceId: string;
   userId: string;
   isSystemAdmin: boolean;
@@ -19,6 +20,7 @@ export interface UpdateOrganizationResponse {
   name: string;
   description: string | null;
   domains: string[];
+  reference: string | null;
 }
 
 export class UpdateOrganizationCommand implements Command<Props, UpdateOrganizationResponse> {
@@ -42,8 +44,9 @@ export class UpdateOrganizationCommand implements Command<Props, UpdateOrganizat
       description: props.description,
       notes: props.notes,
       domains: props.domains,
+      reference: props.reference,
     });
 
-    return { id: org.getId(), name: org.name, description: org.description, domains: org.domains };
+    return { id: org.getId(), name: org.name, description: org.description, domains: org.domains, reference: org.reference };
   }
 }

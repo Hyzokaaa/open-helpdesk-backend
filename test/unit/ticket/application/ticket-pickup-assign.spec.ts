@@ -23,7 +23,7 @@ describe('Picking up and assigning tickets', () => {
   });
 
   describe('pickup', () => {
-    const pickup = () => new PickupTicketCommand(new PickupTicket(w.tickets), w.ensurePermission(), w.auditLog());
+    const pickup = () => new PickupTicketCommand(new PickupTicket(w.tickets, w.statuses()), w.ensurePermission(), w.auditLog());
 
     it('an agent of workspace B cannot pick up an open ticket of workspace A', async () => {
       await expect(pickup().execute({ ticketId: 'ticket-a', workspaceId: WS_B, userId: 'agent-b', isSystemAdmin: false }))
@@ -40,13 +40,14 @@ describe('Picking up and assigning tickets', () => {
 
     it('an agent of the workspace picks up its open ticket, and it is audited there', async () => {
       const result = await pickup().execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'agent-a', isSystemAdmin: false });
-      expect(result).toEqual({ id: 'ticket-a', status: TicketStatus.PENDING, assigneeId: 'agent-a' });
+      const pending = await w.ticketStatuses.findDefault(WS_A, TicketStatus.PENDING);
+      expect(result).toEqual({ id: 'ticket-a', status: TicketStatus.PENDING, statusId: pending!.getId(), assigneeId: 'agent-a' });
       expect(w.audit.entries[0].workspaceId).toBe(WS_A);
     });
 
     it('tells people about the pickup as a status change and an assignment made by the agent to themselves', async () => {
       const events = new FakeEventPublisher();
-      await new PickupTicketCommand(new PickupTicket(w.tickets), w.ensurePermission(), w.auditLog(), events)
+      await new PickupTicketCommand(new PickupTicket(w.tickets, w.statuses()), w.ensurePermission(), w.auditLog(), events)
         .execute({ ticketId: 'ticket-a', workspaceId: WS_A, workspaceName: 'A', workspaceSlug: 'a', userId: 'agent-a', isSystemAdmin: false });
       expect(events.events.map((e) => e.event)).toEqual(['ticket.statusChanged', 'ticket.assigned']);
       expect(events.events[0].data).toMatchObject({ oldStatus: TicketStatus.OPEN, newStatus: TicketStatus.PENDING, changedById: 'agent-a', assigneeChange: { newAssigneeId: 'agent-a' } });
@@ -58,7 +59,7 @@ describe('Picking up and assigning tickets', () => {
     let events: FakeEventPublisher;
     beforeEach(() => { events = new FakeEventPublisher(); });
     const assign = () => new AssignTicketCommand(
-      new AssignTicket(w.tickets), w.tickets, w.ensurePermission(), events, w.auditLog(), new EnsureTicketAssignee(w.members),
+      new AssignTicket(w.tickets, w.statuses()), w.tickets, w.ensurePermission(), events, w.auditLog(), new EnsureTicketAssignee(w.members),
     );
     const statusEntries = () => w.audit.entries.filter((e) => e.action === AuditAction.TICKET_STATUS_CHANGED).map((e) => e.metadata);
     const props = (assigneeId: string | null) => ({

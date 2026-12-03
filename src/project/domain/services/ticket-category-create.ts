@@ -7,6 +7,8 @@ interface CreateTicketCategoryProps {
   slug: string;
   color?: string;
   workspaceId: string;
+  /** The workspace's language, the one an admin writes in: the name reads the same in every language. */
+  nameLanguage?: string | null;
 }
 
 export class CreateTicketCategory {
@@ -19,6 +21,8 @@ export class CreateTicketCategory {
     const category = new TicketCategory({
       id: this.idGenerator.create(),
       name: props.name,
+      nameLanguage: props.nameLanguage ?? null,
+      translations: {},
       slug: props.slug,
       color: props.color ?? 'blue',
       workspaceId: props.workspaceId,

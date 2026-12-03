@@ -54,8 +54,6 @@ export class TypeOrmNotificationPreferenceRepository
       inAppTicketUnassigned: model.inAppTicketUnassigned,
       inAppCommentCreated: model.inAppCommentCreated,
       inAppTransferRequest: model.inAppTransferRequest,
-      emailUpgradeAvailable: model.emailUpgradeAvailable,
-      inAppUpgradeAvailable: model.inAppUpgradeAvailable,
       inAppInvitationExpired: model.inAppInvitationExpired,
       inAppUnattendedReply: model.inAppUnattendedReply,
       emailUnattendedReply: model.emailUnattendedReply,
@@ -94,8 +92,6 @@ export class TypeOrmNotificationPreferenceRepository
     model.inAppTicketUnassigned = pref.inAppTicketUnassigned;
     model.inAppCommentCreated = pref.inAppCommentCreated;
     model.inAppTransferRequest = pref.inAppTransferRequest;
-    model.emailUpgradeAvailable = pref.emailUpgradeAvailable;
-    model.inAppUpgradeAvailable = pref.inAppUpgradeAvailable;
     model.inAppInvitationExpired = pref.inAppInvitationExpired;
     model.inAppUnattendedReply = pref.inAppUnattendedReply;
     model.emailUnattendedReply = pref.emailUnattendedReply;

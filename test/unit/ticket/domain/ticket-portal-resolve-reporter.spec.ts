@@ -59,6 +59,16 @@ describe('ResolvePortalReporter', () => {
     expect(victim!.firstName).toBe('Real');
   });
 
+  it('makes a new account in the language it is given, English when none or an unknown one', async () => {
+    const british = await service.execute({ workspaceId: 'ws-1', email: 'gb@customer.com', name: 'GB', language: 'en-GB' });
+    const none = await service.execute({ workspaceId: 'ws-1', email: 'none@customer.com', name: 'None' });
+    const unknown = await service.execute({ workspaceId: 'ws-1', email: 'fr@customer.com', name: 'FR', language: 'fr' });
+
+    expect(british.user.language).toBe('en-GB');
+    expect(none.user.language).toBe('en');
+    expect(unknown.user.language).toBe('en');
+  });
+
   it('still creates a new address as an unverified USER member and shows them their link', async () => {
     const reporter = await service.execute({ workspaceId: 'ws-1', email: 'new@customer.com', name: 'New <i>Customer</i>' });
 

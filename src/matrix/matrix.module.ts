@@ -24,6 +24,8 @@ import { TypeOrmMatrixRoomCreationRepository } from './infrastructure/typeorm/re
 import { HttpMatrixClient } from './infrastructure/http/http-matrix-client';
 import { MatrixNoticeService } from './infrastructure/nest/services/matrix-notice.service';
 import { MatrixDirectNoticeService } from './infrastructure/nest/services/matrix-direct-notice.service';
+import { MatrixAvatarFetcher } from './infrastructure/nest/services/matrix-avatar-fetcher';
+import { MATRIX_AVATAR_FETCHER } from '../user/domain/avatar-fetcher';
 import { SystemMatrixController } from './infrastructure/nest/controllers/system-matrix.controller';
 import { WorkspaceMatrixController } from './infrastructure/nest/controllers/workspace-matrix.controller';
 import { UserMatrixController } from './infrastructure/nest/controllers/user-matrix.controller';
@@ -52,6 +54,9 @@ import { UserMatrixController } from './infrastructure/nest/controllers/user-mat
     HttpMatrixClient,
     MatrixNoticeService,
     MatrixDirectNoticeService,
+    MatrixAvatarFetcher,
+    // The user module looks it up with ModuleRef: it cannot import this module, which imports it
+    { provide: MATRIX_AVATAR_FETCHER, useExisting: MatrixAvatarFetcher },
   ],
   exports: [TypeOrmMatrixBotRepository, TypeOrmMatrixRoomRepository],
 })

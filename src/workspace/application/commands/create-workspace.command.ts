@@ -7,8 +7,8 @@ import { CreateAuditLogEntry } from '../../../audit-log/domain/services/audit-lo
 import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
-import { CreateMailbox } from '../../../mailbox/domain/services/mailbox-create';
 import { SeedDefaultCategories } from '../../../project/domain/services/ticket-category-seed';
+import { SeedDefaultTicketStatuses } from '../../../ticket-status/domain/services/ticket-status-seed';
 
 interface Props {
   name: string;
@@ -16,16 +16,16 @@ interface Props {
   creatorUserId: string;
   creatorIsSystemAdmin: boolean;
   accountId?: string;
-  supportEmailDomain?: string;
-  /** The creator's language, which emails to people without an account yet start from */
+  /** The language picked while creating it, else the creator's, which emails to people without an account yet start from */
   defaultLanguage?: string | null;
+  /** Whether defaultLanguage was picked rather than taken from the creator */
+  defaultLanguageChosen?: boolean;
 }
 
 export interface CreateWorkspaceResponse {
   id: string;
   name: string;
   slug: string;
-  supportEmail: string | null;
 }
 
 export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceResponse> {
@@ -35,7 +35,7 @@ export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceRes
     private readonly addMember: AddWorkspaceMember,
     private readonly createAuditLog: CreateAuditLogEntry,
     private readonly seedCategories?: SeedDefaultCategories,
-    private readonly createMailbox?: CreateMailbox,
+    private readonly seedTicketStatuses?: SeedDefaultTicketStatuses,
   ) {}
 
   async execute(props: Props): Promise<CreateWorkspaceResponse> {
@@ -46,6 +46,7 @@ export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceRes
       description: props.description,
       accountId: props.accountId,
       defaultLanguage: props.defaultLanguage,
+      defaultLanguageChosen: props.defaultLanguageChosen,
     });
 
     await this.addMember.execute({
@@ -55,17 +56,11 @@ export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceRes
     });
 
     if (this.seedCategories) {
-      await this.seedCategories.execute(workspace.getId());
+      await this.seedCategories.execute(workspace.getId(), workspace.defaultLanguage);
     }
 
-    let supportEmail: string | null = null;
-    if (this.createMailbox && props.supportEmailDomain) {
-      const mailbox = await this.createMailbox.execute({
-        workspaceSlug: workspace.slug,
-        workspaceId: workspace.getId(),
-        emailDomain: props.supportEmailDomain,
-      });
-      supportEmail = mailbox.address;
+    if (this.seedTicketStatuses) {
+      await this.seedTicketStatuses.execute(workspace.getId());
     }
 
     await this.createAuditLog.execute({
@@ -80,6 +75,6 @@ export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceRes
       source: 'ui',
     });
 
-    return { id: workspace.getId(), name: workspace.name, slug: workspace.slug, supportEmail };
+    return { id: workspace.getId(), name: workspace.name, slug: workspace.slug };
   }
 }

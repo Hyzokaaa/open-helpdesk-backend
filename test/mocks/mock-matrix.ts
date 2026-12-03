@@ -173,6 +173,10 @@ export class FakeMatrixClient implements MatrixClient {
   readonly loggedOut: string[] = [];
   readonly logins: Array<{ homeserverUrl: string; user: string; password: string }> = [];
   wellKnown: Record<string, string> = {};
+  /** server name → https://host its .well-known/matrix/server delegates federation to */
+  federation: Record<string, string> = {};
+  /** Addresses where a homeserver answers. */
+  homeservers = new Set<string>();
   /** token → user ID */
   tokens: Record<string, string> = {};
   /** user ID → password */
@@ -185,6 +189,14 @@ export class FakeMatrixClient implements MatrixClient {
 
   async discoverHomeserver(serverName: string): Promise<string | null> {
     return this.wellKnown[serverName] ?? null;
+  }
+
+  async discoverFederationHost(serverName: string): Promise<string | null> {
+    return this.federation[serverName] ?? null;
+  }
+
+  async isHomeserver(homeserverUrl: string): Promise<boolean> {
+    return this.homeservers.has(homeserverUrl);
   }
 
   async login(homeserverUrl: string, user: string, password: string): Promise<MatrixLogin> {
@@ -332,6 +344,26 @@ export class FakeMatrixClient implements MatrixClient {
     if (failure) throw failure;
     this.uploads.push({ fileName, mimeType, bytes });
     return `mxc://example.org/${this.uploads.length}`;
+  }
+
+  /** user ID → the mxc:// URI of their profile picture */
+  avatars: Record<string, string> = {};
+  /** mxc:// URI → its bytes in the media store */
+  media: Record<string, Buffer> = {};
+  /** Profile lookups and downloads, with the token they used. */
+  readonly mediaCalls: Array<{ kind: 'profile' | 'download'; target: string; token: string }> = [];
+
+  async profileAvatarUrl(_homeserverUrl: string, token: string, userId: string): Promise<string | null> {
+    this.mediaCalls.push({ kind: 'profile', target: userId, token });
+    return this.avatars[userId] ?? null;
+  }
+
+  async downloadMedia(_homeserverUrl: string, token: string, mxcUri: string, maxBytes: number): Promise<Buffer> {
+    this.mediaCalls.push({ kind: 'download', target: mxcUri, token });
+    const bytes = this.media[mxcUri];
+    if (!bytes) throw new MatrixApiError(404, 'M_NOT_FOUND', 'Not found');
+    if (bytes.length > maxBytes) throw new MatrixApiError(0, null, 'too large');
+    return bytes;
   }
 }
 

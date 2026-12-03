@@ -15,6 +15,8 @@ import { AuditAction } from '../../../../audit-log/domain/enums/audit-action.enu
 import { AuditCategory } from '../../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../../audit-log/domain/enums/audit-level.enum';
 import { ImapPollingService } from '../../imap/imap-polling.service';
+import { ResumeMailboxRequest } from '../../../../mailbox/infrastructure/nest/dto/update-mailbox.request';
+import { parseReadFrom } from '../../../../mailbox/domain/mailbox-read-from';
 
 @Controller('workspaces/:slug/mailboxes')
 export class MailboxImportController {
@@ -62,7 +64,8 @@ export class MailboxImportController {
   ) {
     const mailbox = await this.resolveMailbox(slug, mailboxId, user);
     const since = mailbox.lastSyncAt ?? null;
-    const result = await this.imapPollingService.importMailbox(mailbox.getId(), since);
+    // Like any poll: never below its "read from" moment
+    const result = await this.imapPollingService.importMailbox(mailbox.getId(), since, true);
 
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
     await auditLog.execute({
@@ -88,7 +91,7 @@ export class MailboxImportController {
   ) {
     const mailbox = await this.resolveMailbox(slug, mailboxId, user);
     const service = new UpdateMailbox(this.mailboxRepository);
-    await service.execute({ id: mailbox.getId(), workspaceId: mailbox.workspaceId, isActive: false });
+    const paused = await service.execute({ id: mailbox.getId(), workspaceId: mailbox.workspaceId, isActive: false });
     await this.imapPollingService.refreshNow();
 
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
@@ -98,24 +101,33 @@ export class MailboxImportController {
       entityId: mailboxId,
       userId: user.userId,
       workspaceId: mailbox.workspaceId,
-      metadata: { address: mailbox.address },
+      metadata: { address: mailbox.address, pausedAt: paused.pausedAt?.toISOString() ?? null },
       category: AuditCategory.EMAIL,
       level: AuditLevel.INFO,
       source: 'ui',
     });
 
-    return { isActive: false };
+    return { isActive: false, pausedAt: paused.pausedAt };
   }
 
   @Post(':mailboxId/resume')
   async resume(
     @Param('slug') slug: string,
     @Param('mailboxId') mailboxId: string,
+    @Body() body: ResumeMailboxRequest,
     @CurrentUser() user: AuthUser,
   ) {
     const mailbox = await this.resolveMailbox(slug, mailboxId, user);
+    // From when it reads again: a moment, null for everything, absent to keep it; "since it was paused" is worked out by the domain
+    const readFrom = parseReadFrom(body?.readFrom);
     const service = new UpdateMailbox(this.mailboxRepository);
-    await service.execute({ id: mailbox.getId(), workspaceId: mailbox.workspaceId, isActive: true });
+    const resumed = await service.execute({
+      id: mailbox.getId(),
+      workspaceId: mailbox.workspaceId,
+      isActive: true,
+      readFrom,
+      readFromSincePaused: body?.sincePaused === true,
+    });
     await this.imapPollingService.refreshNow();
 
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
@@ -125,13 +137,18 @@ export class MailboxImportController {
       entityId: mailboxId,
       userId: user.userId,
       workspaceId: mailbox.workspaceId,
-      metadata: { address: mailbox.address },
+      metadata: {
+        address: mailbox.address,
+        pausedAt: mailbox.pausedAt?.toISOString() ?? null,
+        sincePaused: body?.sincePaused === true,
+        readFrom: { before: mailbox.readFrom?.toISOString() ?? null, after: resumed.readFrom?.toISOString() ?? null },
+      },
       category: AuditCategory.EMAIL,
       level: AuditLevel.INFO,
       source: 'ui',
     });
 
-    return { isActive: true };
+    return { isActive: true, readFrom: resumed.readFrom };
   }
 
   private async resolveMailbox(slug: string, mailboxId: string, user: AuthUser) {

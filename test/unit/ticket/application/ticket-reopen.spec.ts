@@ -13,6 +13,7 @@ import { CreateAuditLogEntry } from '../../../../src/audit-log/domain/services/a
 import { AuditAction } from '../../../../src/audit-log/domain/enums/audit-action.enum';
 import { AccessDeniedError, DomainValidationError } from '../../../../src/shared/domain/errors';
 import { MockTicketRepository } from '../../../mocks/mock-ticket.repository';
+import { fakeTicketStatusCatalog } from '../../../mocks/mock-workspace-ticket-status.repository';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
 import { MockAuditLogRepository } from '../../../mocks/mock-audit-log.repository';
 import { FakeEventPublisher } from '../../../mocks/fake-event-publisher';
@@ -29,14 +30,14 @@ describe('Reopening a ticket', () => {
   let events: FakeEventPublisher;
 
   const ticket = (overrides: Partial<ConstructorParameters<typeof Ticket>[0]> = {}) => new Ticket({
-    id: 't1', name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.RESOLVED,
+    id: 't1', name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.RESOLVED, statusId: 'status-seeded',
     categoryId: 'c', workspaceId: WS, reporterId: 'customer', assigneeId: 'carlos', resolvedAt: RESOLVED_AT,
     resolvedById: 'carlos', firstResolvedAt: RESOLVED_AT, createdAt: new Date('2026-09-17T10:00:00Z'), deletedAt: null,
     tagIds: [], customFields: {}, discardReason: null, ...overrides,
   });
   const member = (userId: string, role: WorkspaceRole) =>
     members.seed(new WorkspaceMember({ id: `m-${userId}`, workspaceId: WS, userId, role }));
-  const service = () => new ReopenTicket(tickets, members);
+  const service = () => new ReopenTicket(tickets, members, fakeTicketStatusCatalog());
   const command = () => new ReopenTicketCommand(service(), new EnsureWorkspacePermission(members), events, new CreateAuditLogEntry(new FakeIdGenerator('a'), audit));
   const base = { workspaceName: 'Support', workspaceSlug: 'support', workspaceId: WS, isSystemAdmin: false };
 
@@ -123,10 +124,10 @@ describe('Reopening a ticket', () => {
   it('lets the requester reopen a resolved ticket within 14 days, not a discarded one', async () => {
     await tickets.create(ticket());
     const now = new Date(RESOLVED_AT.getTime() + 13 * 24 * 3600 * 1000);
-    expect(requesterReopenUntil(ticket(), 'customer', now)).not.toBeNull();
-    expect(requesterReopenUntil(ticket(), 'carlos', now)).toBeNull();
+    expect(requesterReopenUntil(ticket(), 'customer', 14, now)).not.toBeNull();
+    expect(requesterReopenUntil(ticket(), 'carlos', 14, now)).toBeNull();
     const late = new Date(RESOLVED_AT.getTime() + 15 * 24 * 3600 * 1000);
-    expect(requesterReopenUntil(ticket(), 'customer', late)).toBeNull();
+    expect(requesterReopenUntil(ticket(), 'customer', 14, late)).toBeNull();
     await expect(service().execute({ ticketId: 't1', workspaceId: WS, userId: 'customer', byRequester: true, reason: TicketReopenReason.REQUESTER, note: 'still broken', now: late }))
       .rejects.toThrow(DomainValidationError);
     await expect(service().execute({ ticketId: 't1', workspaceId: WS, userId: 'agent2', byRequester: true, reason: TicketReopenReason.REQUESTER, note: 'still broken', now }))
@@ -175,7 +176,7 @@ describe('Reopening a ticket', () => {
 
   it('picking a ticket up as resolved records who resolved it', async () => {
     await tickets.create(ticket({ status: TicketStatus.OPEN, assigneeId: null, resolvedAt: null, resolvedById: null, firstResolvedAt: null }));
-    const t = await new PickupTicket(tickets).execute({ ticketId: 't1', workspaceId: WS, userId: 'carlos', status: TicketStatus.RESOLVED });
+    const { ticket: t } = await new PickupTicket(tickets, fakeTicketStatusCatalog()).execute({ ticketId: 't1', workspaceId: WS, userId: 'carlos', status: TicketStatus.RESOLVED });
     expect(t.resolvedById).toBe('carlos');
     expect(t.resolvedAt).toBeInstanceOf(Date);
     expect(t.firstResolvedAt).toEqual(t.resolvedAt);

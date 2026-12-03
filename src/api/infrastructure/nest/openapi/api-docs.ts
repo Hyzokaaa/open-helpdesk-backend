@@ -61,6 +61,7 @@ export function buildApiDocumentConfig(options: ApiDocsOptions): Omit<OpenAPIObj
     .addTag('Tickets', 'Read and manage the tickets of the key\'s workspace.')
     .addTag('Comments', 'Read and add ticket comments.')
     .addTag('Members', 'The members of the key\'s workspace.')
+    .addTag('Organizations', 'The organizations of the key\'s workspace, found by reference, name or email domain.')
     .addTag('Authentication', 'Delegated sign-in for your own users.');
 
   const serverUrl = withoutTrailingSlash(options.serverUrl);

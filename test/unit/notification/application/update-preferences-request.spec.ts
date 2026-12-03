@@ -17,7 +17,6 @@ function preference(userId: string, emailEnabled: boolean): NotificationPreferen
     inAppTicketCreated: true, inAppTicketAssigned: true,
     inAppStatusChanged: true, inAppTicketUnassigned: true,
     inAppCommentCreated: true, inAppTransferRequest: true,
-    emailUpgradeAvailable: true, inAppUpgradeAvailable: true,
     bellUnreadOnly: false,
   });
 }

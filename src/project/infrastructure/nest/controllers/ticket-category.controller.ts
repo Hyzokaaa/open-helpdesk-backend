@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query } from '@nestjs/common';
+import { TicketCategory } from '../../../domain/entities/ticket-category';
 import { CurrentUser } from '../../../../shared/nest/decorators/current-user.decorator';
 import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
 import { UlidGenerator } from '../../../../shared/infrastructure/ulid-generator';
@@ -45,6 +46,8 @@ export class TicketCategoryController {
     return all.map((c) => ({
       id: c.getId(),
       name: c.name,
+      nameLanguage: c.nameLanguage,
+      translations: c.translations,
       slug: c.slug,
       color: c.color,
       inProject: projectCategoryIds ? projectCategoryIds.includes(c.getId()) : null,
@@ -57,7 +60,8 @@ export class TicketCategoryController {
     @Body() body: { name: string; slug: string; color?: string },
     @CurrentUser() user: AuthUser,
   ) {
-    const workspaceId = await this.resolveWorkspaceId(slug);
+    const workspace = await this.resolveWorkspace(slug);
+    const workspaceId = workspace.getId();
     await this.ensurePermission(workspaceId, user, PERMISSIONS.CATEGORY_MANAGE);
 
     const service = new CreateTicketCategory(this.idGenerator, this.categoryRepository);
@@ -66,6 +70,7 @@ export class TicketCategoryController {
       slug: body.slug,
       color: body.color,
       workspaceId,
+      nameLanguage: workspace.defaultLanguage,
     });
 
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
@@ -81,7 +86,7 @@ export class TicketCategoryController {
       source: 'ui',
     });
 
-    return { id: category.getId(), name: category.name, slug: category.slug, color: category.color };
+    return toCategoryResponse(category);
   }
 
   @Patch(':categoryId')
@@ -91,7 +96,8 @@ export class TicketCategoryController {
     @Body() body: { name?: string; slug?: string; color?: string },
     @CurrentUser() user: AuthUser,
   ) {
-    const workspaceId = await this.resolveWorkspaceId(slug);
+    const workspace = await this.resolveWorkspace(slug);
+    const workspaceId = workspace.getId();
     await this.ensurePermission(workspaceId, user, PERMISSIONS.CATEGORY_MANAGE);
 
     const previous = await this.categoryRepository.findById(categoryId);
@@ -102,6 +108,7 @@ export class TicketCategoryController {
       name: body.name,
       slug: body.slug,
       color: body.color,
+      nameLanguage: workspace.defaultLanguage,
     });
 
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
@@ -121,7 +128,7 @@ export class TicketCategoryController {
       source: 'ui',
     });
 
-    return { id: category.getId(), name: category.name, slug: category.slug, color: category.color };
+    return toCategoryResponse(category);
   }
 
   @Delete(':categoryId')
@@ -154,9 +161,13 @@ export class TicketCategoryController {
   }
 
   private async resolveWorkspaceId(slug: string): Promise<string> {
+    return (await this.resolveWorkspace(slug)).getId();
+  }
+
+  private async resolveWorkspace(slug: string) {
     const workspace = await this.workspaceRepository.findBySlug(slug);
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
-    return workspace.getId();
+    return workspace;
   }
 
   private async ensurePermission(workspaceId: string, user: AuthUser, permission: typeof PERMISSIONS[keyof typeof PERMISSIONS]) {
@@ -168,4 +179,16 @@ export class TicketCategoryController {
       isSystemAdmin: user.isSystemAdmin,
     });
   }
+}
+
+/** A category as the app reads it: its name as written, and what it is called in other languages. */
+function toCategoryResponse(category: TicketCategory) {
+  return {
+    id: category.getId(),
+    name: category.name,
+    nameLanguage: category.nameLanguage,
+    translations: category.translations,
+    slug: category.slug,
+    color: category.color,
+  };
 }

@@ -1,6 +1,6 @@
-import { emailLayout } from './base.template';
+import { actionButtonHtml, emailLayout, headlineHtml, noticeHtml, paragraphsHtml } from './base.template';
 import { t } from './i18n';
-import { escapeAttr, escapeHtml } from '../../shared/domain/sanitize-html';
+import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
 export type CustomDomainCheckKind = 'failing' | 'distrusted';
@@ -24,18 +24,15 @@ export class CustomDomainCheckTemplate {
 
   html(data: Data): string {
     const vars = {
-      domain: escapeHtml(data.domain),
+      domain: `<strong>${escapeHtml(data.domain)}</strong>`,
       workspace: escapeHtml(data.workspaceName),
       date: escapeHtml(data.failingSince),
     };
-    const content = `
-      <h2 style="color: #111; margin-top: 0;">${t(`customDomainCheck.${data.kind}.title`, data.lang, vars)}</h2>
-      <p>${t(`customDomainCheck.${data.kind}.body`, data.lang, vars)}</p>
-      <p>${t('customDomainCheck.fix', data.lang, vars)}</p>
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${escapeAttr(data.settingsUrl)}" style="background-color: #2563eb; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">${t('customDomainCheck.button', data.lang)}</a>
-      </div>
-    `;
-    return emailLayout(data.lang, content);
+    return emailLayout(data.lang, [
+      headlineHtml(t(`customDomainCheck.${data.kind}.title`, data.lang, vars)),
+      noticeHtml(t(`customDomainCheck.${data.kind}.body`, data.lang, vars), { tone: data.kind === 'distrusted' ? 'danger' : 'warning' }),
+      paragraphsHtml(t('customDomainCheck.fix', data.lang, vars)),
+      actionButtonHtml(data.settingsUrl, t('customDomainCheck.button', data.lang)),
+    ], { footer: [t('email.why.admin', data.lang, { workspaceName: escapeHtml(data.workspaceName) })] });
   }
 }

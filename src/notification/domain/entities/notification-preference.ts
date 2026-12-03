@@ -17,8 +17,6 @@ interface Props {
   inAppTicketUnassigned: boolean;
   inAppCommentCreated: boolean;
   inAppTransferRequest: boolean;
-  emailUpgradeAvailable: boolean;
-  inAppUpgradeAvailable: boolean;
   inAppInvitationExpired?: boolean;
   inAppUnattendedReply?: boolean;
   emailUnattendedReply?: boolean;
@@ -53,8 +51,6 @@ export class NotificationPreference {
   inAppTicketUnassigned: boolean;
   inAppCommentCreated: boolean;
   inAppTransferRequest: boolean;
-  emailUpgradeAvailable: boolean;
-  inAppUpgradeAvailable: boolean;
   inAppInvitationExpired: boolean;
   inAppUnattendedReply: boolean;
   emailUnattendedReply: boolean;
@@ -88,8 +84,6 @@ export class NotificationPreference {
     this.inAppTicketUnassigned = props.inAppTicketUnassigned;
     this.inAppCommentCreated = props.inAppCommentCreated;
     this.inAppTransferRequest = props.inAppTransferRequest;
-    this.emailUpgradeAvailable = props.emailUpgradeAvailable;
-    this.inAppUpgradeAvailable = props.inAppUpgradeAvailable;
     this.inAppInvitationExpired = props.inAppInvitationExpired ?? true;
     this.inAppUnattendedReply = props.inAppUnattendedReply ?? true;
     this.emailUnattendedReply = props.emailUnattendedReply ?? true;

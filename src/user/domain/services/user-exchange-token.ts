@@ -6,6 +6,8 @@ import { WorkspaceMemberRepository } from '../../../workspace/domain/repositorie
 import { User } from '../entities/user';
 import { UserSignupMethod } from '../enums/user-signup-method.enum';
 import { UserRepository } from '../repositories/user.repository';
+import { SystemLanguageSettingsRepository } from '../repositories/system-language-settings.repository';
+import { newUserLanguage } from '../new-user-language';
 
 interface ExchangeTokenProps {
   email: string;
@@ -33,6 +35,8 @@ export class ExchangeToken {
     private readonly repository: UserRepository,
     private readonly passwordHasher: PasswordHasher,
     private readonly memberRepository: WorkspaceMemberRepository,
+    /** The installation's default language, for the accounts it makes */
+    private readonly languageSettings?: SystemLanguageSettingsRepository,
   ) {}
 
   async execute(props: ExchangeTokenProps): Promise<User> {
@@ -73,7 +77,7 @@ export class ExchangeToken {
       isActive: true,
       isSystemAdmin: false,
       isEmailVerified: true,
-      language: 'en',
+      language: await newUserLanguage(null, this.languageSettings),
       theme: 'system',
       autoCreated: true,
       signupMethod: UserSignupMethod.INTEGRATION,

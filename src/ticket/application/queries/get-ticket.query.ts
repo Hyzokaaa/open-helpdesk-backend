@@ -1,3 +1,4 @@
+import { EmailOptOuts } from '../../../email/domain/services/email-opt-outs';
 import { EmailQuoteRepository } from '../../domain/repositories/email-quote.repository';
 import { EntityNotFoundError } from '../../../shared/domain/errors';
 import { Query } from '../../../shared/domain/query';
@@ -8,6 +9,7 @@ import { SummarizeUsers, UserSummary } from '../../../user/domain/services/user-
 import { AuditActivityRepository } from '../../../audit-log/domain/repositories/audit-activity.repository';
 import { CommentRepository } from '../../../comment/domain/repositories/comment.repository';
 import { TicketReopen } from '../../domain/ticket-reopen';
+import { CustomerNotices, customerNoticesForViewer } from '../../domain/customer-notices';
 
 /** A comment by whoever resolved it this close to resolving counts as its closing comment. */
 const CLOSING_COMMENT_BEFORE_MS = 10 * 60 * 1000;
@@ -26,6 +28,8 @@ export interface TicketDetailResponse {
   description: string;
   priority: string;
   status: string;
+  /** The workspace status; status is its behaviour. */
+  statusId: string;
   categoryId: string | null;
   projectId: string | null;
   workspaceId: string;
@@ -46,6 +50,10 @@ export interface TicketDetailResponse {
   organizationId: string | null;
   firstResponseBreached: boolean;
   resolutionBreached: boolean;
+  /** Since when the SLA clock is stopped (waiting); null while it runs. */
+  slaPausedAt: Date | null;
+  /** How long it was stopped before, in seconds: the deadlines move this much later. */
+  slaPausedSeconds: number;
   accessLevel: TicketAccessLevel;
   aiCache: Record<string, { source: string; result: string }>;
   descriptionEditedAt: Date | null;
@@ -64,6 +72,15 @@ export interface TicketDetailResponse {
   lastReopen: (TicketReopen & { by?: UserSummary | null; previousResolvedBy?: UserSummary | null }) | null;
   /** While resolved: whether whoever resolved it left a comment then. Absent when unknown. */
   resolvedWithComment?: boolean;
+  /**
+   * The requester as a person must not be emailed (an admin or a "sender" rule flagged the contact):
+   * replies stay on the ticket and the portal. What the ticket itself mutes is in customerNotices.
+   */
+  reporterEmailsDisabled?: boolean;
+  /** Which emails the customer side of this ticket does not get; who decided it (setBy) only for the team. */
+  customerNotices: CustomerNotices;
+  /** The closed ticket this one follows up, by its reference, when it is in the same workspace. */
+  followUpOf: { id: string; reference: string; name: string } | null;
 }
 
 export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
@@ -74,10 +91,11 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
     private readonly activity?: AuditActivityRepository,
     private readonly emailQuotes?: EmailQuoteRepository,
     private readonly comments?: CommentRepository,
+    private readonly optOuts?: EmailOptOuts,
   ) {}
 
   async execute(props: Props): Promise<TicketDetailResponse> {
-    const accessLevel = await this.ensureTicketAccess.execute(props);
+    const { level: accessLevel, isTeam } = await this.ensureTicketAccess.viewer(props);
 
     const ticket = await this.repository.findById(props.ticketId);
     if (!ticket || ticket.workspaceId !== props.workspaceId) {
@@ -107,7 +125,16 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
         new Date(ticket.resolvedAt.getTime() - CLOSING_COMMENT_BEFORE_MS), new Date(ticket.resolvedAt.getTime() + CLOSING_COMMENT_AFTER_MS),
       )
       : undefined;
+    // Only for the team, so the reply box can say a reply will not be emailed
+    const reporterEmailsDisabled = this.optOuts && props.userId !== ticket.reporterId
+      ? !(await this.optOuts.allowsUserId(ticket.workspaceId, ticket.reporterId))
+      : undefined;
     // The team's note is not for the requester, unless it is their own message from the portal
+    // The ticket it follows up, named as people know it; one of another workspace (or deleted) is not shown
+    const previous = ticket.followUpOfId ? await this.repository.findById(ticket.followUpOfId) : null;
+    const followUpOf = previous && previous.workspaceId === ticket.workspaceId
+      ? { id: previous.getId(), reference: ticketReferenceOf(previous), name: previous.name }
+      : null;
     const reopen = ticket.lastReopen;
     const hideNote = !!reopen && props.userId === ticket.reporterId && reopen.byId !== props.userId;
     const lastReopen = reopen
@@ -124,6 +151,7 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       description: ticket.description,
       priority: ticket.priority,
       status: ticket.status,
+      statusId: ticket.statusId,
       categoryId: ticket.categoryId,
       projectId: ticket.projectId,
       workspaceId: ticket.workspaceId,
@@ -144,13 +172,19 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       organizationId: ticket.organizationId,
       firstResponseBreached: ticket.firstResponseBreached,
       resolutionBreached: ticket.resolutionBreached,
+      slaPausedAt: ticket.slaPausedAt,
+      slaPausedSeconds: ticket.slaPausedSeconds,
       accessLevel,
       aiCache: ticket.aiCache ?? {},
       descriptionEditedAt: ticket.descriptionEditedAt,
       firstResolvedAt: ticket.firstResolvedAt,
       reopenCount: ticket.reopenCount,
       lastReopen,
+      followUpOf,
       ...(resolvedWithComment !== undefined && { resolvedWithComment }),
+      ...(reporterEmailsDisabled !== undefined && { reporterEmailsDisabled }),
+      // A rule's name or an agent's is the team's business, not the customer's
+      customerNotices: customerNoticesForViewer(ticket.customerNotices, isTeam),
       ...(lastActivityAt !== undefined && { lastActivityAt }),
       ...(descriptionQuote && { descriptionQuotedLines: descriptionQuote.lineCount }),
       ...(people && {

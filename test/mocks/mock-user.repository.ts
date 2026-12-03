@@ -29,6 +29,13 @@ export class MockUserRepository implements UserRepository {
     if (index >= 0) this.users[index] = user;
   }
 
+  async updateLanguage(ids: string[], language: string): Promise<{ changed: number; kept: number }> {
+    const users = this.users.filter((u) => ids.includes(u.getId()) && u.language !== language);
+    const changed = users.filter((u) => !u.languageChosen);
+    changed.forEach((u) => { u.language = language; });
+    return { changed: changed.length, kept: users.length - changed.length };
+  }
+
   seed(user: User): void {
     this.users.push(user);
   }

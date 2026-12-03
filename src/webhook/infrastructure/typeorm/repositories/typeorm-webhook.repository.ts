@@ -4,12 +4,15 @@ import { Repository } from 'typeorm';
 import { Webhook } from '../../../domain/entities/webhook';
 import { WebhookRepository } from '../../../domain/repositories/webhook.repository';
 import { WebhookModel } from '../models/webhook.model';
+import { EnvSecretCipher } from '../../../../shared/infrastructure/aes-secret-cipher';
+import { readStoredSecret, writeStoredSecret } from '../../../../shared/domain/stored-secret';
 
 @Injectable()
 export class TypeOrmWebhookRepository implements WebhookRepository {
   constructor(
     @InjectRepository(WebhookModel)
     private readonly repository: Repository<WebhookModel>,
+    private readonly cipher: EnvSecretCipher,
   ) {}
 
   async create(webhook: Webhook): Promise<void> {
@@ -18,7 +21,7 @@ export class TypeOrmWebhookRepository implements WebhookRepository {
       workspaceId: webhook.workspaceId,
       url: webhook.url,
       events: webhook.events,
-      secret: webhook.secret,
+      secret: writeStoredSecret(this.cipher, webhook.secret) as string,
       isActive: webhook.isActive,
     });
   }
@@ -59,12 +62,14 @@ export class TypeOrmWebhookRepository implements WebhookRepository {
   }
 
   private toDomain(model: WebhookModel): Webhook {
+    const secret = readStoredSecret(this.cipher, model.secret);
     return new Webhook({
       id: model.id,
       workspaceId: model.workspaceId,
       url: model.url,
       events: model.events,
-      secret: model.secret,
+      secret: secret.value ?? '',
+      secretUnreadable: secret.unreadable,
       isActive: model.isActive,
       createdAt: model.createdAt,
     });

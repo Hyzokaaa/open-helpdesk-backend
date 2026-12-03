@@ -7,6 +7,10 @@ import { applyTransforms, CURRENT_VERSION } from '../../../../src/workspace/doma
 import { WorkspaceExportData } from '../../../../src/workspace/domain/workspace-export';
 import { DomainValidationError } from '../../../../src/shared/domain/errors';
 import { createExportToken, validateExportToken } from '../../../../src/workspace/domain/services/workspace-export-token';
+import { AesSecretCipher } from '../../../../src/shared/infrastructure/aes-secret-cipher';
+
+/** The key the saved passwords and secrets are encrypted with. */
+const secrets = new AesSecretCipher('test-key');
 
 /** An imported audit row's metadata without the import mark, to compare what the file carried. */
 function withoutImportMark(param: unknown): Record<string, unknown> {
@@ -139,7 +143,7 @@ describe('ExportWorkspace', () => {
 
   it('resolves the ticket category through ticket_categories instead of the dropped tickets.category column', async () => {
     const qr = new FakeQueryRunner(answer);
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     const [ticketQuery] = qr.find(/FROM tickets t\s/);
     expect(ticketQuery).toBeDefined();
@@ -151,16 +155,33 @@ describe('ExportWorkspace', () => {
     expect(result.version).toBe(CURRENT_VERSION);
     expect(result.tickets.map((t) => [t.id, t.category])).toEqual([['t-1', 'bug'], ['t-2', null]]);
     expect(result.categories).toEqual([
-      { id: 'cat-1', originId: 'cat-1', name: 'Bug', slug: 'bug', color: 'red', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'cat-1', originId: 'cat-1', name: 'Bug', nameLanguage: null, translations: {}, slug: 'bug', color: 'red', createdAt: '2026-01-01T00:00:00.000Z' },
     ]);
   });
 
   it('lists tickets by ticket number so the import can keep their order', async () => {
     const qr = new FakeQueryRunner(answer);
-    await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     const [ticketQuery] = qr.find(/FROM tickets t\s/);
     expect(ticketQuery.sql).toMatch(/ORDER BY t\."ticketNumber"/);
+  });
+
+  it('exports the workspace statuses, and the status and SLA pause of each ticket', async () => {
+    const pausedAt = new Date('2026-11-20T10:00:00.000Z');
+    const qr = new FakeQueryRunner((sql, params) => {
+      if (/FROM ticket_statuses WHERE/.test(sql)) {
+        return [{ id: 'st-1', behaviour: 'waiting', name: 'Pending approval', color: 'purple', position: 3, isDefault: false, isActive: true, isSystem: false }];
+      }
+      if (/FROM tickets t\s/.test(sql)) {
+        return [{ id: 't-1', name: 'T', description: '', priority: 'low', status: 'waiting', reporterId: null, tagIds: [], statusId: 'st-1', slaPausedAt: pausedAt, slaPausedSeconds: 60 }];
+      }
+      return answer(sql, params);
+    });
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
+
+    expect(result.ticketStatuses).toEqual([{ id: 'st-1', behaviour: 'waiting', name: 'Pending approval', nameLanguage: null, translations: {}, color: 'purple', position: 3, isDefault: false, isActive: true, isSystem: false }]);
+    expect(result.tickets[0]).toMatchObject({ statusId: 'st-1', slaPausedAt: '2026-11-20T10:00:00.000Z', slaPausedSeconds: 60 });
   });
 
   it('exports the audit category, level and source', async () => {
@@ -170,7 +191,7 @@ describe('ExportWorkspace', () => {
       }
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     expect(result.auditLog[0]).toMatchObject({ category: 'email', level: 'error', source: 'system', userEmail: null });
   });
@@ -204,7 +225,7 @@ describe('ExportWorkspace', () => {
       return answer(sql, params);
     });
 
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     expect(qr.find(/FROM users WHERE id = ANY/)).toHaveLength(1);
     expect(result.users).toEqual([
@@ -228,7 +249,7 @@ describe('ExportWorkspace', () => {
       }
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     expect(result.workspace).toEqual({
       name: 'Acme', description: 'd', slaPolicy: null, metadata: { palette: 'teal' }, appName: 'Acme Desk', appSubtitle: 'Support',
@@ -249,12 +270,12 @@ describe('ExportWorkspace', () => {
       }
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     const [orgQuery] = qr.find(/FROM organizations WHERE/);
     expect(orgQuery.sql).toMatch(/"deletedAt" IS NULL/);
     expect(result.organizations).toEqual([
-      { id: 'org-1', originId: 'org-1', name: 'Globex', description: null, notes: 'vip', domains: ['globex.com'], createdAt: '2026-01-01T00:00:00.000Z', logoFile: null },
+      { id: 'org-1', originId: 'org-1', name: 'Globex', description: null, notes: 'vip', domains: ['globex.com'], reference: null, createdAt: '2026-01-01T00:00:00.000Z', logoFile: null },
     ]);
     expect(result.users[0].organizationId).toBe('org-1');
     expect(result.tickets[0].organizationId).toBe('org-1');
@@ -272,7 +293,7 @@ describe('ExportWorkspace', () => {
       }
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     expect(qr.find(/FROM departments WHERE/)[0].sql).toMatch(/"deletedAt" IS NULL/);
     expect(qr.find(/FROM department_members dm/)[0].sql).toMatch(/d\."deletedAt" IS NULL/);
@@ -290,7 +311,7 @@ describe('ExportWorkspace', () => {
       }
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     const [projectQuery] = qr.find(/FROM projects p/);
     expect(projectQuery.sql).toMatch(/p\."deletedAt" IS NULL/);
@@ -314,7 +335,7 @@ describe('ExportWorkspace', () => {
       if (/FROM workspace_import_links/.test(sql)) return [{ entityType: 'mailbox', sourceId: 'mb-origin', targetId: 'mb-1' }];
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     expect(qr.find(/FROM tickets t/)[0].sql).toMatch(/t."mailboxId"/);
     expect(result.tickets[0]).toMatchObject({
@@ -333,7 +354,7 @@ describe('ExportWorkspace', () => {
       }
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     for (const table of ['ticket_description_edits', 'comment_edits']) {
       const [query] = qr.find(new RegExp(`FROM ${table} e`));
@@ -354,7 +375,7 @@ describe('ExportWorkspace', () => {
       }
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     expect(result.kbCategories).toEqual([{ id: 'kc-1', originId: 'kc-1', name: 'Start', slug: 'start', icon: 'book', position: 0, createdAt: '2026-01-01T00:00:00.000Z' }]);
     expect(result.kbArticles).toEqual([{
@@ -379,7 +400,7 @@ describe('ExportWorkspace', () => {
       if (/FROM comment_edits e/.test(sql)) return [{ id: 'ce-1', commentId: 'c-1', content: 'old', editedById: 'u-1', createdAt }];
       return answer(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     const [linkQuery] = qr.find(/FROM workspace_import_links/);
     expect(linkQuery.params).toEqual(['ws-1']);
@@ -390,9 +411,29 @@ describe('ExportWorkspace', () => {
     expect(result.commentEdits[0]).toMatchObject({ id: 'ce-1', originId: 'ce-1' });
   });
 
+  it('carries what each ticket mutes for its customers and the address it was received on', async () => {
+    const setBy = { by: 'rule', label: 'Abuse', id: 'r-1', at: '2026-01-01T00:00:00.000Z' };
+    const qr = new FakeQueryRunner((sql, params) => {
+      if (/FROM tickets t/.test(sql)) {
+        return [
+          { id: 't-1', name: 'Quiet', status: 'open', category: null, reporterId: 'u-1', tagIds: [], customerNotices: { muted: 'all', setBy }, receivedAddress: 'abuse@acme.com', createdAt, updatedAt: createdAt },
+          { id: 't-2', name: 'Plain', status: 'open', category: null, reporterId: 'u-1', tagIds: [], createdAt, updatedAt: createdAt },
+        ];
+      }
+      return answer(sql, params);
+    });
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
+
+    expect(qr.find(/FROM tickets t/)[0].sql).toMatch(/t."customerNotices", t."receivedAddress"/);
+    expect(result.tickets.map((t) => [t.customerNotices, t.receivedAddress])).toEqual([
+      [{ muted: 'all', setBy }, 'abuse@acme.com'],
+      [{ muted: [] }, null],
+    ]);
+  });
+
   it('scopes the categories query to the exported workspace', async () => {
     const qr = new FakeQueryRunner(answer);
-    await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     const [categoriesQuery] = qr.find(/FROM ticket_categories WHERE/);
     expect(categoriesQuery.sql).toMatch(/"workspaceId" = \$1/);
@@ -409,8 +450,9 @@ describe('ExportWorkspace configuration', () => {
     if (/FROM mailboxes WHERE/.test(sql)) {
       return [{
         id: 'mb-1', address: 'support@acme.com', type: 'imap', imapHost: 'imap.acme.com', imapPort: 993, imapUser: 'support',
-        imapPass: 'imap-secret', encryption: 'tls', imapFolder: 'INBOX', pollInterval: 30, addressMode: 'all',
-        acceptedAddresses: ['help@acme.com'], autoReply: true, postProcessAction: 'none', postProcessFolder: null,
+        imapPass: secrets.encrypt('imap-secret'), encryption: 'tls', imapFolder: 'INBOX', pollInterval: 30, addressMode: 'all',
+        acceptedAddresses: ['help@acme.com'], customerNotices: { muted: ['received', 'nonsense'] }, readFrom: new Date('2026-11-28T10:15:00.000Z'),
+        postProcessAction: 'none', postProcessFolder: null,
       }];
     }
     if (/FROM email_rules WHERE/.test(sql)) {
@@ -420,7 +462,7 @@ describe('ExportWorkspace configuration', () => {
       }];
     }
     if (/FROM workspace_email_senders WHERE/.test(sql)) {
-      return [{ smtpHost: 'smtp.acme.com', smtpPort: 587, smtpUser: 'mailer', smtpPass: 'smtp-secret', smtpFrom: 'no-reply@acme.com', encryption: 'tls', fromName: 'Acme', fromEmail: null }];
+      return [{ smtpHost: 'smtp.acme.com', smtpPort: 587, smtpUser: 'mailer', smtpPass: secrets.encrypt('smtp-secret'), smtpFrom: 'no-reply@acme.com', encryption: 'tls', fromName: 'Acme', fromEmail: null }];
     }
     if (/FROM webhooks WHERE/.test(sql)) {
       return [{ id: 'wh-1', url: 'https://hooks.acme.com/x', events: 'ticket.created,comment.created', secret: 'hook-secret', createdAt }];
@@ -430,7 +472,7 @@ describe('ExportWorkspace configuration', () => {
 
   it('exports mailboxes, email rules, the sender, webhooks and the custom domain without any secret by default', async () => {
     const qr = new FakeQueryRunner(configured);
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     for (const pattern of [/FROM mailboxes WHERE/, /FROM workspace_email_senders WHERE/, /FROM webhooks WHERE/]) {
       const [query] = qr.find(pattern);
@@ -443,10 +485,14 @@ describe('ExportWorkspace configuration', () => {
     expect(result.mailboxes).toEqual([{
       id: 'mb-1', originId: 'mb-1', address: 'support@acme.com', type: 'imap', imapHost: 'imap.acme.com', imapPort: 993,
       imapUser: 'support', encryption: 'tls', imapFolder: 'INBOX', pollInterval: 30, addressMode: 'all',
-      acceptedAddresses: ['help@acme.com'], autoReply: true, postProcessAction: 'none', postProcessFolder: null,
+      acceptedAddresses: ['help@acme.com'], customerNotices: { muted: ['received'] }, readFrom: '2026-11-28T10:15:00.000Z',
+      postProcessAction: 'none', postProcessFolder: null,
+      sendMode: 'workspace', smtpHost: null, smtpPort: null, smtpUser: null, smtpEncryption: null, fromName: null,
+      // A row from before the Sent copy (no columns): off, detected
+      saveSentCopy: false, sentFolder: null,
     }]);
     expect(result.emailRules).toEqual([{
-      id: 'r-1', originId: 'r-1', name: 'Spam', position: 0, isActive: true,
+      id: 'r-1', originId: 'r-1', name: 'Spam', position: 0, isActive: true, stopProcessing: false,
       conditions: [{ field: 'from', operator: 'contains', value: 'spam' }], actions: [{ type: 'reject' }], mailboxOriginIds: ['mb-1'],
     }]);
     expect(result.emailSender).toEqual({
@@ -456,14 +502,71 @@ describe('ExportWorkspace configuration', () => {
     expect(JSON.stringify(result)).not.toMatch(/imap-secret|smtp-secret|hook-secret/);
   });
 
-  it('carries the passwords and secrets only when asked to include credentials', async () => {
+  // The IMAP and SMTP passwords are saved encrypted; the webhook's secret is from before 1.41.0, in plain text
+  it('carries the passwords and secrets only when asked to include credentials, readable', async () => {
     const qr = new FakeQueryRunner(configured);
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1', { includeCredentials: true });
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1', { includeCredentials: true });
 
     expect(result.credentialsIncluded).toBe(true);
     expect(result.mailboxes[0].imapPass).toBe('imap-secret');
     expect(result.emailSender?.smtpPass).toBe('smtp-secret');
     expect(result.webhooks[0].secret).toBe('hook-secret');
+  });
+
+  it('leaves out a password that can no longer be read, rather than carry it encrypted', async () => {
+    const qr = new FakeQueryRunner(configured);
+    const result = await new ExportWorkspace(dataSourceOf(qr), new AesSecretCipher('another-key')).execute('ws-1', { includeCredentials: true });
+    expect(result.mailboxes[0].imapPass).toBeNull();
+    expect(result.emailSender?.smtpPass).toBe('');
+    expect(JSON.stringify(result)).not.toMatch(/v1:/);
+  });
+
+  it('exports whether a mailbox saves a copy of what it sends, and its Sent folder', async () => {
+    const qr = new FakeQueryRunner((sql, params) => {
+      if (/FROM mailboxes WHERE/.test(sql)) {
+        const [row] = configured(sql, params) as any[];
+        return [{ ...row, saveSentCopy: true, sentFolder: 'Sent Items' }];
+      }
+      return configured(sql, params);
+    });
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
+
+    expect(qr.find(/FROM mailboxes WHERE/)[0].sql).toMatch(/"saveSentCopy", "sentFolder"/);
+    expect(result.mailboxes[0].saveSentCopy).toBe(true);
+    expect(result.mailboxes[0].sentFolder).toBe('Sent Items');
+  });
+
+  describe('a sender that sends as one of its mailboxes', () => {
+    const linkedAnswer: Answer = (sql, params) => {
+      if (/FROM mailboxes WHERE/.test(sql)) {
+        const [row] = configured(sql, params) as any[];
+        return [{ ...row, sendMode: 'own-smtp', smtpHost: 'imap.acme.com', smtpPort: 587, smtpUser: null, smtpPass: null, smtpEncryption: 'tls', fromName: 'Acme Support' }];
+      }
+      if (/FROM workspace_email_senders WHERE/.test(sql)) {
+        return [{ smtpHost: '', smtpPort: 587, smtpUser: '', smtpPass: '', smtpFrom: 'support@acme.com', encryption: 'tls', fromName: null, fromEmail: null, mailboxId: 'mb-1' }];
+      }
+      if (/FROM workspace_import_links/.test(sql)) return [{ entityType: 'mailbox', sourceId: 'mb-origin', targetId: 'mb-1' }];
+      return configured(sql, params);
+    };
+
+    it('says which mailbox (by origin id) and carries a copy of its server as it sends now', async () => {
+      const qr = new FakeQueryRunner(linkedAnswer);
+      const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1', { includeCredentials: true });
+
+      expect(qr.find(/FROM workspace_email_senders WHERE/)[0].sql).toMatch(/"mailboxId"/);
+      // Its SMTP server is the IMAP one and it has no SMTP password: it signs in with the receiving account
+      expect(result.emailSender).toEqual({
+        smtpHost: 'imap.acme.com', smtpPort: 587, smtpUser: 'support', smtpPass: 'imap-secret', smtpFrom: 'support@acme.com',
+        encryption: 'tls', fromName: 'Acme Support', fromEmail: 'support@acme.com', mailboxOriginId: 'mb-origin',
+      });
+    });
+
+    it('carries no password without credentials', async () => {
+      const qr = new FakeQueryRunner(linkedAnswer);
+      const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
+      expect(result.emailSender).not.toHaveProperty('smtpPass');
+      expect(result.emailSender?.mailboxOriginId).toBe('mb-origin');
+    });
   });
 
   it('remaps rule mailboxes to their origin ids and exports a null sender when the workspace has none', async () => {
@@ -472,7 +575,7 @@ describe('ExportWorkspace configuration', () => {
       if (/FROM workspace_email_senders WHERE/.test(sql)) return [];
       return configured(sql, params);
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     expect(result.mailboxes[0].originId).toBe('mb-origin');
     expect(result.emailRules[0].mailboxOriginIds).toEqual(['mb-origin']);
@@ -481,7 +584,7 @@ describe('ExportWorkspace configuration', () => {
 
   it('never exports API keys, even with credentials', async () => {
     const qr = new FakeQueryRunner(configured);
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1', { includeCredentials: true });
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1', { includeCredentials: true });
 
     expect(qr.find(/api_keys/)).toHaveLength(0);
     expect(Object.keys(result).filter((key) => /api/i.test(key))).toEqual([]);
@@ -524,11 +627,11 @@ describe('ImportWorkspace', () => {
       tickets: [ticket('t-1', 'bug'), ticket('t-2', 'feature-request'), ticket('t-3', null)],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const categoryInserts = qr.find(/INSERT INTO ticket_categories/);
     expect(categoryInserts).toHaveLength(1);
-    const [newCategoryId, name, slug, color, workspaceId] = categoryInserts[0].params as string[];
+    const [newCategoryId, name, , , slug, color, workspaceId] = categoryInserts[0].params as string[];
     expect([name, slug, color, workspaceId]).toEqual(['Feature Request', 'feature-request', 'green', 'ws-target']);
 
     const ticketInserts = qr.find(/INSERT INTO tickets/);
@@ -555,7 +658,7 @@ describe('ImportWorkspace', () => {
       ],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO users/)).toHaveLength(0);
     const auditInserts = qr.find(/INSERT INTO audit_log_entries/);
@@ -578,10 +681,119 @@ describe('ImportWorkspace', () => {
       ],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO audit_log_entries/).map((q) => q.params[1])).toEqual(['ticket-updated']);
     expect(result.auditLogImported).toBe(1);
+  });
+
+  it('gives the target its default ticket statuses it lacks and each ticket the default of its status', async () => {
+    const qr = new FakeQueryRunner((sql, params) => {
+      if (/FROM ticket_statuses WHERE/.test(sql)) return [{ id: 'st-open', behaviour: 'open' }, { id: 'st-resolved', behaviour: 'resolved' }];
+      return answer(sql, params);
+    });
+    const resolved = { ...ticket('t-2', 'bug'), status: 'resolved' };
+    const data = emptyExport({
+      users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+      tickets: [ticket('t-1', 'bug'), resolved],
+    });
+
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    const [seed] = qr.find(/INSERT INTO ticket_statuses/);
+    expect(seed.sql).toMatch(/ON CONFLICT \("workspaceId", behaviour\) WHERE "isDefault" DO NOTHING/);
+    expect(seed.params[0]).toBe('ws-target');
+    expect(seed.params[2]).toEqual(['open', 'pending', 'in-progress', 'waiting', 'resolved', 'discarded']);
+    // Named in the target's language (English when it has none), with every language's name
+    expect(seed.params[5]).toEqual(['Open', 'Assigned', 'In Progress', 'Waiting on customer', 'Resolved', 'Discarded']);
+    expect(JSON.parse((seed.params[7] as string[])[0])).toEqual({ en: 'Open', es: 'Abierto' });
+    const inserts = qr.find(/INSERT INTO tickets/);
+    expect(qr.queries.indexOf(seed)).toBeLessThan(qr.queries.indexOf(inserts[0]));
+    expect(inserts.map((q) => [q.params[4], q.params[31]])).toEqual([['open', 'st-open'], ['resolved', 'st-resolved']]);
+  });
+
+  describe('the workspace statuses of the file (1.41+)', () => {
+    // The target: its built-in statuses, the open one still untouched and the in-progress one
+    // renamed there, and one of its own that the file also has
+    const targetStatuses = [
+      { id: 'st-open', behaviour: 'open', name: 'Open', isSystem: true, position: 0, untouched: true },
+      { id: 'st-progress', behaviour: 'in-progress', name: 'Doing', isSystem: true, position: 1, untouched: false },
+      { id: 'st-waiting', behaviour: 'waiting', name: 'Waiting on customer', isSystem: true, position: 2, untouched: true },
+      { id: 'st-resolved', behaviour: 'resolved', name: 'Resolved', isSystem: true, position: 3, untouched: true },
+      { id: 'st-approval', behaviour: 'waiting', name: 'Pending approval', isSystem: false, position: 4, untouched: false },
+      { id: 'st-test', behaviour: 'resolved', name: 'Testing', isSystem: false, position: 5, untouched: false },
+    ];
+    const status = (id: string, behaviour: string, name: string | null, extra: Record<string, unknown> = {}) =>
+      ({ id, behaviour, name, color: 'blue', position: 0, isDefault: false, isActive: true, isSystem: false, ...extra });
+    const fileStatuses = [
+      status('src-open', 'open', 'Triage', { isSystem: true, isDefault: true, color: 'teal' }),
+      status('src-progress', 'in-progress', 'Working', { isSystem: true, isDefault: true }),
+      status('src-deploy', 'in-progress', 'Awaiting deployment', { position: 1, color: 'orange' }),
+      status('src-approval', 'waiting', 'pending APPROVAL', { position: 2 }),
+      status('src-testing', 'in-progress', 'Testing', { position: 3, isActive: false }),
+    ];
+    const run = async (tickets: WorkspaceExportData['tickets'], audit: unknown[] = []) => {
+      const qr = new FakeQueryRunner((sql, params) => {
+        if (/SELECT id, behaviour, name, "isSystem", position, \(translations/.test(sql)) return targetStatuses.map((s) => ({ ...s }));
+        if (/FROM ticket_statuses WHERE/.test(sql)) return targetStatuses.filter((s) => s.isSystem);
+        return answer(sql, params);
+      });
+      const data = emptyExport({
+        users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+        tickets,
+        ticketStatuses: fileStatuses,
+        auditLog: audit as WorkspaceExportData['auditLog'],
+      });
+      const result = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+      return { qr, result };
+    };
+
+    it('maps built-in statuses onto the target\'s, naming only those nobody touched there', async () => {
+      const { qr } = await run([]);
+      const renames = qr.find(/UPDATE ticket_statuses SET name/);
+      // Renamed in the file (a name without translations), untouched here: it takes the name and drops its translations
+      expect(renames.map((q) => q.params)).toEqual([['st-open', 'Triage', null, 'teal']]);
+      expect(renames[0].sql).toMatch(/translations = '\{\}'::jsonb/);
+    });
+
+    it('maps its own statuses onto one of the same name and behaviour, and creates the rest after the others', async () => {
+      const { qr, result } = await run([]);
+      const created = qr.find(/INSERT INTO ticket_statuses \(id, "workspaceId", behaviour, name, "nameLanguage", translations, color, position, "isDefault", "isActive", "isSystem"\)\s+VALUES/);
+      expect(created.map((q) => q.params.slice(1))).toEqual([
+        ['ws-target', 'in-progress', 'Awaiting deployment', null, '{}', 'orange', 6, true],
+        // "Testing" is the name of a resolved status there: told apart, and kept deactivated
+        ['ws-target', 'in-progress', 'Testing (imported)', null, '{}', 'blue', 7, false],
+      ]);
+      expect(result.result.ticketStatusesImported).toBe(2);
+      expect(result.result.ticketStatusesSkipped).toBe(0);
+    });
+
+    it('puts each ticket in the status its own maps onto, and keeps a waiting ticket\'s SLA pause', async () => {
+      const waiting = { ...ticket('t-1', null), status: 'waiting', statusId: 'src-approval', slaPausedAt: '2026-11-20T10:00:00.000Z', slaPausedSeconds: 600 };
+      const deploying = { ...ticket('t-2', null), ticketNumber: 2, status: 'in-progress', statusId: 'src-deploy' };
+      // A status that does something else than the ticket says is not trusted: the behaviour's default
+      const wrong = { ...ticket('t-3', null), ticketNumber: 3, status: 'open', statusId: 'src-deploy', slaPausedAt: '2026-11-20T10:00:00.000Z' };
+      const { qr } = await run([waiting, deploying, wrong]);
+      const created = qr.find(/INSERT INTO ticket_statuses \(id, "workspaceId", behaviour, name, "nameLanguage", translations, color, position, "isDefault", "isActive", "isSystem"\)\s+VALUES/);
+      const deployId = created[0].params[0];
+      const inserts = qr.find(/INSERT INTO tickets/);
+      expect(inserts.map((q) => [q.params[31], q.params[32], q.params[33]])).toEqual([
+        ['st-approval', '2026-11-20T10:00:00.000Z', 600],
+        [deployId, null, 0],
+        ['st-open', null, 0],
+      ]);
+    });
+
+    it('names the target\'s statuses in the history it brings', async () => {
+      const entry = {
+        action: 'ticket-status-changed', category: 'ticket', level: 'info', entityType: 'ticket', entityId: 't-1',
+        userEmail: 'alice@example.com', createdAt: '2026-11-20T10:00:00.000Z',
+        metadata: { before: { status: 'in-progress' }, after: { status: 'waiting' }, beforeStatusId: 'src-progress', afterStatusId: 'src-approval' },
+      };
+      const { qr } = await run([{ ...ticket('t-1', null), status: 'waiting', statusId: 'src-approval' }], [entry]);
+      const [audit] = qr.find(/INSERT INTO audit_log_entries/);
+      expect(JSON.parse(audit.params[6] as string)).toMatchObject({ beforeStatusId: 'st-progress', afterStatusId: 'st-approval' });
+    });
   });
 
   it('takes the ticket-number advisory lock of the target workspace before reading MAX and keeps the original order', async () => {
@@ -596,7 +808,7 @@ describe('ImportWorkspace', () => {
       tickets: [second, first],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const lockIndex = qr.queries.findIndex((q) => /pg_advisory_xact_lock\(hashtext\(\$1\)\)/.test(q.sql));
     const maxIndex = qr.queries.findIndex((q) => /MAX\("ticketNumber"\)/.test(q.sql));
@@ -623,7 +835,7 @@ describe('ImportWorkspace', () => {
       ],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO ticket_participants[\s\S]*RETURNING id/)).toHaveLength(2);
     expect(result.participantsImported).toBe(1);
@@ -643,7 +855,7 @@ describe('ImportWorkspace', () => {
       ],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO canned_responses/).map((q) => q.params[1])).toEqual(['Closing']);
     expect(result.cannedResponsesImported).toBe(1);
@@ -661,7 +873,7 @@ describe('ImportWorkspace', () => {
       tickets: [{ ...ticket('t-1', null), customFields: { 'cf-plan': 'pro', 'cf-note': 'hi', 'cf-gone': 'x' } }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const fieldInserts = qr.find(/INSERT INTO custom_field_definitions/);
     expect(fieldInserts).toHaveLength(2);
@@ -690,7 +902,7 @@ describe('ImportWorkspace', () => {
       tickets: [{ ...ticket('t-1', null), customFields: { 'cf-plan': 'free' } }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO custom_field_definitions/)).toHaveLength(0);
     const [ticketInsert] = qr.find(/INSERT INTO tickets/);
@@ -708,7 +920,7 @@ describe('ImportWorkspace', () => {
       ],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const inserts = qr.find(/INSERT INTO audit_log_entries/);
     expect(inserts[0].sql).toMatch(/category, level, source/);
@@ -727,7 +939,7 @@ describe('ImportWorkspace', () => {
       auditLog: [{ action: 'ticket-created', entityType: 'ticket', entityId: 't-1', userEmail: 'alice@example.com', metadata: null, createdAt: '2026-01-01T00:00:00.000Z' }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(result.ticketsImported).toBe(1);
     expect(result.auditLogImported).toBe(1);
@@ -750,7 +962,7 @@ describe('ImportWorkspace', () => {
       participants: [{ ticketId: 't-1', userEmail: null, role: 'follower' }],
     });
 
-    const { result, newMembers } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result, newMembers } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [userInsert] = qr.find(/INSERT INTO users/);
     expect(userInsert.params.slice(1)).toEqual(['former@example.com', expect.any(String), 'Former', 'F', true, true]);
@@ -774,7 +986,7 @@ describe('ImportWorkspace', () => {
       comments: [{ id: 'c-1', content: 'by gone', ticketId: 't-1', authorEmail: 'gone@example.com', mentionedUserIds: [], createdAt: '2026-01-01T00:00:00.000Z' }],
     });
 
-    const { result, newMembers } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result, newMembers } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const userInserts = qr.find(/INSERT INTO users/);
     expect(userInserts.map((q) => [q.params[1], q.params[5]])).toEqual([
@@ -792,7 +1004,7 @@ describe('ImportWorkspace', () => {
   it('rejects a user whose isActive is not a boolean', async () => {
     const qr = new FakeQueryRunner(answer);
     const data = emptyExport({ users: [{ email: 'a@example.com', firstName: 'A', lastName: 'A', role: 'agent', isActive: 'no' as unknown as boolean }] });
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
       .rejects.toThrow('Invalid export file: users[0].isActive must be true, false or absent');
   });
 
@@ -820,7 +1032,7 @@ describe('ImportWorkspace', () => {
       }],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [lookup] = qr.find(/FROM users WHERE id = ANY/);
     expect((lookup.params[0] as string[]).sort()).toEqual(['local-carol', 'src-ghost']);
@@ -860,7 +1072,7 @@ describe('ImportWorkspace', () => {
       })),
     });
 
-    await new ImportWorkspace(dataSourceOf(qr), new FakeS3Storage())
+    await new ImportWorkspace(dataSourceOf(qr), secrets, new FakeS3Storage())
       .execute('ws-target', data, { files: archiveOf({ 'files/a': Buffer.from('x') }) });
 
     const idOf = (table: string) => qr.find(new RegExp(`INSERT INTO ${table}`))[0].params[0];
@@ -896,7 +1108,7 @@ describe('ImportWorkspace', () => {
       auditLog: [{ action: 'ticket-created', entityType: 'ticket', entityId: 'src-t', userEmail: null, metadata: null, createdAt: '2026-01-01T00:00:00.000Z' }],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO tickets/)).toHaveLength(0);
     expect(qr.find(/INSERT INTO audit_log_entries/)[0].params[3]).toBe('existing-t');
@@ -918,7 +1130,7 @@ describe('ImportWorkspace', () => {
       attachments: [attachment('a-1', 'src-t', 'files/a-1'), attachment('a-2', 'src-t', null), attachment('a-3', 'new-t', null)] as any,
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(result).toMatchObject({ ticketsImported: 1, ticketsAlreadyPresent: 1, attachmentsOfExistingTickets: 1, attachmentsSkipped: 1 });
   });
@@ -932,11 +1144,11 @@ describe('ImportWorkspace', () => {
     });
     delete (legacy as Partial<WorkspaceExportData>).categories;
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', legacy);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', legacy);
 
     const [categoryInsert] = qr.find(/INSERT INTO ticket_categories/);
     expect(categoryInsert).toBeDefined();
-    const [newCategoryId, name, slug, color] = categoryInsert.params as string[];
+    const [newCategoryId, name, , , slug, color] = categoryInsert.params as string[];
     expect([name, slug, color]).toEqual(['Feature Request', 'feature-request', 'blue']);
 
     const [ticketInsert] = qr.find(/INSERT INTO tickets/);
@@ -965,11 +1177,11 @@ describe('ImportWorkspace organizations', () => {
       auditLog: [{ action: 'organization-created', entityType: 'organization', entityId: 'src-initech', userEmail: null, metadata: { organizationId: 'src-globex' }, createdAt: at }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const orgInserts = qr.find(/INSERT INTO organizations/);
     expect(orgInserts).toHaveLength(1);
-    const [initechId, name, , notes, domains, workspaceId] = orgInserts[0].params as string[];
+    const [initechId, name, , notes, domains, , workspaceId] = orgInserts[0].params as string[];
     expect([name, notes, domains, workspaceId]).toEqual(['Initech', 'n', '["x.com"]', 'ws-target']);
     expect(orgInserts[0].sql).not.toMatch(/logo/);
 
@@ -996,7 +1208,7 @@ describe('ImportWorkspace organizations', () => {
       users: [{ id: 'src-alice', email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'user', organizationId: 'src-globex' }],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO workspace_members/)).toHaveLength(0);
     const [update] = qr.find(/UPDATE workspace_members/);
@@ -1004,9 +1216,45 @@ describe('ImportWorkspace organizations', () => {
     expect(update.params).toEqual(['ws-target', 'u-1', qr.find(/INSERT INTO organizations/)[0].params[0]]);
   });
 
+  it('carries the reference, giving a reused organization the one it lacks and dropping one already taken', async () => {
+    const qr = new FakeQueryRunner((sql) => {
+      if (/FROM organizations WHERE/.test(sql)) {
+        return [{ id: 'org-globex', name: 'Globex', reference: null }, { id: 'org-taken', name: 'Taken Ltd', reference: 'INI' }];
+      }
+      if (/MAX\("ticketNumber"\)/.test(sql)) return [{ max: 0 }];
+      return [];
+    });
+    const data = emptyExport({
+      organizations: [
+        { ...org('src-globex', 'Globex'), reference: 'glx' },
+        { ...org('src-initech', 'Initech'), reference: 'INI' },
+        { ...org('src-hooli', 'Hooli'), reference: 'HOOLI' },
+        { ...org('src-pied', 'Pied Piper'), reference: 'not valid' },
+      ],
+    });
+
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    const [setReference] = qr.find(/UPDATE organizations SET reference/);
+    expect(setReference.params).toEqual(['org-globex', 'GLX']);
+    // [name, reference]: Initech's reference is another organization's in the target
+    expect(qr.find(/INSERT INTO organizations/).map((q) => [q.params[1], q.params[5]])).toEqual([
+      ['Initech', null],
+      ['Hooli', 'HOOLI'],
+      ['Pied Piper', null],
+    ]);
+  });
+
+  it('rejects an organization reference that is not text', async () => {
+    const qr = new FakeQueryRunner(() => []);
+    const data = emptyExport({ organizations: [{ ...org('o', 'Globex'), reference: 42 as unknown as string }] });
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
+      .rejects.toThrow('organizations[0].reference must be text or null');
+  });
+
   it('rejects an organization without a name', async () => {
     const qr = new FakeQueryRunner(() => []);
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', emptyExport({ organizations: [org('o', ' ')] })))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', emptyExport({ organizations: [org('o', ' ')] })))
       .rejects.toThrow('Invalid export file: organizations[0].name is required');
   });
 });
@@ -1031,7 +1279,7 @@ describe('ImportWorkspace departments', () => {
       auditLog: [{ action: 'department-created', entityType: 'department', entityId: 'src-tech', userEmail: null, metadata: { departmentId: 'src-billing' }, createdAt: at }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const deptInserts = qr.find(/INSERT INTO departments/);
     expect(deptInserts.map((q) => q.params.slice(1, 4))).toEqual([['Tech', 'Tech team', 'ws-target']]);
@@ -1052,7 +1300,7 @@ describe('ImportWorkspace departments', () => {
   it('rejects a department whose members are not a list of emails', async () => {
     const qr = new FakeQueryRunner(() => []);
     const data = emptyExport({ departments: [{ id: 'd', name: 'D', description: null, memberEmails: [''], createdAt: at }] });
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
       .rejects.toThrow('Invalid export file: departments[0].memberEmails must be a list of emails');
   });
 });
@@ -1079,7 +1327,7 @@ describe('ImportWorkspace projects', () => {
       auditLog: [{ action: 'project-created', entityType: 'project', entityId: 'src-app', userEmail: null, metadata: { projectId: 'src-web' }, createdAt: at }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [featureInsert] = qr.find(/INSERT INTO ticket_categories/);
     const projectInserts = qr.find(/INSERT INTO projects/);
@@ -1114,7 +1362,7 @@ describe('ImportWorkspace ticket fields', () => {
       }],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [insert] = qr.find(/INSERT INTO tickets/);
     expect(insert.sql).toMatch(/source, "registeredById", "originDate", "descriptionEditedAt"/);
@@ -1129,9 +1377,60 @@ describe('ImportWorkspace ticket fields', () => {
       tickets: [ticket('t-1', null)],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO tickets/)[0].params.slice(22, 27)).toEqual(['ui', null, null, null, null]);
+  });
+
+  it('carries what the customer side does not get, without source ids, and the address it was received on', async () => {
+    const qr = new FakeQueryRunner(answer);
+    const mailbox = {
+      originId: 'mb-o', address: 'abuse@acme.com', type: 'imap', imapHost: 'imap.acme.com', imapPort: 993, imapUser: 'abuse', encryption: 'tls',
+      imapFolder: 'INBOX', pollInterval: 300, addressMode: 'aliases', acceptedAddresses: ['abuse-reports@acme.com'], postProcessAction: 'none', postProcessFolder: null,
+    };
+    const data = emptyExport({
+      users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+      mailboxes: [mailbox],
+      tickets: [{
+        ...ticket('t-1', null), mailboxOriginId: 'mb-o', receivedAddress: 'abuse-reports@acme.com',
+        customerNotices: { muted: ['received', 'satisfaction-survey'], setBy: { by: 'mailbox', label: 'abuse@acme.com', id: 'mb-src', at: '2026-01-01T00:00:00.000Z' } },
+      }],
+    });
+
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    const [insert] = qr.find(/INSERT INTO tickets/);
+    expect(insert.sql).toMatch(/"customerNotices", "receivedAddress"/);
+    expect(JSON.parse(insert.params[34] as string)).toEqual({
+      muted: ['received', 'satisfaction-survey'], setBy: { by: 'mailbox', label: 'abuse@acme.com', at: '2026-01-01T00:00:00.000Z' },
+    });
+    expect(insert.params[35]).toBe('abuse-reports@acme.com');
+  });
+
+  it('reads an older file: nothing muted, or everything when a rule had stopped the emails', async () => {
+    const qr = new FakeQueryRunner(answer);
+    const data = emptyExport({
+      users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+      tickets: [{ ...ticket('t-1', null), receivedAddress: 'gone@acme.com' }, { ...ticket('t-2', null), reference: 'REF-T-2', emailsDisabled: true }],
+    });
+
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    const [plain, quiet] = qr.find(/INSERT INTO tickets/);
+    expect(JSON.parse(plain.params[34] as string)).toEqual({ muted: [] });
+    // No mailbox here for it: the address it was received on means nothing
+    expect(plain.params[35]).toBeNull();
+    expect(JSON.parse(quiet.params[34] as string)).toEqual({ muted: 'all', setBy: { by: 'rule', at: expect.any(String) } });
+  });
+
+  it('rejects customer emails that are not an object', async () => {
+    const qr = new FakeQueryRunner(answer);
+    const data = emptyExport({
+      users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+      tickets: [{ ...ticket('t-1', null), customerNotices: 'all' as never }],
+    });
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
+      .rejects.toThrow('Invalid export file: tickets[0].customerNotices must be an object');
   });
 
   it('rejects an unknown ticket source', async () => {
@@ -1140,7 +1439,7 @@ describe('ImportWorkspace ticket fields', () => {
       users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
       tickets: [{ ...ticket('t-1', null), source: 'fax' }],
     });
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
       .rejects.toThrow('Invalid export file: tickets[0].source must be one of: ui, email, portal, api');
   });
 });
@@ -1172,7 +1471,7 @@ describe('ImportWorkspace edit history', () => {
       ],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [ticketInsert] = qr.find(/INSERT INTO tickets/);
     const [commentInsert] = qr.find(/INSERT INTO comments/);
@@ -1203,7 +1502,7 @@ describe('ImportWorkspace edit history', () => {
       ],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [ticketInsert] = qr.find(/INSERT INTO tickets/);
     const [commentInsert] = qr.find(/INSERT INTO comments/);
@@ -1216,13 +1515,13 @@ describe('ImportWorkspace edit history', () => {
   it('rejects quoted text of an unknown kind', async () => {
     const qr = new FakeQueryRunner(() => []);
     const data = emptyExport({ emailQuotes: [{ ticketId: 't', commentId: null, content: 'x', method: 'guess' } as never] });
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data)).rejects.toThrow('emailQuotes[0].method');
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data)).rejects.toThrow('emailQuotes[0].method');
   });
 
   it('rejects an edit without content', async () => {
     const qr = new FakeQueryRunner(() => []);
     const data = emptyExport({ commentEdits: [{ commentId: 'c', editedByEmail: null, createdAt: at } as never] });
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
       .rejects.toThrow('Invalid export file: commentEdits[0].content must be text');
   });
 });
@@ -1244,7 +1543,7 @@ describe('ImportWorkspace knowledge base', () => {
       comments: [{ id: 'c-1', content: evil, ticketId: 't-1', authorEmail: 'alice@example.com', mentionedUserIds: [], createdAt: '2026-01-01T00:00:00.000Z' }],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const stored = [...qr.find(/INSERT INTO tickets/), ...qr.find(/INSERT INTO comments/)].map((q) => JSON.stringify(q.params));
     for (const row of stored) {
@@ -1280,7 +1579,7 @@ describe('ImportWorkspace knowledge base', () => {
       ],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const categoryInserts = qr.find(/INSERT INTO kb_categories/);
     expect(categoryInserts.map((q) => q.params.slice(1, 6))).toEqual([['FAQ', 'faq', 'help', 1, 'ws-target']]);
@@ -1300,7 +1599,7 @@ describe('ImportWorkspace knowledge base', () => {
   it('rejects an article with an unknown status', async () => {
     const qr = new FakeQueryRunner(() => []);
     const data = emptyExport({ kbArticles: [{ ...article('a', 'a', 'c'), status: 'archived' }] });
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
       .rejects.toThrow('Invalid export file: kbArticles[0].status must be one of: draft, published');
   });
 });
@@ -1316,7 +1615,7 @@ describe('ImportWorkspace settings overwrite', () => {
 
   it('changes no workspace setting when the caller asks for none', async () => {
     const qr = new FakeQueryRunner(answer);
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', source());
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', source());
 
     expect(qr.find(/UPDATE workspaces/)).toHaveLength(0);
     expect(result.settingsApplied).toEqual([]);
@@ -1324,7 +1623,7 @@ describe('ImportWorkspace settings overwrite', () => {
 
   it('overwrites only the requested settings, merging the palette into the existing metadata', async () => {
     const qr = new FakeQueryRunner(answer);
-    const { result } = await new ImportWorkspace(dataSourceOf(qr))
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets)
       .execute('ws-target', source(), { overwrite: ['branding', 'palette'] });
 
     const [update] = qr.find(/UPDATE workspaces/);
@@ -1338,7 +1637,7 @@ describe('ImportWorkspace settings overwrite', () => {
   it('leaves a setting untouched when the file has no value for it, even if asked to overwrite it', async () => {
     const qr = new FakeQueryRunner(answer);
     const empty = emptyExport({ workspace: { name: 'Acme', description: '', slaPolicy: null, metadata: null, appName: null, appSubtitle: null } });
-    const { result } = await new ImportWorkspace(dataSourceOf(qr))
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets)
       .execute('ws-target', empty, { overwrite: ['palette', 'sla', 'description', 'branding'] });
 
     expect(qr.find(/UPDATE workspaces/)).toHaveLength(0);
@@ -1347,7 +1646,7 @@ describe('ImportWorkspace settings overwrite', () => {
 
   it('overwrites the SLA policy and description when asked', async () => {
     const qr = new FakeQueryRunner(answer);
-    const { result } = await new ImportWorkspace(dataSourceOf(qr))
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets)
       .execute('ws-target', source(), { overwrite: ['sla', 'description'] });
 
     const [update] = qr.find(/UPDATE workspaces/);
@@ -1358,8 +1657,8 @@ describe('ImportWorkspace settings overwrite', () => {
 
   it('rejects an unknown overwrite key before touching the database', async () => {
     const qr = new FakeQueryRunner(answer);
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', source(), { overwrite: ['palette', 'logo'] }))
-      .rejects.toThrow(new DomainValidationError('Unknown overwrite setting: logo. Allowed: palette, sla, description, branding, name, emailSender, customDomain, analytics, ticketReference'));
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', source(), { overwrite: ['palette', 'logo'] }))
+      .rejects.toThrow(new DomainValidationError('Unknown overwrite setting: logo. Allowed: palette, sla, description, branding, name, emailSender, customDomain, analytics, ticketReference, emailTemplates'));
     expect(qr.queries).toHaveLength(0);
   });
 
@@ -1367,7 +1666,7 @@ describe('ImportWorkspace settings overwrite', () => {
     const qr = new FakeQueryRunner(answer);
     const data = source();
     data.workspace.appSubtitle = 'x'.repeat(31);
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
       .rejects.toThrow('Invalid export file: workspace.appSubtitle must be at most 30 characters');
   });
 });
@@ -1412,7 +1711,7 @@ describe('ImportWorkspace validation', () => {
 
   async function importError(data: unknown): Promise<Error> {
     const qr = new FakeQueryRunner(() => []);
-    const error = await new ImportWorkspace(dataSourceOf(qr))
+    const error = await new ImportWorkspace(dataSourceOf(qr), secrets)
       .execute('ws-target', data as WorkspaceExportData)
       .then(() => null, (e: Error) => e);
     expect(error).toBeInstanceOf(DomainValidationError);
@@ -1493,7 +1792,7 @@ describe('buildImportPreview', () => {
     const preview = buildImportPreview(emptyExport({
       workspace: { name: 'Acme', description: '', slaPolicy: null, metadata: { palette: '' }, appName: null, appSubtitle: '' },
     }));
-    expect(preview.settings).toEqual({ palette: null, sla: false, description: null, branding: null, name: 'Acme', emailSender: null, customDomain: null, customDomainConflict: false, analytics: null, ticketReference: null });
+    expect(preview.settings).toEqual({ palette: null, sla: false, description: null, branding: null, name: 'Acme', emailSender: null, customDomain: null, customDomainConflict: false, analytics: null, ticketReference: null, emailTemplates: null });
   });
 
   it('reports the settings the file carries', () => {
@@ -1506,7 +1805,7 @@ describe('buildImportPreview', () => {
     expect(preview.settings).toEqual({
       palette: 'ocean', sla: true, description: 'Support desk',
       branding: { appName: 'Acme Help', appSubtitle: null, logo: false, icon: false },
-      name: 'Acme', emailSender: null, customDomain: null, customDomainConflict: false, analytics: null, ticketReference: null,
+      name: 'Acme', emailSender: null, customDomain: null, customDomainConflict: false, analytics: null, ticketReference: null, emailTemplates: null,
     });
   });
 
@@ -1514,7 +1813,7 @@ describe('buildImportPreview', () => {
     const sender = { smtpHost: 'smtp.acme.com', smtpPort: 587, smtpUser: 'mailer', smtpFrom: 'no-reply@acme.com', encryption: 'tls', fromName: null, fromEmail: null };
     const mailbox = {
       originId: 'mb', address: 'a@acme.com', type: 'imap', imapHost: null, imapPort: null, imapUser: null, encryption: 'tls',
-      imapFolder: null, pollInterval: null, addressMode: 'all', acceptedAddresses: [], autoReply: true, postProcessAction: 'none', postProcessFolder: null,
+      imapFolder: null, pollInterval: null, addressMode: 'all', acceptedAddresses: [], customerNotices: { muted: [] }, postProcessAction: 'none', postProcessFolder: null,
     };
     const preview = buildImportPreview(emptyExport({
       credentialsIncluded: true,
@@ -1586,7 +1885,7 @@ describe('ExportWorkspace files', () => {
     await storage.upload(Buffer.from('<svg/>'), 'workspaces/ws-1/icon.svg', 'image/svg+xml');
     await storage.upload(Buffer.from('webp!'), 'organizations/org-1/logo.webp', 'image/webp');
     const qr = new FakeQueryRunner(answer);
-    return { qr, bundle: await new ExportWorkspace(dataSourceOf(qr), storage).prepare('ws-1') };
+    return { qr, bundle: await new ExportWorkspace(dataSourceOf(qr), secrets, storage).prepare('ws-1') };
   }
 
   it('refers to files by archive path, never by storage key, and lists the stored files to carry', async () => {
@@ -1647,7 +1946,7 @@ describe('ImportWorkspace files', () => {
     const storage = new FakeS3Storage();
     const data = withAttachments([attachment('src-a', { file: 'files/one', s3Key: 'attachments/victim/secret.pdf', size: 1 })]);
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage)
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage)
       .execute('ws-target', data, { files: archiveOf({ 'files/one': Buffer.from('bytes!') }) });
 
     const [insert] = qr.find(/INSERT INTO attachments/);
@@ -1670,7 +1969,7 @@ describe('ImportWorkspace files', () => {
       attachment('carried', { file: 'files/one' }),
     ]);
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage)
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage)
       .execute('ws-target', data, { files: archiveOf({ 'files/one': Buffer.from('x') }) });
 
     expect(result).toMatchObject({ attachmentsImported: 1, attachmentsSkipped: 2 });
@@ -1682,7 +1981,7 @@ describe('ImportWorkspace files', () => {
     const storage = new FakeS3Storage();
     const data = withAttachments([attachment('old', { s3Key: 'attachments/other-ws/file.pdf' })], { version: '1.15.0' });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data);
 
     expect(result).toMatchObject({ attachmentsImported: 0, attachmentsSkipped: 1 });
     expect(qr.find(/INSERT INTO attachments/)).toHaveLength(0);
@@ -1691,7 +1990,7 @@ describe('ImportWorkspace files', () => {
 
   it('imports no file at all without storage', async () => {
     const qr = new FakeQueryRunner(answer);
-    const { result } = await new ImportWorkspace(dataSourceOf(qr))
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets)
       .execute('ws-target', withAttachments([attachment('a', { file: 'files/one' })]), { files: archiveOf({ 'files/one': Buffer.from('x') }) });
     expect(result).toMatchObject({ attachmentsImported: 0, attachmentsSkipped: 1 });
   });
@@ -1708,7 +2007,7 @@ describe('ImportWorkspace files', () => {
       { auditLog: [{ action: 'x', entityType: 'ticket', entityId: 'src-t', userEmail: null, metadata: null, createdAt: at }] },
     );
     const files = archiveOf({ 'files/one': Buffer.from('1'), 'files/two': Buffer.from('2') });
-    const service = new ImportWorkspace(dataSourceOf(qr), storage, (key) => failures.push(key));
+    const service = new ImportWorkspace(dataSourceOf(qr), secrets, storage, (key) => failures.push(key));
     const original = storage.putStream.bind(storage);
     storage.putStream = async (key, stream, mime, size) => {
       await original(key, stream, mime, size);
@@ -1736,7 +2035,7 @@ describe('ImportWorkspace files', () => {
       ],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr), storage)
+    await new ImportWorkspace(dataSourceOf(qr), secrets, storage)
       .execute('ws-target', data, { files: archiveOf({ 'files/logo': Buffer.from('png'), 'files/exe': Buffer.from('MZ!') }) });
 
     const orgIds = qr.find(/INSERT INTO organizations/).map((q) => q.params[0]);
@@ -1754,14 +2053,14 @@ describe('ImportWorkspace files', () => {
 
     const untouched = new FakeS3Storage();
     const qr1 = new FakeQueryRunner(answer);
-    await new ImportWorkspace(dataSourceOf(qr1), untouched).execute('ws-target', data(), { files });
+    await new ImportWorkspace(dataSourceOf(qr1), secrets, untouched).execute('ws-target', data(), { files });
     expect(untouched.uploadedKeys).toEqual([]);
     expect(qr1.find(/UPDATE workspaces/)).toHaveLength(0);
 
     const storage = new FakeS3Storage();
     await storage.upload(Buffer.from('old'), 'workspaces/ws-target/logo.png', 'image/png');
     const qr = new FakeQueryRunner(answer);
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data(), { files, overwrite: ['branding'] });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data(), { files, overwrite: ['branding'] });
 
     const [update] = qr.find(/UPDATE workspaces SET/);
     expect(update.sql).toMatch(/logo = \$2, icon = \$3/);
@@ -1782,7 +2081,7 @@ describe('ImportWorkspace files', () => {
     });
     const storage = new FakeS3Storage();
     const qr = new FakeQueryRunner(answer);
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage)
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage)
       .execute('ws-target', data, { files: archiveOf({ 'files/icon': big }), overwrite: ['branding'] });
     expect(storage.uploadedKeys).toEqual([]);
     expect(result.settingsApplied).toEqual([]);
@@ -1871,7 +2170,7 @@ describe('ImportWorkspace files are stored before the transaction', () => {
     const put = storage.putStream.bind(storage);
     storage.putStream = async (...args) => { events.push('put'); await put(...args); };
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data(), { files });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data(), { files });
 
     expect(events).toEqual(['put', 'begin', 'lock', 'insert']);
     const [insert] = qr.find(/INSERT INTO attachments/);
@@ -1886,7 +2185,7 @@ describe('ImportWorkspace files are stored before the transaction', () => {
       return base(sql, params);
     });
     const storage = new FakeS3Storage();
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data({
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data({
       organizations: [{ id: 'src-org', name: 'Globex', description: null, notes: null, domains: [], createdAt: at, logoFile: { file: 'files/logo', fileName: 'logo.png', mimeType: 'image/png', size: 3 } }],
     }), { files });
 
@@ -1898,7 +2197,7 @@ describe('ImportWorkspace files are stored before the transaction', () => {
   it('creates a new organization with the id its logo key was stored under', async () => {
     const qr = new FakeQueryRunner(base);
     const storage = new FakeS3Storage();
-    await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data({
+    await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data({
       organizations: [{ id: 'src-org', name: 'Globex', description: null, notes: null, domains: [], createdAt: at, logoFile: { file: 'files/logo', fileName: 'logo.png', mimeType: 'image/png', size: 3 } }],
     }), { files });
 
@@ -1917,7 +2216,7 @@ describe('ImportWorkspace files are stored before the transaction', () => {
       return base(sql, params);
     });
     const storage = new FakeS3Storage();
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data(), { files });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data(), { files });
 
     expect(qr.committed).toBe(true);
     expect(result.attachmentsImported).toBe(0);
@@ -1939,7 +2238,7 @@ describe('ImportWorkspace files are stored before the transaction', () => {
     const twoAttachments = data();
     twoAttachments.attachments.push({ ...twoAttachments.attachments[0], id: 'b', file: 'files/b' });
 
-    await expect(new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', twoAttachments, { files: two }))
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', twoAttachments, { files: two }))
       .rejects.toThrow('storage is down');
 
     expect(events).toEqual([]);
@@ -2003,7 +2302,7 @@ describe('ImportWorkspace identity', () => {
       descriptionEdits: [{ id: 'e-src', ticketId: 't-src', content: 'old', editedByEmail: 'alice@example.com', createdAt: at }],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const ticketId = qr.find(/INSERT INTO tickets/)[0].params[0];
     const commentId = qr.find(/INSERT INTO comments/)[0].params[0];
@@ -2030,7 +2329,7 @@ describe('ImportWorkspace identity', () => {
     }));
     const data = emptyExport({ users: [alice], tickets: [{ ...ticket('t-src', null), originId: 't-origin' }] });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO tickets/)).toHaveLength(0);
     expect(result).toMatchObject({ ticketsImported: 0, ticketsAlreadyPresent: 1 });
@@ -2048,7 +2347,7 @@ describe('ImportWorkspace identity', () => {
       tickets: [{ ...ticket('b-t', null), originId: 'home-t', tagIds: ['b-tag'] }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(qr.find(/INSERT INTO tickets/)).toHaveLength(0);
     expect(qr.find(/INSERT INTO tags/)).toHaveLength(0);
@@ -2067,7 +2366,7 @@ describe('ImportWorkspace identity', () => {
       tickets: [{ ...ticket('t-src', null), originId: 't-origin' }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(result).toMatchObject({ ticketsImported: 1, tagsImported: 0 });
     const ticketId = qr.find(/INSERT INTO tickets/)[0].params[0];
@@ -2086,7 +2385,7 @@ describe('ImportWorkspace identity', () => {
       tickets: [{ ...ticket('t-src', null), originId: 't-origin' }],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(linksWritten(qr)).toEqual(expect.arrayContaining([['ticket', 't-origin', 'existing-t'], ['organization', 'org-origin', 'org-here']]));
   });
@@ -2104,7 +2403,7 @@ describe('ImportWorkspace identity', () => {
       tickets: [{ ...ticket('t-src', null), organizationId: 'org-src', tagIds: ['tag-src'] }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(result).toMatchObject({ organizationsImported: 0, tagsImported: 0 });
     expect(qr.find(/INSERT INTO tickets/)[0].params[19]).toBe('org-renamed');
@@ -2122,7 +2421,7 @@ describe('ImportWorkspace identity', () => {
       tickets: [ticket('t-src', 'bug')],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(result.categoriesImported).toBe(0);
     expect(qr.find(/INSERT INTO ticket_categories/)).toHaveLength(0);
@@ -2141,7 +2440,7 @@ describe('ImportWorkspace identity', () => {
       attachments: [{ id: 'a', fileName: 'a.pdf', originalName: 'a.pdf', mimeType: 'application/pdf', size: 3, file: 'files/a', ticketId: 't-src', commentId: null, uploadedByEmail: null, createdAt: at }],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr), storage)
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage)
       .execute('ws-target', data, { files: archiveOf({ 'files/a': Buffer.from('aaa') }) });
 
     expect(storage.uploadedKeys).toEqual([]);
@@ -2152,7 +2451,7 @@ describe('ImportWorkspace identity', () => {
     const qr = new FakeQueryRunner(answerFrom({}));
     const data = emptyExport({ users: [alice], tickets: [{ ...ticket('t-src', null), originId: 'x'.repeat(40) }] });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(result.ticketsImported).toBe(1);
     expect(linksWritten(qr)).toEqual([]);
@@ -2161,7 +2460,7 @@ describe('ImportWorkspace identity', () => {
   it('rejects an origin id that is not text', async () => {
     const qr = new FakeQueryRunner(answerFrom({}));
     const data = emptyExport({ users: [alice], tickets: [{ ...ticket('t-src', null), originId: 42 as unknown as string }] });
-    await expect(new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data)).rejects.toThrow(/tickets\[0\]\.originId/);
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data)).rejects.toThrow(/tickets\[0\]\.originId/);
   });
 });
 
@@ -2180,7 +2479,7 @@ describe('ImportWorkspace completeExisting', () => {
   });
   const run = async (rows: TableRows, data: WorkspaceExportData, completeExisting = true) => {
     const qr = new FakeQueryRunner(answerFrom({ ...here, ...rows }));
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data, { completeExisting });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data, { completeExisting });
     return { qr, result };
   };
 
@@ -2291,7 +2590,7 @@ describe('ImportWorkspace completeExisting', () => {
       ],
     });
 
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data, { completeExisting: true });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data, { completeExisting: true });
 
     const commentInserts = qr.find(/INSERT INTO comments/);
     expect(commentInserts.map((q) => [q.params[1], q.params[2]])).toEqual([['c-new', 'existing-t']]);
@@ -2364,7 +2663,7 @@ describe('ImportWorkspace completeExisting', () => {
       const qr = new FakeQueryRunner(answerFrom(rows));
       const storage = new FakeS3Storage();
 
-      const { result } = await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data(), { files, completeExisting: true });
+      const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data(), { files, completeExisting: true });
 
       expect(storage.uploadedKeys).toHaveLength(1);
       const [insert] = qr.find(/INSERT INTO attachments/);
@@ -2385,7 +2684,7 @@ describe('ImportWorkspace completeExisting', () => {
       });
       const storage = new FakeS3Storage();
 
-      await expect(new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data(), { files, completeExisting: true }))
+      await expect(new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data(), { files, completeExisting: true }))
         .rejects.toThrow('database went away');
 
       expect(qr.rolledBack).toBe(true);
@@ -2397,7 +2696,7 @@ describe('ImportWorkspace completeExisting', () => {
       const qr = new FakeQueryRunner(answerFrom(rows));
       const storage = new FakeS3Storage();
 
-      const { result } = await new ImportWorkspace(dataSourceOf(qr), storage).execute('ws-target', data(), { files });
+      const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets, storage).execute('ws-target', data(), { files });
 
       expect(storage.uploadedKeys).toEqual([]);
       expect(result).toMatchObject({ attachmentsImported: 0, attachmentsOfExistingTickets: 2 });
@@ -2411,7 +2710,7 @@ describe('ImportWorkspace configuration', () => {
   const mailbox = (extra: Partial<WorkspaceExportData['mailboxes'][number]> = {}): WorkspaceExportData['mailboxes'][number] => ({
     id: 'mb-src', originId: 'mb-origin', address: 'support@acme.com', type: 'imap', imapHost: 'imap.acme.com', imapPort: 993,
     imapUser: 'support', encryption: 'tls', imapFolder: 'INBOX', pollInterval: 30, addressMode: 'all',
-    acceptedAddresses: [], autoReply: true, postProcessAction: 'none', postProcessFolder: null, ...extra,
+    acceptedAddresses: [], customerNotices: { muted: [] }, postProcessAction: 'none', postProcessFolder: null, ...extra,
   });
   const rule = (extra: Partial<WorkspaceExportData['emailRules'][number]> = {}): WorkspaceExportData['emailRules'][number] => ({
     id: 'r-src', originId: 'r-origin', name: 'Billing', position: 2, isActive: true,
@@ -2420,7 +2719,7 @@ describe('ImportWorkspace configuration', () => {
   });
   const run = async (rows: TableRows, data: WorkspaceExportData, options: Parameters<ImportWorkspace['execute']>[2] = {}) => {
     const qr = new FakeQueryRunner(answerFrom(rows));
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data, options);
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data, options);
     return { qr, result };
   };
 
@@ -2437,11 +2736,66 @@ describe('ImportWorkspace configuration', () => {
       expect(linksWritten(qr)).toContainEqual(['mailbox', 'mb-origin', id]);
     });
 
-    it('stores the IMAP password a file with credentials carries, still paused', async () => {
+    it('carries the customer emails and "read from" of a mailbox, paused since the import', async () => {
+      const { qr } = await run({}, emptyExport({ mailboxes: [mailbox({ customerNotices: { muted: 'all' }, readFrom: '2026-11-28T10:15:00.000Z' })] }));
+
+      const [insert] = qr.find(/INSERT INTO mailboxes/);
+      expect(insert.sql).toMatch(/"customerNotices"/);
+      expect(insert.sql).toMatch(/"readFrom", "pausedAt"/);
+      expect(insert.sql).toContain('$25, now(), $26, $27)');
+      expect(JSON.parse(insert.params[13] as string)).toEqual({ muted: 'all' });
+      expect(insert.params[24]).toBe('2026-11-28T10:15:00.000Z');
+    });
+
+    it('reads the confirmation switch of an older file as the migration did', async () => {
+      const { customerNotices: _none, ...old } = mailbox();
+      const { qr } = await run({}, emptyExport({ mailboxes: [{ ...old, autoReply: false }, { ...old, originId: 'mb-2', address: 'b@acme.com', autoReply: true }] }));
+
+      const [quiet, plain] = qr.find(/INSERT INTO mailboxes/);
+      expect(JSON.parse(quiet.params[13] as string)).toEqual({ muted: ['received'] });
+      expect(JSON.parse(plain.params[13] as string)).toEqual({ muted: [] });
+      expect(plain.params[24]).toBeNull();
+    });
+
+    it('carries whether it saves a copy of what it sends and its Sent folder', async () => {
+      const { qr } = await run({}, emptyExport({ mailboxes: [mailbox({ saveSentCopy: true, sentFolder: ' Sent Items ' })] }));
+
+      const [insert] = qr.find(/INSERT INTO mailboxes/);
+      expect(insert.sql).toMatch(/"readFrom", "pausedAt", "saveSentCopy", "sentFolder"\s*\) VALUES/);
+      expect(insert.params).toHaveLength(27);
+      expect(insert.params[25]).toBe(true);
+      expect(insert.params[26]).toBe('Sent Items');
+    });
+
+    it('reads an older file without them as off, folder detected', async () => {
+      const { qr } = await run({}, emptyExport({ mailboxes: [mailbox()] }));
+      const [insert] = qr.find(/INSERT INTO mailboxes/);
+      expect(insert.params[25]).toBe(false);
+      expect(insert.params[26]).toBeNull();
+    });
+
+    it('drops a Sent folder that is the folder the mailbox reads, so it is detected', async () => {
+      const { qr } = await run({}, emptyExport({ mailboxes: [mailbox({ saveSentCopy: true, imapFolder: 'INBOX', sentFolder: 'inbox' })] }));
+      const [insert] = qr.find(/INSERT INTO mailboxes/);
+      expect(insert.params[25]).toBe(true);
+      expect(insert.params[26]).toBeNull();
+    });
+
+    it('refuses a file whose saveSentCopy is not true or false', async () => {
+      await expect(run({}, emptyExport({ mailboxes: [mailbox({ saveSentCopy: 'yes' as unknown as boolean })] }))).rejects.toThrow('Invalid export file: mailboxes[0].saveSentCopy must be true, false or absent');
+    });
+
+    it('gives a mailbox without an interval in the file the default of 5 minutes', async () => {
+      const { qr } = await run({}, emptyExport({ mailboxes: [mailbox({ pollInterval: null })] }));
+      expect(qr.find(/INSERT INTO mailboxes/)[0].params[10]).toBe(300);
+    });
+
+    it('stores the IMAP password a file with credentials carries, encrypted, still paused', async () => {
       const { qr, result } = await run({}, emptyExport({ credentialsIncluded: true, mailboxes: [mailbox({ imapPass: 'secret' })] }));
 
       const [insert] = qr.find(/INSERT INTO mailboxes/);
-      expect(insert.params[7]).toBe('secret');
+      expect(insert.params[7]).not.toBe('secret');
+      expect(secrets.decrypt(insert.params[7] as string)).toBe('secret');
       expect(insert.sql).toMatch(/\$3, false,/);
       expect(result.credentialsIncluded).toBe(true);
     });
@@ -2487,7 +2841,7 @@ describe('ImportWorkspace configuration', () => {
 
     it('rejects a mailbox of an unknown type', async () => {
       await expect(run({}, emptyExport({ mailboxes: [mailbox({ type: 'pop3' })] })))
-        .rejects.toThrow('Invalid export file: mailboxes[0].type must be one of: webhook, imap');
+        .rejects.toThrow('Invalid export file: mailboxes[0].type must be one of: imap, webhook');
     });
   });
 
@@ -2516,10 +2870,12 @@ describe('ImportWorkspace configuration', () => {
 
       const mailboxId = qr.find(/INSERT INTO mailboxes/)[0].params[0];
       const [insert] = qr.find(/INSERT INTO email_rules/);
-      const [id, workspaceId, name, position, isActive, mailboxIds, conditions, actions] = insert.params as string[];
+      const [id, workspaceId, name, position, isActive, stopProcessing, mailboxIds, conditions, actions] = insert.params as string[];
       expect([workspaceId, name, position, isActive]).toEqual(['ws-target', 'Billing', 2, false]);
       expect(JSON.parse(mailboxIds)).toEqual([mailboxId]);
-      expect(JSON.parse(conditions)).toEqual([{ field: 'subject', operator: 'contains', value: 'invoice' }]);
+      // A file from before condition sets: one set, one line per condition, and the first match still wins
+      expect(JSON.parse(conditions)).toEqual([{ allOf: [{ anyOf: [{ field: 'subject', operator: 'contains', values: ['invoice'] }] }] }]);
+      expect(stopProcessing).toBe(true);
       expect(JSON.parse(actions)).toEqual([
         { type: 'set-department', value: 'dep-here' },
         { type: 'add-tags', value: 'tag-here' },
@@ -2537,7 +2893,17 @@ describe('ImportWorkspace configuration', () => {
 
       const [insert] = qr.find(/INSERT INTO email_rules/);
       expect(insert.params[4]).toBe(false);
-      expect(insert.params[5]).toBe('[]');
+      expect(insert.params[6]).toBe('[]');
+    });
+
+    it('keeps the condition sets and Stop here of a current file, and refuses broken ones', async () => {
+      const sets = [{ allOf: [{ anyOf: [{ field: 'from', operator: 'starts-with', values: ['noreply@', 'robot@'] }] }] }];
+      const { qr } = await run({}, emptyExport({ emailRules: [rule({ conditions: sets, stopProcessing: false })] }));
+      const [insert] = qr.find(/INSERT INTO email_rules/);
+      expect(insert.params[5]).toBe(false);
+      expect(JSON.parse(insert.params[7] as string)).toEqual(sets);
+
+      await expect(run({}, emptyExport({ emailRules: [rule({ conditions: [{ allOf: [] }] as any })] }))).rejects.toThrow(/conditions/);
     });
 
     it('reuses a rule with the same name instead of duplicating it', async () => {
@@ -2566,14 +2932,14 @@ describe('ImportWorkspace configuration', () => {
       expect(insert.sql).toMatch(/VALUES \(\$1, \$2, \$3, \$4, \$5, false\)/);
       const [id, workspaceId, url, events, secret] = insert.params as string[];
       expect([workspaceId, url, events]).toEqual(['ws-target', 'https://hooks.acme.com/x', 'ticket.created,comment.created']);
-      expect(secret).toMatch(/^[0-9a-f]{64}$/);
+      expect(secrets.decrypt(secret)).toMatch(/^[0-9a-f]{64}$/);
       expect(result.webhooksImported).toBe(1);
       expect(linksWritten(qr)).toContainEqual(['webhook', 'wh-origin', id]);
     });
 
-    it('keeps the secret a file with credentials carries', async () => {
+    it('keeps the secret a file with credentials carries, encrypted', async () => {
       const { qr } = await run({}, emptyExport({ credentialsIncluded: true, webhooks: [webhook({ secret: 'hook-secret' })] }));
-      expect(qr.find(/INSERT INTO webhooks/)[0].params[4]).toBe('hook-secret');
+      expect(secrets.decrypt(qr.find(/INSERT INTO webhooks/)[0].params[4] as string)).toBe('hook-secret');
     });
 
     it('reuses a webhook of the target with the same URL, leaving it untouched', async () => {
@@ -2606,7 +2972,8 @@ describe('ImportWorkspace configuration', () => {
 
       const [upsert] = qr.find(/INSERT INTO workspace_email_senders/);
       expect(upsert.sql).toMatch(/ON CONFLICT \("workspaceId"\) DO UPDATE SET/);
-      expect(upsert.params.slice(1)).toEqual(['ws-target', 'smtp.acme.com', 587, 'mailer', 'p', 'no-reply@acme.com', 'tls', 'Acme', null, expect.any(Date)]);
+      expect(upsert.params.slice(1)).toEqual(['ws-target', 'smtp.acme.com', 587, 'mailer', expect.any(String), 'no-reply@acme.com', 'tls', 'Acme', null, expect.any(Date)]);
+      expect(secrets.decrypt(upsert.params[5] as string)).toBe('p');
       expect(result.settingsApplied).toEqual(['emailSender']);
     });
 
@@ -2614,6 +2981,62 @@ describe('ImportWorkspace configuration', () => {
       const { qr, result } = await run({}, emptyExport({ emailSender: sender() }), { overwrite: ['emailSender'] });
       expect(qr.find(/workspace_email_senders/)).toHaveLength(0);
       expect(result.settingsApplied).toEqual([]);
+    });
+
+    it('unlinks a target sender that sent as a mailbox when it takes a server of its own', async () => {
+      const { qr } = await run({}, emptyExport({ credentialsIncluded: true, emailSender: sender({ smtpPass: 'p' }) }), { overwrite: ['emailSender'] });
+      expect(qr.find(/INSERT INTO workspace_email_senders/)[0].sql).toMatch(/"mailboxId" = NULL/);
+    });
+
+    describe('that sends as one of its mailboxes', () => {
+      const ownSmtp = { sendMode: 'own-smtp', smtpHost: 'smtp.acme.com', smtpPort: 587, smtpUser: null, smtpEncryption: 'tls', fromName: 'Acme Support' };
+      const linked = (extra: Partial<NonNullable<WorkspaceExportData['emailSender']>> = {}) => sender({
+        smtpHost: 'smtp.acme.com', smtpUser: 'support', smtpFrom: 'support@acme.com', fromName: 'Acme Support', fromEmail: 'support@acme.com',
+        mailboxOriginId: 'mb-origin', ...extra,
+      });
+
+      it('is linked to the mailbox the target reuses, with the id it has here, and saves no copy', async () => {
+        const here = { id: 'mb-here', address: 'support@acme.com', type: 'imap', sendMode: 'own-smtp', smtpHost: 'smtp.acme.com', smtpPort: 587 };
+        const { qr, result } = await run({ mailboxes: [here] }, emptyExport({ mailboxes: [mailbox(ownSmtp)], emailSender: linked() }), { overwrite: ['emailSender'] });
+
+        const [upsert] = qr.find(/INSERT INTO workspace_email_senders/);
+        expect(upsert.sql).toMatch(/"mailboxId"/);
+        expect(upsert.sql).toMatch(/DO UPDATE SET "mailboxId" = EXCLUDED."mailboxId"/);
+        expect(upsert.params.slice(1, 4)).toEqual(['ws-target', 'support@acme.com', 'mb-here']);
+        expect(result.settingsApplied).toEqual(['emailSender']);
+      });
+
+      it('is linked to the mailbox the import creates, with its new id', async () => {
+        const created = { id: 'ignored', address: 'other@acme.com', type: 'imap', sendMode: 'own-smtp', smtpHost: 'smtp.acme.com', smtpPort: 587 };
+        const { qr } = await run(
+          { mailboxes: [created] },
+          emptyExport({ credentialsIncluded: true, mailboxes: [mailbox({ ...ownSmtp, smtpPass: 'smtp-secret' })], emailSender: linked({ smtpPass: 'smtp-secret' }) }),
+          { overwrite: ['emailSender'] },
+        );
+
+        const newMailboxId = qr.find(/INSERT INTO mailboxes/)[0].params[0];
+        const [upsert] = qr.find(/INSERT INTO workspace_email_senders/);
+        expect(upsert.params[3]).toBe(newMailboxId);
+        // Linked, so the copy's password is not saved on the sender
+        expect(upsert.params).not.toContain('smtp-secret');
+      });
+
+      it('takes the copy of the server when the mailbox cannot send by itself here', async () => {
+        // Imported without its SMTP password, the mailbox sends as the workspace: linking it would be circular
+        const { qr, result } = await run({}, emptyExport({ credentialsIncluded: true, mailboxes: [mailbox(ownSmtp)], emailSender: linked({ smtpPass: 'smtp-secret' }) }), { overwrite: ['emailSender'] });
+
+        const [upsert] = qr.find(/INSERT INTO workspace_email_senders/);
+        expect(upsert.sql).toMatch(/"mailboxId" = NULL/);
+        expect(upsert.params.slice(1, 5)).toEqual(['ws-target', 'smtp.acme.com', 587, 'support']);
+        expect(secrets.decrypt(upsert.params[5] as string)).toBe('smtp-secret');
+        expect(result.settingsApplied).toEqual(['emailSender']);
+      });
+
+      it('is not applied when it can be neither linked nor copied (no password in the file)', async () => {
+        const { qr, result } = await run({}, emptyExport({ mailboxes: [mailbox(ownSmtp)], emailSender: linked() }), { overwrite: ['emailSender'] });
+        expect(qr.find(/workspace_email_senders/)).toHaveLength(0);
+        expect(result.settingsApplied).toEqual([]);
+      });
     });
   });
 
@@ -2714,7 +3137,7 @@ describe('workspace analytics in exports', () => {
   };
   const run = async (data: WorkspaceExportData, overwrite: string[] = []) => {
     const qr = new FakeQueryRunner(answerFrom({}));
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data, { overwrite });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data, { overwrite });
     return { qr, result };
   };
 
@@ -2724,7 +3147,7 @@ describe('workspace analytics in exports', () => {
       if (/FROM workspace_analytics_settings WHERE/.test(sql)) return [stored];
       return [];
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
     const [query] = qr.find(/FROM workspace_analytics_settings WHERE/);
     expect(query.sql).toMatch(/"workspaceId" = \$1/);
@@ -2734,7 +3157,7 @@ describe('workspace analytics in exports', () => {
 
     const none = await new ExportWorkspace(dataSourceOf(new FakeQueryRunner((sql) => (
       /FROM workspaces WHERE id/.test(sql) ? [{ name: 'Acme', description: '', slaPolicy: null, metadata: null }] : []
-    )))).execute('ws-1');
+    ))), secrets).execute('ws-1');
     expect(none.analytics).toBeNull();
   });
 
@@ -2803,7 +3226,7 @@ describe('ticket reference format in exports', () => {
   const secret = 'a'.repeat(64);
   const run = async (data: WorkspaceExportData, overwrite: string[] = []) => {
     const qr = new FakeQueryRunner(answerFrom({}));
-    const { result } = await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data, { overwrite });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data, { overwrite });
     return { qr, result };
   };
 
@@ -2813,8 +3236,9 @@ describe('ticket reference format in exports', () => {
       if (/FROM workspace_ticket_references WHERE/.test(sql)) return [{ style: 'random', prefix: 'ACME', secret }];
       return [];
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
-    expect(result.ticketReference).toEqual({ style: 'random', prefix: 'ACME', secret });
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
+    expect(result.ticketReference).toEqual({ style: 'random', prefix: 'ACME', secret, includeOrganization: false });
+    expect(qr.find(/FROM workspace_ticket_references WHERE/)[0].sql).toMatch(/"includeOrganization"/);
     const [query] = qr.find(/FROM workspace_ticket_references WHERE/);
     expect(query.params).toEqual(['ws-1']);
   });
@@ -2854,7 +3278,7 @@ describe('ticket reference format in exports', () => {
       }
       return [];
     });
-    const result = await new ExportWorkspace(dataSourceOf(qr)).execute('ws-1');
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
     expect(result.tickets.map((t) => t.reference)).toEqual(['TK-000001', 'SUP-000002']);
   });
 
@@ -2876,7 +3300,7 @@ describe('ticket reference format in exports', () => {
       ],
     });
 
-    await new ImportWorkspace(dataSourceOf(qr)).execute('ws-target', data);
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const inserts = qr.find(/INSERT INTO tickets/);
     // [name, number, reference]: t-1 keeps its reference (upper case); t-2's is taken in the target,
@@ -2903,8 +3327,73 @@ describe('ticket reference format in exports', () => {
     const { qr, result } = await run(emptyExport({ ticketReference: { style: 'random', prefix: 'acme', secret } }), ['ticketReference']);
     const [upsert] = qr.find(/INSERT INTO workspace_ticket_references/);
     expect(upsert.sql).toMatch(/ON CONFLICT \("workspaceId"\) DO UPDATE SET/);
-    expect(upsert.params).toEqual(['ws-target', 'random', 'ACME', secret, expect.any(Date)]);
+    expect(upsert.params).toEqual(['ws-target', 'random', 'ACME', secret, null, expect.any(Date)]);
     expect(result.settingsApplied).toEqual(['ticketReference']);
+  });
+
+  it('applies whether the organization goes in the references', async () => {
+    const { qr } = await run(emptyExport({ ticketReference: { style: 'sequential', prefix: 'TK', secret: null, includeOrganization: true } }), ['ticketReference']);
+    const [upsert] = qr.find(/INSERT INTO workspace_ticket_references/);
+    expect(upsert.params[4]).toBe(true);
+  });
+
+  it('leaves whether the organization goes in the references alone for a file that does not say', async () => {
+    const { qr } = await run(emptyExport({ ticketReference: { style: 'sequential', prefix: 'TK', secret: null } }), ['ticketReference']);
+    const [upsert] = qr.find(/INSERT INTO workspace_ticket_references/);
+    expect(upsert.params[4]).toBeNull();
+    expect(upsert.sql).toMatch(/COALESCE\(\$5::boolean, false\)/);
+    expect(upsert.sql).toMatch(/"includeOrganization" = COALESCE\(\$5::boolean, workspace_ticket_references."includeOrganization"\)/);
+  });
+
+  it('skips a number whose code a ticket of the target holds with or without an organization', async () => {
+    const qr = new FakeQueryRunner((sql, params) => {
+      if (/FROM users WHERE email = ANY/.test(sql)) return [{ id: 'u-1', email: 'alice@example.com' }];
+      if (/MAX\("ticketNumber"\)/.test(sql)) return [{ max: 10 }];
+      // 11 is held with an organization, 12 without; the references of both tickets are taken outright
+      if (/SELECT reference FROM tickets/.test(sql)) return [{ reference: 'TK-AVM-000011' }, { reference: 'TK-000012' }, { reference: 'OLD-1' }];
+      if (/FROM workspace_ticket_references WHERE/.test(sql)) return [{ style: 'sequential', prefix: 'TK', secret: null, includeOrganization: false }];
+      return answerFrom({})(sql, params);
+    });
+    const data = emptyExport({
+      users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+      tickets: [
+        { ...ticket('t-1', null), ticketNumber: 1, reference: 'OLD-1' },
+        { ...ticket('t-2', null), ticketNumber: 2, reference: 'TK-000012' },
+      ],
+    });
+
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    expect(qr.find(/INSERT INTO tickets/).map((q) => [q.params[9], q.params[27]])).toEqual([
+      [13, 'TK-000013'],
+      [14, 'TK-000014'],
+    ]);
+  });
+
+  it('gives a ticket whose reference is taken a new one with its organization, when the target format includes it', async () => {
+    const qr = new FakeQueryRunner((sql, params) => {
+      if (/FROM users WHERE email = ANY/.test(sql)) return [{ id: 'u-1', email: 'alice@example.com' }];
+      if (/FROM organizations WHERE/.test(sql)) return [{ id: 'org-avm', name: 'AVM', reference: 'AVM' }];
+      if (/MAX\("ticketNumber"\)/.test(sql)) return [{ max: 10 }];
+      if (/SELECT reference FROM tickets/.test(sql)) return [{ reference: 'TK-AVM-000003' }];
+      if (/FROM workspace_ticket_references WHERE/.test(sql)) return [{ style: 'sequential', prefix: 'TK', secret: null, includeOrganization: true }];
+      return answerFrom({})(sql, params);
+    });
+    const data = emptyExport({
+      users: [{ email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+      organizations: [{ id: 'src-avm', name: 'AVM', description: null, notes: null, domains: [], createdAt: '2026-01-01T00:00:00.000Z' }],
+      tickets: [
+        { ...ticket('t-1', null), ticketNumber: 1, reference: 'TK-AVM-000003', organizationId: 'src-avm' },
+        { ...ticket('t-2', null), ticketNumber: 2, reference: 'TK-000004' },
+      ],
+    });
+
+    await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    expect(qr.find(/INSERT INTO tickets/).map((q) => [q.params[1], q.params[27]])).toEqual([
+      ['Ticket t-1', 'TK-AVM-000011'],
+      ['Ticket t-2', 'TK-000004'],
+    ]);
   });
 
   it.each([
@@ -2915,5 +3404,87 @@ describe('ticket reference format in exports', () => {
   ])('rejects a reference format %p before touching the database', async (patch, field) => {
     const data = emptyExport({ ticketReference: { style: 'random', prefix: 'ACME', secret, ...patch } as WorkspaceExportData['ticketReference'] });
     await expect(run(data, ['ticketReference'])).rejects.toThrow(field);
+  });
+});
+
+describe('email templates in exports', () => {
+  const section = (extra: Partial<NonNullable<WorkspaceExportData['emailTemplates']>> = {}): NonNullable<WorkspaceExportData['emailTemplates']> => ({
+    templates: [
+      { kind: 'received', lang: 'en', mailboxOriginId: null, subject: 'Got it: {{ticket_title}}', headline: null, body: '<p style="color:red">Thanks</p>', before: null, after: null },
+      { kind: 'received', lang: 'en', mailboxOriginId: 'mb-abuse', subject: 'Abuse report received', headline: null, body: null, before: null, after: null },
+      { kind: 'received', lang: 'es', mailboxOriginId: 'mb-gone', subject: 'Recibido', headline: null, body: null, before: null, after: null },
+      { kind: 'reply', lang: 'en', mailboxOriginId: null, subject: null, headline: null, body: null, before: '<p>Hi {{nope}}</p>', after: null },
+    ],
+    footer: { phone: '+44 20 1234', website: 'javascript:alert(1)', hours: { en: 'Mon-Fri 9-18', es: '' } },
+    mailboxOriginIdsWithOwnTemplates: ['mb-abuse', 'mb-gone'],
+    ...extra,
+  });
+  const run = async (data: WorkspaceExportData, overwrite: string[] = []) => {
+    const qr = new FakeQueryRunner(answerFrom({ mailboxes: [{ id: 'mb-here', address: 'abuse@acme.com' }] }));
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data, { overwrite });
+    return { qr, result };
+  };
+  const abuse = {
+    id: 'mb-src', originId: 'mb-abuse', address: 'abuse@acme.com', type: 'imap', imapHost: 'imap.acme.com', imapPort: 993,
+    imapUser: 'abuse', encryption: 'tls', imapFolder: 'INBOX', pollInterval: 30, addressMode: 'address',
+    acceptedAddresses: [], customerNotices: { muted: [] }, postProcessAction: 'none', postProcessFolder: null,
+  } as WorkspaceExportData['mailboxes'][number];
+
+  it('exports the wording, the footer and the addresses with their own texts, by origin', async () => {
+    const qr = new FakeQueryRunner((sql) => {
+      if (/FROM workspaces WHERE id/.test(sql)) return [{ name: 'Acme', description: '', slaPolicy: null, metadata: null }];
+      if (/FROM email_templates WHERE/.test(sql)) return [
+        { kind: 'received', lang: 'en', mailboxId: null, subject: 'Got it', headline: null, body: '<p>Thanks</p>', before: null, after: null },
+        { kind: 'received', lang: 'en', mailboxId: 'mb-1', subject: 'Abuse', headline: null, body: null, before: null, after: null },
+      ];
+      if (/FROM workspace_email_settings WHERE/.test(sql)) return [{ phone: '+44', website: null, hours: { en: 'Mon-Fri' }, mailboxesWithOwnTemplates: ['mb-1'] }];
+      return [];
+    });
+    const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
+    expect(result.emailTemplates?.templates.map((t) => [t.kind, t.lang, t.mailboxOriginId, t.subject])).toEqual([
+      ['received', 'en', null, 'Got it'],
+      ['received', 'en', 'mb-1', 'Abuse'],
+    ]);
+    expect(result.emailTemplates?.footer).toEqual({ phone: '+44', website: null, hours: { en: 'Mon-Fri' } });
+    expect(result.emailTemplates?.mailboxOriginIdsWithOwnTemplates).toEqual(['mb-1']);
+  });
+
+  it('exports nothing for a workspace that wrote none and has no footer', async () => {
+    const qr = new FakeQueryRunner((sql) => (/FROM workspaces WHERE id/.test(sql) ? [{ name: 'Acme', description: '', slaPolicy: null, metadata: null }] : []));
+    expect((await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1')).emailTemplates).toBeNull();
+  });
+
+  it('previews how many emails and addresses the file words, and whether it has a footer', () => {
+    expect(buildImportPreview(emptyExport({ emailTemplates: section() })).settings.emailTemplates).toEqual({ emails: 2, addresses: 2, footer: true });
+  });
+
+  it('leaves the target wording alone unless overwritten', async () => {
+    const { qr, result } = await run(emptyExport({ mailboxes: [abuse], emailTemplates: section() }));
+    expect(qr.find(/email_templates|workspace_email_settings/)).toHaveLength(0);
+    expect(result.settingsApplied).toEqual([]);
+  });
+
+  it('replaces the target wording, cleaned as the editor saves it, and drops what it would refuse', async () => {
+    const { qr, result } = await run(emptyExport({ mailboxes: [abuse], emailTemplates: section() }), ['emailTemplates']);
+
+    expect(qr.find(/DELETE FROM email_templates/)[0].params).toEqual(['ws-target']);
+    // [mailbox, kind, lang, subject, body]: the address's text goes to the reused mailbox; the one of
+    // an address the target lacks and the reply with an unknown variable are left out
+    expect(qr.find(/INSERT INTO email_templates/).map((q) => [q.params[2], q.params[3], q.params[4], q.params[5], q.params[7]])).toEqual([
+      [null, 'received', 'en', 'Got it: {{ticket_title}}', '<p>Thanks</p>'],
+      ['mb-here', 'received', 'en', 'Abuse report received', null],
+    ]);
+    const [settings] = qr.find(/INSERT INTO workspace_email_settings/);
+    expect(settings.params.slice(0, 5)).toEqual(['ws-target', '+44 20 1234', null, JSON.stringify({ en: 'Mon-Fri 9-18' }), JSON.stringify(['mb-here'])]);
+    expect(result.settingsApplied).toEqual(['emailTemplates']);
+  });
+
+  it.each([
+    [{ templates: [{ kind: 'welcome', lang: 'en', mailboxOriginId: null, subject: 'x', headline: null, body: null, before: null, after: null }] }, 'emailTemplates.templates[0].kind'],
+    [{ footer: null }, 'emailTemplates.footer'],
+    [{ mailboxOriginIdsWithOwnTemplates: [1] }, 'emailTemplates.mailboxOriginIdsWithOwnTemplates'],
+  ])('rejects a wording section %p before touching the database', async (patch, field) => {
+    const data = emptyExport({ emailTemplates: section(patch as any) });
+    await expect(run(data, ['emailTemplates'])).rejects.toThrow(field);
   });
 });

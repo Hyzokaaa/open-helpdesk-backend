@@ -11,6 +11,10 @@ import { WorkspaceModel } from '../../../../workspace/infrastructure/typeorm/mod
 
 @Entity('organizations')
 @Index('IDX_organizations_workspace', ['workspaceId'])
+@Index('UQ_organizations_workspace_reference', ['workspaceId', 'reference'], {
+  unique: true,
+  where: '"reference" IS NOT NULL AND "deletedAt" IS NULL',
+})
 export class OrganizationModel {
   @PrimaryColumn()
   id!: string;
@@ -29,6 +33,10 @@ export class OrganizationModel {
 
   @Column({ type: 'jsonb', default: [] })
   domains!: string[];
+
+  /** Stored in upper case, so the unique index is case-insensitive too. */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  reference!: string | null;
 
   @ManyToOne(() => WorkspaceModel, { onDelete: 'CASCADE' })
   workspace!: WorkspaceModel;

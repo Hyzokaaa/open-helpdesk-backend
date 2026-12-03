@@ -1,3 +1,7 @@
+import { DataSource } from 'typeorm';
+import { TypeOrmWorkspaceTicketReferenceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-ticket-reference.repository';
+import { NO_TICKETS, organizationNeedsReference } from '../../../domain/organization-ticket-counts';
+import { SqlOrganizationTicketCounts } from '../../typeorm/organization-ticket-counts.sql';
 import {
   BadRequestException,
   Body,
@@ -8,6 +12,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -57,6 +62,8 @@ export class OrganizationController {
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
     @Inject() private readonly userRepository: TypeOrmUserRepository,
+    @Inject() private readonly ticketReferenceRepository: TypeOrmWorkspaceTicketReferenceRepository,
+    private readonly dataSource: DataSource,
   ) {}
 
   @Post()
@@ -73,6 +80,7 @@ export class OrganizationController {
       name: body.name,
       description: body.description ?? null,
       domains: body.domains ?? [],
+      reference: body.reference ?? null,
       workspaceId,
       userId: user.userId,
       isSystemAdmin: user.isSystemAdmin,
@@ -85,7 +93,7 @@ export class OrganizationController {
       entityId: result.id,
       userId: user.userId,
       workspaceId,
-      metadata: { name: body.name, domains: body.domains },
+      metadata: { name: body.name, domains: body.domains, ...(result.reference ? { reference: result.reference } : {}) },
       category: AuditCategory.CONFIG,
       level: AuditLevel.INFO,
       source: 'ui',
@@ -94,20 +102,32 @@ export class OrganizationController {
     return result;
   }
 
+  /** All the workspace's organizations, or with ?reference= only the one with that reference (in any case). */
   @Get()
   async list(
     @Param('slug') slug: string,
     @CurrentUser() user: AuthUser,
+    @Query('reference') reference?: string,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const query = new ListOrganizationsQuery(this.organizationRepository, ensurePermission);
-    const orgs = await query.execute({ workspaceId, userId: user.userId, isSystemAdmin: user.isSystemAdmin });
+    const orgs = await query.execute({
+      workspaceId,
+      userId: user.userId,
+      isSystemAdmin: user.isSystemAdmin,
+      reference: typeof reference === 'string' ? reference : undefined,
+    });
 
+    // Its tickets (open and all), and whether it lacks the code the workspace's references carry
+    const ticketCounts = await new SqlOrganizationTicketCounts(this.dataSource).countsByOrganization(workspaceId);
+    const referencesIncludeOrganization = (await this.ticketReferenceRepository.findByWorkspaceId(workspaceId))?.includeOrganization === true;
     return Promise.all(orgs.map(async (org) => ({
       ...org,
       logo: org.logo ? await this.storage.getPresignedUrl(org.logo) : null,
       memberCount: await this.memberRepository.countByOrganizationId(org.id),
+      tickets: ticketCounts.get(org.id) ?? NO_TICKETS,
+      needsReference: organizationNeedsReference(org.reference, referencesIncludeOrganization),
     })));
   }
 
@@ -134,6 +154,7 @@ export class OrganizationController {
       name: org.name,
       description: org.description,
       domains: org.domains,
+      reference: org.reference,
       logo: org.logo ? await this.storage.getPresignedUrl(org.logo) : null,
     };
   }
@@ -156,6 +177,7 @@ export class OrganizationController {
       description: body.description,
       notes: body.notes,
       domains: body.domains,
+      reference: body.reference,
       workspaceId,
       userId: user.userId,
       isSystemAdmin: user.isSystemAdmin,
@@ -168,7 +190,11 @@ export class OrganizationController {
       entityId: id,
       userId: user.userId,
       workspaceId,
-      metadata: { name: result.name, previousName: existing?.name },
+      metadata: {
+        name: result.name,
+        previousName: existing?.name,
+        ...(existing && existing.reference !== result.reference ? { reference: result.reference, previousReference: existing.reference } : {}),
+      },
       category: AuditCategory.CONFIG,
       level: AuditLevel.INFO,
       source: 'ui',

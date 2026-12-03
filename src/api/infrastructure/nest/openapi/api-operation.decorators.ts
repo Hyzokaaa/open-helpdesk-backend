@@ -20,6 +20,8 @@ interface ScopedOperation {
   validates?: boolean;
   /** Whether the operation addresses a ticket by id, and so can answer 404. */
   addressesTicket?: boolean;
+  /** Whether the operation addresses an organization by id, and so can answer 404. */
+  addressesOrganization?: boolean;
 }
 
 /** The scope sentence every operation description starts with. */
@@ -49,6 +51,9 @@ export function ApiScopedOperation(op: ScopedOperation) {
   }
   if (op.addressesTicket) {
     decorators.push(ApiNotFoundResponse({ description: 'No ticket with this id in the key\'s workspace.', type: ApiErrorBody }));
+  }
+  if (op.addressesOrganization) {
+    decorators.push(ApiNotFoundResponse({ description: 'No organization with this id in the key\'s workspace.', type: ApiErrorBody }));
   }
   return applyDecorators(...decorators);
 }

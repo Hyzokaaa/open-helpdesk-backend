@@ -22,6 +22,12 @@ export interface WorkspaceListItem {
   palette: string | null;
   customDomain: string | null;
   customDomainVerified: boolean;
+  // Only in the system administrators' list
+  logo?: string | null;
+  icon?: string | null;
+  memberCount?: number;
+  ticketCount?: number;
+  createdAt?: string | null;
 }
 
 export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
@@ -35,6 +41,7 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
   async execute(props: Props): Promise<WorkspaceListItem[]> {
     if (props.isSystemAdmin) {
       const allWorkspaces = await this.workspaceRepository.findAll(props.sort);
+      const stats = await this.workspaceRepository.findListStats(allWorkspaces.map((w) => w.getId()));
       const result: WorkspaceListItem[] = [];
       for (const workspace of allWorkspaces) {
         const membership = await this.memberRepository.findByWorkspaceAndUser(workspace.getId(), props.userId);
@@ -56,6 +63,11 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
           palette: workspace.palette,
           customDomain: workspace.customDomain,
           customDomainVerified: workspace.customDomainVerified,
+          logo: workspace.logo,
+          icon: workspace.icon,
+          memberCount: stats.get(workspace.getId())?.memberCount ?? 0,
+          ticketCount: stats.get(workspace.getId())?.ticketCount ?? 0,
+          createdAt: stats.get(workspace.getId())?.createdAt?.toISOString() ?? null,
         });
       }
       return result;
@@ -65,6 +77,8 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
 
     const workspaces: WorkspaceListItem[] = [];
     for (const membership of memberships) {
+      // A workspace that suspended them is not theirs to open until it lets them back in
+      if (membership.suspended) continue;
       const workspace = await this.workspaceRepository.findById(membership.workspaceId);
       if (workspace) {
         workspaces.push({

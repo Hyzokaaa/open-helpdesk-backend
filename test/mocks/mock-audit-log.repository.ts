@@ -10,6 +10,10 @@ export class MockAuditLogRepository implements AuditLogRepository, AuditActivity
     this.entries.push(entry);
   }
 
+  async createMany(entries: AuditLogEntry[]): Promise<void> {
+    this.entries.push(...entries);
+  }
+
   async findAll(workspaceId: string | null, _filters: AuditLogFilters, page: number, limit: number): Promise<PaginatedResult<AuditLogEntry>> {
     const items = this.entries.filter((e) => workspaceId === null || e.workspaceId === workspaceId);
     return { items: items.slice((page - 1) * limit, page * limit), total: items.length, page, limit };
