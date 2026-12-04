@@ -5,6 +5,7 @@ import { StorageService } from '../../../../shared/domain/storage-service';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { isCustomDomainTrusted } from '../../../domain/services/workspace-custom-domain-trust';
 import { workspaceLanguage } from '../../../domain/workspace-language';
+import { Workspace } from '../../../domain/entities/workspace';
 
 @Controller('internal')
 export class DomainCheckController {
@@ -43,7 +44,7 @@ export class DomainCheckController {
     if (verified.length === 0) throw new NotFoundException();
 
     const workspaceData = await Promise.all(
-      verified.map(async (w) => ({
+      verified.map(async (w) => w.isSuspended() ? this.suspendedDomainWorkspace(w) : ({
         slug: w.slug,
         name: w.name,
         palette: w.palette,
@@ -62,5 +63,17 @@ export class DomainCheckController {
     );
 
     return { workspaces: workspaceData };
+  }
+
+  /**
+   * A suspended workspace on its domain: enough for the pages to say it is not available, none of
+   * its branding (its name, logo or colours on the sign-in page could be what got it suspended).
+   */
+  private suspendedDomainWorkspace(w: Workspace) {
+    return {
+      slug: w.slug, name: '', palette: null, appName: null, appSubtitle: null, logo: null, icon: null,
+      portalEnabled: w.portalEnabled, publicKbEnabled: w.publicKbEnabled, sessionHandoff: isCustomDomainTrusted(w),
+      defaultLanguage: workspaceLanguage(w), suspended: true,
+    };
   }
 }

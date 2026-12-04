@@ -35,6 +35,7 @@ import { CustomDomainCheckScheduler } from './infrastructure/nest/services/custo
 import { InvitationExpiryScheduler } from './infrastructure/nest/services/invitation-expiry.scheduler';
 import { NotificationModule } from '../notification/notification.module';
 import { WorkspaceTicketReferenceModel } from './infrastructure/typeorm/models/workspace-ticket-reference.model';
+import { AdminSuspensionController } from './infrastructure/nest/controllers/admin-suspension.controller';
 import { AdminUserController } from './infrastructure/nest/controllers/admin-user.controller';
 import { TypeOrmWorkspaceTicketReferenceRepository } from './infrastructure/typeorm/repositories/typeorm-workspace-ticket-reference.repository';
 
@@ -50,7 +51,7 @@ import { TypeOrmWorkspaceTicketReferenceRepository } from './infrastructure/type
     TicketStatusModule,
     TypeOrmModule.forFeature([WorkspaceModel, WorkspaceMemberModel, WorkspaceInvitationModel, WorkspaceEmailSenderModel, WorkspaceCreationSettingsModel, WorkspaceImportLinkModel, WorkspaceAnalyticsSettingsModel, WorkspaceTicketReferenceModel]),
   ],
-  controllers: [AdminUserController, WorkspaceController, WorkspaceInvitationController, WorkspaceImportController, InvitationPublicController, DomainCheckController, WorkspaceCreationSettingsController, WorkspaceAnalyticsController],
+  controllers: [AdminSuspensionController, AdminUserController, WorkspaceController, WorkspaceInvitationController, WorkspaceImportController, InvitationPublicController, DomainCheckController, WorkspaceCreationSettingsController, WorkspaceAnalyticsController],
   providers: [NodeMailDnsLookup, TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, WorkspacePurgeScheduler, CustomDomainCheckScheduler, InvitationExpiryScheduler, TypeOrmWorkspaceTicketReferenceRepository],
   exports: [TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, TypeOrmWorkspaceTicketReferenceRepository],
 })

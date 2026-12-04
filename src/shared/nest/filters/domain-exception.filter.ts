@@ -9,7 +9,7 @@ import {
   InvalidCredentialsError,
 } from '../../domain/errors';
 
-const STATUS_MAP: Record<string, HttpStatus> = {
+const STATUS_MAP: Record<string, number> = {
   EntityNotFoundError: HttpStatus.NOT_FOUND,
   PortalClosedError: HttpStatus.NOT_FOUND,
   AccessDeniedError: HttpStatus.FORBIDDEN,
@@ -17,6 +17,8 @@ const STATUS_MAP: Record<string, HttpStatus> = {
   DomainValidationError: HttpStatus.BAD_REQUEST,
   InvalidCredentialsError: HttpStatus.UNAUTHORIZED,
   TooManyRequestsError: HttpStatus.TOO_MANY_REQUESTS,
+  // 423 Locked (Nest has no name for it): the workspace exists but is off
+  WorkspaceSuspendedError: 423,
 };
 
 /** Told about every refused request, to audit it. Failing to record never changes the response. */

@@ -18,7 +18,16 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     await this.repository.save(model);
   }
 
+  // A suspended workspace is off like a deleted one: lookups by id, by custom domain and the full
+  // list skip it, so everything that reaches a workspace that way (sends, Matrix, API keys, portal
+  // links, inbound email) stops. By slug it is still found, for WorkspaceSuspensionGuard to answer
+  // "suspended" instead of "not found", and for system administrators.
   async findById(id: string): Promise<Workspace | null> {
+    const model = await this.repository.findOneBy({ id, suspendedAt: IsNull() });
+    return model ? this.toDomain(model) : null;
+  }
+
+  async findByIdIncludingSuspended(id: string): Promise<Workspace | null> {
     const model = await this.repository.findOneBy({ id });
     return model ? this.toDomain(model) : null;
   }
@@ -29,12 +38,14 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
   }
 
   async findByCustomDomain(domain: string): Promise<Workspace[]> {
+    // Suspended ones too: their domain keeps working (CORS, certificate, sign-in) to say it is not
+    // available, and each caller decides what of the workspace it still shows
     const models = await this.repository.findBy({ customDomain: domain });
     return models.map((m) => this.toDomain(m));
   }
 
   async findWithVerifiedCustomDomain(): Promise<Workspace[]> {
-    const models = await this.repository.findBy({ customDomainVerified: true, customDomain: Not(IsNull()) });
+    const models = await this.repository.findBy({ customDomainVerified: true, customDomain: Not(IsNull()), suspendedAt: IsNull() });
     return models.map((m) => this.toDomain(m));
   }
 
@@ -46,8 +57,9 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     createdAt: { col: 'workspace.createdAt', lower: false },
   };
 
-  async findAll(sort?: SortOptions): Promise<Workspace[]> {
+  async findAll(sort?: SortOptions, includeSuspended = false): Promise<Workspace[]> {
     const qb = this.repository.createQueryBuilder('workspace');
+    if (!includeSuspended) qb.where('workspace.suspendedAt IS NULL');
 
     if (sort?.sortBy === 'ownerName') {
       qb.leftJoin('accounts', 'account', 'account.id = workspace.accountId')
@@ -97,6 +109,24 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
   async softDelete(id: string, deletedById: string, purgeAt: Date): Promise<void> {
     await this.repository.update({ id }, { deletedById, purgeAt, purgeReminderSentAt: null });
     await this.repository.softDelete({ id });
+  }
+
+  async suspend(id: string, by: { userId: string; reason: string; withOwner: boolean; at: Date }): Promise<void> {
+    await this.repository.update({ id }, { suspendedAt: by.at, suspendedById: by.userId, suspendedReason: by.reason, suspendedWithOwner: by.withOwner });
+  }
+
+  async reactivate(id: string, at: Date): Promise<void> {
+    const model = await this.repository.findOneBy({ id });
+    if (!model?.suspendedAt) return;
+    await this.repository.update({ id }, {
+      suspendedAt: null, suspendedById: null, suspendedReason: null, suspendedWithOwner: false,
+      lastSuspensionStartedAt: model.suspendedAt, lastSuspensionEndedAt: at,
+    });
+  }
+
+  async findSuspendedIds(): Promise<string[]> {
+    const models = await this.repository.find({ select: { id: true }, where: { suspendedAt: Not(IsNull()) } });
+    return models.map((m) => m.id);
   }
 
   async restore(id: string): Promise<void> {
@@ -179,6 +209,12 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
       deletedById: model.deletedById ?? null,
       purgeAt: model.purgeAt ?? null,
       purgeReminderSentAt: model.purgeReminderSentAt ?? null,
+      suspendedAt: model.suspendedAt ?? null,
+      suspendedById: model.suspendedById ?? null,
+      suspendedReason: model.suspendedReason ?? null,
+      suspendedWithOwner: model.suspendedWithOwner ?? false,
+      lastSuspensionStartedAt: model.lastSuspensionStartedAt ?? null,
+      lastSuspensionEndedAt: model.lastSuspensionEndedAt ?? null,
     });
   }
 

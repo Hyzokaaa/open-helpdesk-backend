@@ -1,4 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
+import { WorkspaceSuspendedException } from '../../../workspace/infrastructure/nest/guards/workspace-suspension.guard';
 import { Reflector } from '@nestjs/core';
 import { createHash } from 'crypto';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
@@ -61,6 +62,9 @@ export class ApiKeyAuthGuard implements CanActivate {
 
     // The keys of a deleted workspace stop working with it (and work again if it is restored)
     if (this.workspaceRepository && !(await this.workspaceRepository.findById(apiKey.workspaceId))) {
+      // Suspended by the installation's administrators: said so, for the integration to stop retrying
+      const suspended = await this.workspaceRepository.findByIdIncludingSuspended(apiKey.workspaceId);
+      if (suspended?.isSuspended()) throw new WorkspaceSuspendedException(suspended.suspendedReason);
       throw new UnauthorizedException('The workspace of this API key no longer exists');
     }
 

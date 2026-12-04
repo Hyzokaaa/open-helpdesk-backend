@@ -71,7 +71,7 @@ export class NotifyMatrixDirect {
     if (identities.length === 0) return result;
 
     const workspace = await this.workspaceRepository.findBySlug(event.workspaceSlug);
-    if (!workspace) return result;
+    if (!workspace || workspace.isSuspended()) return result;
     const ticket = await this.ticketRepository.findById(event.ticketId);
     if (!ticket || ticket.workspaceId !== workspace.getId() || ticket.deletedAt) return result;
     const bot = await new ResolveMatrixBot(this.botRepository).execute(workspace.getId());

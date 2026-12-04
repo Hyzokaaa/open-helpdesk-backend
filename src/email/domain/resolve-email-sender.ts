@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { EmailService, SendEmailParams, SendEmailResult } from './email.service';
 import { WorkspaceEmailSender } from '../../workspace/domain/entities/workspace-email-sender';
 import { sendViaWorkspaceSmtp } from './workspace-email-send';
+import { isUndeliverableOnly, sendToDeliverable } from './send-to-deliverable';
 import { MailboxRepository } from '../../mailbox/domain/repositories/mailbox.repository';
 import { RecordMailboxSend } from '../../mailbox/domain/services/mailbox-record-send';
 
@@ -23,8 +24,13 @@ export async function sendWorkspaceEmail(
   if (sender?.hasServer()) {
     // The linked mailbox's settings as they are now, or the server saved on the sender
     const config = sender.getSmtpConfig();
-    // The message itself stays here: callers only report the outcome
-    const { sentMessage: _sent, ...result } = await sendViaWorkspaceSmtp(config, { ...params, from: config.from });
+    // The message itself stays here: callers only report the outcome. Recipients whose domain
+    // cannot receive email are left out, as the installation's service does
+    const result = await sendToDeliverable(globalService.recipientCheck, params, async (checked) => {
+      const { sentMessage: _sent, ...outcome } = await sendViaWorkspaceSmtp(config, { ...checked, from: config.from });
+      return outcome;
+    });
+    if (isUndeliverableOnly(result)) return { ...result, via: 'workspace', ...(sender.sendingMailbox() && { mailboxId: sender.sendingMailbox()!.getId() }) };
     if (!result.success) {
       logger.error(`Workspace SMTP failed for ${config.from}, email not sent`);
     }

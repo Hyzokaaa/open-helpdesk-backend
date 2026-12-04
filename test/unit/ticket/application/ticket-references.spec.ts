@@ -109,4 +109,24 @@ describe('A ticket only points at things in its own workspace', () => {
     const created = events.events.find((e) => e.event === 'ticket.created')!.data as { source: string };
     expect(created.source).toBe('api');
   });
+
+  it("records the agent who filed a ticket on someone's behalf as its author, and the reporter apart", async () => {
+    await create().execute({
+      name: 'x', description: 'y', priority: TicketPriority.LOW, categoryId: 'cat-a', tagIds: [],
+      workspaceId: WS_A, workspaceName: 'A', workspaceSlug: 'a', userId: 'admin-a', userEmail: 'reporter@example.com', registeredById: 'agent-a', isSystemAdmin: false,
+    });
+    const entry = w.audit.entries.find((e) => e.action === 'ticket-created')!;
+    expect(entry.userId).toBe('agent-a');
+    expect(entry.metadata).toMatchObject({ reporterId: 'admin-a', reporterEmail: 'reporter@example.com' });
+  });
+
+  it('records the reporter as the author of a ticket they filed themselves', async () => {
+    await create().execute({
+      name: 'x', description: 'y', priority: TicketPriority.LOW, categoryId: 'cat-a', tagIds: [],
+      workspaceId: WS_A, workspaceName: 'A', workspaceSlug: 'a', userId: 'admin-a', userEmail: 'admin-a@example.com', isSystemAdmin: false,
+    });
+    const entry = w.audit.entries.find((e) => e.action === 'ticket-created')!;
+    expect(entry.userId).toBe('admin-a');
+    expect(entry.metadata).not.toHaveProperty('reporterId');
+  });
 });

@@ -1,3 +1,5 @@
+import { TypeOrmSystemSafetySettingsRepository } from '../../../config/infrastructure/typeorm/repositories/typeorm-system-safety-settings.repository';
+import { MailWhileSuspended } from '../../../config/domain/enums/mail-while-suspended.enum';
 import { mailboxTakes } from '../../domain/services/route-inbound-email';
 import { inboxRivals } from '../../../mailbox/domain/mailbox-address-match';
 import { TypeOrmDepartmentMemberRepository } from '../../../department/infrastructure/typeorm/repositories/typeorm-department-member.repository';
@@ -11,6 +13,7 @@ import { IsWorkspaceTeamMember } from '../../../workspace/domain/services/worksp
 import { createHash } from 'crypto';
 import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { WORKSPACE_REACTIVATED_EVENT, WORKSPACE_SUSPENDED_EVENT } from '../../../workspace/domain/suspension-events';
 import { UlidGenerator } from '../../../shared/infrastructure/ulid-generator';
 import { NestEventPublisher } from '../../../shared/infrastructure/nest-event-publisher';
 import { BcryptPasswordHasher } from '../../../shared/infrastructure/bcrypt-password-hasher';
@@ -111,6 +114,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly notices: NoticeService,
     /** The workspace sender: an email from its address is the helpdesk's own, never a ticket. */
     @Inject() private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
+    /** What happens to mail received while its workspace was suspended (the installation chooses) */
+    @Inject() private readonly safetySettings: TypeOrmSystemSafetySettingsRepository,
   ) {}
 
   async onModuleInit() {
@@ -176,6 +181,13 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     await this.refreshPollers().catch((err) => this.logger.warn(`Refreshing the IMAP pollers failed: ${err instanceof Error ? err.message : err}`));
   }
 
+  /** A workspace suspended or reactivated: its mailboxes stop or start now, not at the next refresh */
+  @OnEvent(WORKSPACE_SUSPENDED_EVENT)
+  @OnEvent(WORKSPACE_REACTIVATED_EVENT)
+  async handleWorkspaceSuspension(): Promise<void> {
+    await this.refreshPollers().catch((err) => this.logger.warn(`Refreshing the IMAP pollers failed: ${err instanceof Error ? err.message : err}`));
+  }
+
   @OnEvent('mailbox.deleted')
   handleMailboxDeleted(event: { mailboxId: string }): void {
     this.stopPoller(event.mailboxId);
@@ -195,7 +207,11 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
 
     // Load IMAP mailboxes from DB; a deleted workspace's are not polled until it is restored,
     // and its mail waits on the server (the first poll after a restore fetches it, deduplicated)
-    const deletedWorkspaceIds = new Set((await this.workspaceRepository.findDeleted()).map((w) => w.getId()));
+    // A suspended workspace's are not polled either: its mail waits on the server until it is reactivated
+    const deletedWorkspaceIds = new Set([
+      ...(await this.workspaceRepository.findDeleted()).map((w) => w.getId()),
+      ...(await this.workspaceRepository.findSuspendedIds()),
+    ]);
     const dbMailboxes = (await this.mailboxRepository.findAllByType(MailboxType.IMAP))
       // Only workspace mailboxes: the installation no longer has one of its own
       .filter((m) => !!m.workspaceId && !deletedWorkspaceIds.has(m.workspaceId));
@@ -374,6 +390,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
             uid: msg.uid,
             envelope: this.mapEnvelope(msg.envelope),
             body: msg.source?.toString('utf-8') ?? '',
+            internalDate,
           });
         }
       } finally {
@@ -419,13 +436,36 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      // Mail that waited on the server while the workspace was suspended: as the installation chose.
+      // When the server received it, not the Date the sender wrote (wrong clocks, late forwards, forged)
+      const arrivedAt = msg.internalDate ?? parsed.date;
+      if (workspaceId && arrivedAt) {
+        const workspace = await this.workspaceRepository.findById(workspaceId);
+        if (workspace?.arrivedWhileSuspended(arrivedAt)) {
+          const mode = (await this.safetySettings.find())?.mailWhileSuspended ?? MailWhileSuspended.QUIET;
+          if (mode === MailWhileSuspended.DISCARD) {
+            if (msg.envelope.messageId) await this.processedEmailRepository.markProcessed(msg.envelope.messageId, markKey);
+            this.logger.log(`IMAP: left out email received while the workspace was suspended — from ${parsed.fromAddress}`);
+            // Left out on purpose, but not without a trace
+            if (mailboxId) {
+              this.emitAudit(AuditAction.EMAIL_RECEIVED, mailboxId, workspaceId, {
+                from: parsed.fromAddress, subject: parsed.subject, action: 'rejected', ticketId: null, reason: 'received-while-suspended',
+              }, AuditLevel.WARNING).catch(() => {});
+            }
+            return 'skipped';
+          }
+          if (mode === MailWhileSuspended.QUIET) parsed.withoutCustomerEmails = true;
+        }
+      }
+
       this.logger.log(`IMAP: processing email from ${parsed.fromAddress} — subject: ${parsed.subject}`);
 
       const result = await router.execute(parsed);
       this.logger.log(`IMAP: routed ${result.action}${result.ticketId ? ` (ticket: ${result.ticketId})` : ''}`);
 
       // Meant for a deleted workspace: not marked as processed, so a restore can still take it
-      if (result.reason === 'workspace-deleted') return 'skipped';
+      // nor for a suspended one: it is read once the workspace is reactivated
+      if (result.reason === 'workspace-deleted' || result.reason === 'workspace-suspended') return 'skipped';
 
       if (msg.envelope.messageId) {
         await this.processedEmailRepository.markProcessed(msg.envelope.messageId, markKey);
@@ -661,4 +701,6 @@ interface FetchedMessage {
   uid: number;
   envelope: ImapEnvelope;
   body: string;
+  /** When the server received it (not the sender's Date header); null if the server does not say */
+  internalDate?: Date | null;
 }

@@ -2,7 +2,7 @@ import { Body, Controller, Inject, Param, Post } from '@nestjs/common';
 import { CurrentUser } from '../../../../shared/nest/decorators/current-user.decorator';
 import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
 import { UlidGenerator } from '../../../../shared/infrastructure/ulid-generator';
-import { EntityNotFoundError } from '../../../../shared/domain/errors';
+import { ConflictError, EntityNotFoundError } from '../../../../shared/domain/errors';
 import { EnsureWorkspacePermission } from '../../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../../workspace/domain/permissions';
 import { UpdateMailbox } from '../../../../mailbox/domain/services/mailbox-update';
@@ -36,7 +36,7 @@ export class MailboxImportController {
     @Body() body: { since?: string },
     @CurrentUser() user: AuthUser,
   ) {
-    const mailbox = await this.resolveMailbox(slug, mailboxId, user);
+    const mailbox = await this.resolveMailbox(slug, mailboxId, user, true);
     const since = body.since ? new Date(body.since) : null;
     const result = await this.imapPollingService.importMailbox(mailbox.getId(), since);
 
@@ -62,7 +62,7 @@ export class MailboxImportController {
     @Param('mailboxId') mailboxId: string,
     @CurrentUser() user: AuthUser,
   ) {
-    const mailbox = await this.resolveMailbox(slug, mailboxId, user);
+    const mailbox = await this.resolveMailbox(slug, mailboxId, user, true);
     const since = mailbox.lastSyncAt ?? null;
     // Like any poll: never below its "read from" moment
     const result = await this.imapPollingService.importMailbox(mailbox.getId(), since, true);
@@ -151,9 +151,12 @@ export class MailboxImportController {
     return { isActive: true, readFrom: resumed.readFrom };
   }
 
-  private async resolveMailbox(slug: string, mailboxId: string, user: AuthUser) {
+  /** `toRead`: to read its mail now, which a suspended workspace does not (only a system admin gets this far) */
+  private async resolveMailbox(slug: string, mailboxId: string, user: AuthUser, toRead = false) {
     const workspace = await this.workspaceRepository.findBySlug(slug);
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
+    // Read now, its emails would be marked as read and never come in after it is reactivated
+    if (toRead && workspace.isSuspended()) throw new ConflictError('A suspended workspace does not read its mail: reactivate it first');
 
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     await ensurePermission.execute({

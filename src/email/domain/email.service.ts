@@ -31,8 +31,23 @@ export interface SendEmailResult {
   via?: 'mailbox' | 'workspace' | 'global';
   /** The mailbox whose server it went out through: the one it was sent as, or the one the workspace sender is linked to. */
   mailboxId?: string;
+  /**
+   * Recipients left out because their domain cannot receive email (no MX, no address, or a null MX).
+   * With nobody left the email is not sent (`success` false); otherwise it went to the others.
+   */
+  undeliverable?: string[];
+}
+
+/** Which recipients cannot receive email, by what their domain publishes; none when the installation turned the check off. */
+export interface RecipientCheck {
+  undeliverable(addresses: string[]): Promise<string[]>;
 }
 
 export interface EmailService {
   send(params: SendEmailParams): Promise<SendEmailResult>;
+  /**
+   * The installation's check of recipients. Sends through another server (a workspace's or a
+   * mailbox's own SMTP) go through it too, so every email of the installation is checked.
+   */
+  readonly recipientCheck?: RecipientCheck;
 }

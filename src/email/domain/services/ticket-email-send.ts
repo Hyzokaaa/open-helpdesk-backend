@@ -5,7 +5,8 @@ import { RecordMailboxSend } from '../../../mailbox/domain/services/mailbox-reco
 import { SmtpConfig } from '../../../workspace/domain/entities/workspace-email-sender';
 import { WorkspaceEmailSenderRepository } from '../../../workspace/domain/repositories/workspace-email-sender.repository';
 import { EmailService, SendEmailParams, SendEmailResult } from '../email.service';
-import { sendViaWorkspaceSmtp } from '../workspace-email-send';
+import { SentMessage, sendViaWorkspaceSmtp } from '../workspace-email-send';
+import { isUndeliverableOnly, sendToDeliverable } from '../send-to-deliverable';
 
 /** Who a ticket's emails go out as. */
 export interface TicketEmailSender {
@@ -60,11 +61,20 @@ export class SendTicketEmail {
   async send(sender: TicketEmailSender, params: SendEmailParams): Promise<SendEmailResult> {
     if (!sender.config) return { ...(await this.globalService.send(params)), via: 'global' };
 
-    // The message itself is kept here for the Sent folder; callers only report the outcome
-    const { sentMessage, ...result } = await sendViaWorkspaceSmtp(sender.config, { ...params, from: sender.config.from });
+    // The message itself is kept here for the Sent folder; callers only report the outcome.
+    // Recipients whose domain cannot receive email are left out, as the installation's service does
+    const config = sender.config;
+    let sentMessage: SentMessage | undefined;
+    const result = await sendToDeliverable(this.globalService.recipientCheck, params, async (checked) => {
+      const { sentMessage: message, ...outcome } = await sendViaWorkspaceSmtp(config, { ...checked, from: config.from });
+      sentMessage = message;
+      return outcome;
+    });
     if (!sender.mailbox) return { ...result, via: sender.via };
 
     const mailbox = sender.mailbox;
+    // Nothing went out and no server was asked: the mailbox's sending did not fail
+    if (isUndeliverableOnly(result)) return { ...result, via: sender.via, mailboxId: mailbox.getId() };
     await new RecordMailboxSend(this.mailboxes).execute({ mailbox, result });
     // Only an email that went out; SaveSentCopy never throws, so the send's outcome stays as it is
     if (result.success && sentMessage && mailbox.saveSentCopy && this.saveSentCopy) {

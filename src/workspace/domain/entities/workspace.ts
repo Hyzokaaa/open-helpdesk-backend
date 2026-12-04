@@ -49,6 +49,12 @@ interface Props {
   deletedById?: string | null;
   purgeAt?: Date | null;
   purgeReminderSentAt?: Date | null;
+  suspendedAt?: Date | null;
+  suspendedById?: string | null;
+  suspendedReason?: string | null;
+  suspendedWithOwner?: boolean;
+  lastSuspensionStartedAt?: Date | null;
+  lastSuspensionEndedAt?: Date | null;
 }
 
 export class Workspace {
@@ -86,6 +92,18 @@ export class Workspace {
   deletedById: string | null;
   purgeAt: Date | null;
   purgeReminderSentAt: Date | null;
+  /**
+   * Suspended by a system administrator (abuse, non-payment, a pause): off for everyone and
+   * everything, with no purge date, until it is reactivated. Null while it is live.
+   */
+  suspendedAt: Date | null;
+  suspendedById: string | null;
+  suspendedReason: string | null;
+  /** Suspended because its owner was: it comes back when the owner does. */
+  suspendedWithOwner: boolean;
+  /** The last suspension that ended, so email that arrived meanwhile can be told apart. */
+  lastSuspensionStartedAt: Date | null;
+  lastSuspensionEndedAt: Date | null;
 
   constructor(props: Props) {
     this.id = new Id(props.id);
@@ -115,6 +133,23 @@ export class Workspace {
     this.deletedById = props.deletedById ?? null;
     this.purgeAt = props.purgeAt ?? null;
     this.purgeReminderSentAt = props.purgeReminderSentAt ?? null;
+    this.suspendedAt = props.suspendedAt ?? null;
+    this.suspendedById = props.suspendedById ?? null;
+    this.suspendedReason = props.suspendedReason ?? null;
+    this.suspendedWithOwner = props.suspendedWithOwner ?? false;
+    this.lastSuspensionStartedAt = props.lastSuspensionStartedAt ?? null;
+    this.lastSuspensionEndedAt = props.lastSuspensionEndedAt ?? null;
+  }
+
+  isSuspended(): boolean {
+    return this.suspendedAt !== null;
+  }
+
+  /** Whether something received at that moment arrived while the workspace was suspended (the last time). */
+  arrivedWhileSuspended(at: Date): boolean {
+    if (this.suspendedAt) return at >= this.suspendedAt;
+    if (!this.lastSuspensionStartedAt || !this.lastSuspensionEndedAt) return false;
+    return at >= this.lastSuspensionStartedAt && at <= this.lastSuspensionEndedAt;
   }
 
   getId(): string {

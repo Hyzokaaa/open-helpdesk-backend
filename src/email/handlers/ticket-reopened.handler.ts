@@ -1,3 +1,4 @@
+import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
@@ -83,6 +84,8 @@ export class TicketReopenedHandler {
 
   @OnEvent('ticket.reopened')
   async handle(event: TicketReopenedEvent): Promise<void> {
+    // A suspended workspace sends nothing: no email and no notice, to the team or the customer
+    if (!(await workspaceIsLive(this.workspaceRepository, event.workspaceId))) return;
     const ticket = await this.ticketRepository.findById(event.ticketId);
     if (!ticket || ticket.workspaceId !== event.workspaceId) return;
 
@@ -112,7 +115,8 @@ export class TicketReopenedHandler {
     await this.notify(event, team, `↺ ${event.ticketName}`, {
       reason: event.reason, note: event.note, previousResolver: resolver ? fullName(resolver) : null,
     }, reopenedBy);
-    await this.notify(event, customers, `↺ ${event.ticketName}`, undefined, reopenedBy);
+    // Taken quietly after a suspension: the customers are not written to days late
+    if (!event.withoutCustomerEmails) await this.notify(event, customers, `↺ ${event.ticketName}`, undefined, reopenedBy);
   }
 
   /** The names of the statuses somebody named; the rest are worded as their behaviour. */

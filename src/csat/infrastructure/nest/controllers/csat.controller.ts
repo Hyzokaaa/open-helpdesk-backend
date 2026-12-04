@@ -93,11 +93,11 @@ export class CsatController {
     return this.html(res, csatThanksPage(context, false));
   }
 
-  /** A survey of a deleted workspace is gone with it. */
+  /** A survey of a deleted workspace is gone with it; one of a suspended workspace is off with it. */
   private async liveSurvey(token: string): Promise<CsatResponse | null> {
     const survey = await this.csatRepository.findByToken(token);
     if (!survey) return null;
-    const rows = await this.dataSource.query(`SELECT 1 FROM workspaces WHERE id = $1 AND "deletedAt" IS NULL`, [survey.workspaceId]);
+    const rows = await this.dataSource.query(`SELECT 1 FROM workspaces WHERE id = $1 AND "deletedAt" IS NULL AND "suspendedAt" IS NULL`, [survey.workspaceId]);
     return rows.length > 0 ? survey : null;
   }
 

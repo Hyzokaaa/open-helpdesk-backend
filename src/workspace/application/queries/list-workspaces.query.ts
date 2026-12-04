@@ -28,6 +28,11 @@ export interface WorkspaceListItem {
   memberCount?: number;
   ticketCount?: number;
   createdAt?: string | null;
+  /** Turned off by a system administrator: members see that it is, and why, instead of its content. */
+  suspended: boolean;
+  suspendedReason: string | null;
+  /** Suspended because its owner was (system administrators' list only). */
+  suspendedWithOwner?: boolean;
 }
 
 export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
@@ -40,7 +45,7 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
 
   async execute(props: Props): Promise<WorkspaceListItem[]> {
     if (props.isSystemAdmin) {
-      const allWorkspaces = await this.workspaceRepository.findAll(props.sort);
+      const allWorkspaces = await this.workspaceRepository.findAll(props.sort, true);
       const stats = await this.workspaceRepository.findListStats(allWorkspaces.map((w) => w.getId()));
       const result: WorkspaceListItem[] = [];
       for (const workspace of allWorkspaces) {
@@ -68,6 +73,9 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
           memberCount: stats.get(workspace.getId())?.memberCount ?? 0,
           ticketCount: stats.get(workspace.getId())?.ticketCount ?? 0,
           createdAt: stats.get(workspace.getId())?.createdAt?.toISOString() ?? null,
+          suspended: workspace.isSuspended(),
+          suspendedReason: workspace.suspendedReason,
+          suspendedWithOwner: workspace.suspendedWithOwner,
         });
       }
       return result;
@@ -79,7 +87,8 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
     for (const membership of memberships) {
       // A workspace that suspended them is not theirs to open until it lets them back in
       if (membership.suspended) continue;
-      const workspace = await this.workspaceRepository.findById(membership.workspaceId);
+      // A suspended one is listed, marked, so its members see why they cannot open it
+      const workspace = await this.workspaceRepository.findByIdIncludingSuspended(membership.workspaceId);
       if (workspace) {
         workspaces.push({
           id: workspace.getId(),
@@ -90,6 +99,8 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
           palette: workspace.palette,
           customDomain: workspace.customDomain,
           customDomainVerified: workspace.customDomainVerified,
+          suspended: workspace.isSuspended(),
+          suspendedReason: workspace.suspendedReason,
         });
       }
     }

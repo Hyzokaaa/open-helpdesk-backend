@@ -129,10 +129,12 @@ export class CreateTicketCommand implements Command<Props, CreateTicketResponse>
       source: props.source === TicketSource.API ? 'api' : 'ui',
       entityType: 'ticket',
       entityId: ticket.getId(),
-      userId: props.userId,
+      // Who did it: the agent filing on someone's behalf, not the reporter, who is named apart
+      userId: props.registeredById ?? props.userId,
       workspaceId: props.workspaceId,
       metadata: {
         ...(props.apiKeyId ? { apiKeyId: props.apiKeyId } : {}),
+        ...(props.registeredById ? { reporterId: props.userId, reporterEmail: props.userEmail } : {}),
         name: props.name,
         priority: props.priority,
         categoryId: props.categoryId,

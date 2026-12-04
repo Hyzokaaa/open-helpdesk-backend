@@ -1,4 +1,4 @@
-import { AccessDeniedError } from '../../../shared/domain/errors';
+import { AccessDeniedError, WorkspaceSuspendedError } from '../../../shared/domain/errors';
 import { WorkspaceRole } from '../enums/workspace-role.enum';
 import { WorkspaceMemberRepository } from '../repositories/workspace-member.repository';
 import { Permission, hasPermission } from '../permissions';
@@ -33,6 +33,11 @@ export class EnsureWorkspacePermission {
 
     if (!member) {
       throw new AccessDeniedError('You are not a member of this workspace');
+    }
+    // Suspended by the installation's administrators: closed to all its members, by whatever route
+    // they come (with or without its slug in the path), until it is reactivated
+    if (member.workspaceSuspended) {
+      throw new WorkspaceSuspendedError('This workspace is suspended');
     }
     // Kept in the list, but out until the workspace's admin lets them back in
     if (member.suspended) {

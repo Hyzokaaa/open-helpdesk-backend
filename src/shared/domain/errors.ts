@@ -32,3 +32,13 @@ export class InvalidCredentialsError extends DomainError {
     super(message);
   }
 }
+
+/**
+ * The workspace was suspended by the installation's administrators (423). Never with the reason:
+ * its members read it from their workspaces list.
+ */
+export class WorkspaceSuspendedError extends DomainError {
+  constructor(message = 'This workspace is not available') {
+    super(message, 'workspace-suspended');
+  }
+}

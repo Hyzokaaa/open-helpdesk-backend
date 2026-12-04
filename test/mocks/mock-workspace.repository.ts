@@ -23,7 +23,16 @@ export class MockWorkspaceRepository implements WorkspaceRepository {
     return this.workspaces.filter((w) => !w.deletedAt);
   }
 
+  /** Not suspended either: like the real repository, lookups by id, by domain and the full list skip them */
+  private get active(): Workspace[] {
+    return this.live.filter((w) => !w.suspendedAt);
+  }
+
   async findById(id: string): Promise<Workspace | null> {
+    return this.active.find((w) => w.getId() === id) ?? null;
+  }
+
+  async findByIdIncludingSuspended(id: string): Promise<Workspace | null> {
     return this.live.find((w) => w.getId() === id) ?? null;
   }
 
@@ -32,15 +41,39 @@ export class MockWorkspaceRepository implements WorkspaceRepository {
   }
 
   async findByCustomDomain(domain: string): Promise<Workspace[]> {
-    return this.live.filter((w) => w.customDomain === domain);
+    return this.active.filter((w) => w.customDomain === domain);
   }
 
   async findWithVerifiedCustomDomain(): Promise<Workspace[]> {
-    return this.live.filter((w) => w.customDomain && w.customDomainVerified);
+    return this.active.filter((w) => w.customDomain && w.customDomainVerified);
   }
 
-  async findAll(): Promise<Workspace[]> {
-    return this.live;
+  async findAll(_sort?: unknown, includeSuspended = false): Promise<Workspace[]> {
+    return includeSuspended ? this.live : this.active;
+  }
+
+  async suspend(id: string, by: { userId: string; reason: string; withOwner: boolean; at: Date }): Promise<void> {
+    const workspace = this.workspaces.find((w) => w.getId() === id);
+    if (!workspace) return;
+    workspace.suspendedAt = by.at;
+    workspace.suspendedById = by.userId;
+    workspace.suspendedReason = by.reason;
+    workspace.suspendedWithOwner = by.withOwner;
+  }
+
+  async reactivate(id: string, at: Date): Promise<void> {
+    const workspace = this.workspaces.find((w) => w.getId() === id);
+    if (!workspace?.suspendedAt) return;
+    workspace.lastSuspensionStartedAt = workspace.suspendedAt;
+    workspace.lastSuspensionEndedAt = at;
+    workspace.suspendedAt = null;
+    workspace.suspendedById = null;
+    workspace.suspendedReason = null;
+    workspace.suspendedWithOwner = false;
+  }
+
+  async findSuspendedIds(): Promise<string[]> {
+    return this.live.filter((w) => !!w.suspendedAt).map((w) => w.getId());
   }
 
   async softDelete(id: string, deletedById: string, purgeAt: Date): Promise<void> {

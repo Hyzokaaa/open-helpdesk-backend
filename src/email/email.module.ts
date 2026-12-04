@@ -20,6 +20,9 @@ import { TicketModule } from '../ticket/ticket.module';
 import { MailboxModule } from '../mailbox/mailbox.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { EMAIL_SERVICE } from './email.constants';
+import { RecipientCheckingEmailService } from './infrastructure/recipient-checking-email.service';
+import { InstallationRecipientCheck } from './infrastructure/installation-recipient-check';
+import { NodeMailDomainLookup } from './infrastructure/dns/node-mail-domain-lookup';
 import { AdminEmailController } from './infrastructure/nest/controllers/admin-email.controller';
 import { CoreConfigModule } from '../config/config.module';
 import { TypeOrmSystemEmailSettingsRepository } from '../config/infrastructure/typeorm/repositories/typeorm-system-email-settings.repository';
@@ -35,18 +38,18 @@ import { AttachmentModule } from '../attachment/attachment.module';
   providers: [
     {
       provide: EMAIL_SERVICE,
-      useFactory: (config: ConfigService, systemEmailRepo: TypeOrmSystemEmailSettingsRepository) => {
+      // Whatever the provider, every email first leaves out recipients whose domain cannot receive email
+      useFactory: (config: ConfigService, systemEmailRepo: TypeOrmSystemEmailSettingsRepository, recipientCheck: InstallationRecipientCheck) => {
         const provider = config.get<string>('EMAIL_PROVIDER', 'smtp');
-        if (provider === 'resend') {
-          return new ResendEmailService(config);
-        }
-        if (provider === 'postmark') {
-          return new PostmarkEmailService(config);
-        }
-        return new SmtpEmailService(config, systemEmailRepo);
+        const service = provider === 'resend' ? new ResendEmailService(config)
+          : provider === 'postmark' ? new PostmarkEmailService(config)
+          : new SmtpEmailService(config, systemEmailRepo);
+        return new RecipientCheckingEmailService(service, recipientCheck);
       },
-      inject: [ConfigService, TypeOrmSystemEmailSettingsRepository],
+      inject: [ConfigService, TypeOrmSystemEmailSettingsRepository, InstallationRecipientCheck],
     },
+    NodeMailDomainLookup,
+    InstallationRecipientCheck,
     TicketCreatedHandler,
     TicketAssignedHandler,
     NewCommentHandler,

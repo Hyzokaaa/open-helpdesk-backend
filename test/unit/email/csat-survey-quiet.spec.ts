@@ -7,7 +7,7 @@ describe('CsatSurveyHandler', () => {
     const ticketRepository = { findById: async (id: string) => { lookups.push(id); return null; } };
     const config = { get: (_key: string, fallback: string) => fallback };
     const handler = new CsatSurveyHandler(
-      {} as any, {} as any, {} as any, ticketRepository as any, {} as any, {} as any, {} as any, config as any, {} as any, {} as any, {} as any, {} as any,
+      {} as any, {} as any, {} as any, ticketRepository as any, {} as any, {} as any, {} as any, config as any, {} as any, {} as any, {} as any, {} as any, { findById: async () => ({}) } as any,
     );
     const event: StatusChangedEvent = {
       ticketId: 't-1', ticketName: 'Printer', oldStatus: 'resolved', newStatus: 'resolved', oldStatusId: 'a', newStatusId: 'b',

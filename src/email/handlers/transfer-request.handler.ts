@@ -1,3 +1,4 @@
+import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { EmailService } from '../domain/email.service';
@@ -38,10 +39,19 @@ export class TransferRequestHandler {
     private readonly auditLogRepository: TypeOrmAuditLogRepository,
     private readonly frontendResolver: WorkspaceFrontendResolver,
     private readonly events: NestEventPublisher,
+    /** Absent in tests that build the handler by hand */
+    private readonly workspaceRepository?: TypeOrmWorkspaceRepository,
   ) {}
+
+  /** A deleted or suspended workspace sends nothing; without the repository (tests built by hand) it is taken as live */
+  private async isLive(workspaceId: string): Promise<boolean> {
+    return !this.workspaceRepository || !!(await this.workspaceRepository.findById(workspaceId));
+  }
+
 
   @OnEvent('transfer-request.created')
   async handleCreated(event: TransferRequestCreatedEvent): Promise<void> {
+    if (!(await this.isLive(event.workspaceId))) return;
     const users = await this.userRepository.findByIds([event.targetUserId]);
     if (users.length === 0) return;
 
@@ -93,6 +103,7 @@ export class TransferRequestHandler {
 
   @OnEvent('transfer-request.resolved')
   async handleResolved(event: TransferRequestResolvedEvent): Promise<void> {
+    if (!(await this.isLive(event.workspaceId))) return;
     // Notify requester on accept/reject, notify target on cancel
     const notifyUserId = event.resolution === 'cancelled' ? event.targetUserId : event.requesterId;
     const users = await this.userRepository.findByIds([notifyUserId]);

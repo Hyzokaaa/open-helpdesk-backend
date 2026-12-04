@@ -1,4 +1,6 @@
 export interface TicketCreatedEvent {
+  /** Came in while its workspace was suspended and the installation takes that mail quietly: the customer gets no confirmation. */
+  withoutCustomerEmails?: boolean;
   ticketId: string;
   ticketName: string;
   priority: string;
@@ -33,6 +35,8 @@ export interface TicketAssignedEvent {
 }
 
 export interface NewCommentEvent {
+  /** Came in while its workspace was suspended and the installation takes that mail quietly: no email to the customer side. */
+  withoutCustomerEmails?: boolean;
   ticketId: string;
   ticketName: string;
   ticketNumber?: string;
@@ -76,6 +80,8 @@ export interface StatusChangedEvent {
 
 /** A closed ticket taken back to work: by the team with a reason, or by the requester from the portal. */
 export interface TicketReopenedEvent {
+  /** Came in while its workspace was suspended and the installation takes that mail quietly: no email to the customer side. */
+  withoutCustomerEmails?: boolean;
   ticketId: string;
   ticketName: string;
   oldStatus: string;

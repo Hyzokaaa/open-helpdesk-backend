@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { OnEvent } from '@nestjs/event-emitter';
 import { createHmac } from 'crypto';
 import { TypeOrmWebhookRepository } from '../../typeorm/repositories/typeorm-webhook.repository';
@@ -31,6 +32,7 @@ export class WebhookDeliveryService {
   constructor(
     private readonly webhookRepository: TypeOrmWebhookRepository,
     private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
+    private readonly workspaceRepository: TypeOrmWorkspaceRepository,
   ) {}
 
   @OnEvent('ticket.created')
@@ -86,6 +88,8 @@ export class WebhookDeliveryService {
 
   private async deliver(eventType: string, data: BaseEvent): Promise<void> {
     try {
+      // A deleted or suspended workspace sends nothing out, its webhooks included
+      if (!(await this.workspaceRepository.findById(data.workspaceId))) return;
       const webhooks = await this.webhookRepository.findActiveByWorkspaceAndEvent(
         data.workspaceId,
         eventType,

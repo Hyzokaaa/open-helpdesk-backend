@@ -1,3 +1,5 @@
+import { workspaceIsLive } from '../domain/workspace-live';
+import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
 import { SaveSentCopy } from '../../mailbox/domain/services/mailbox-save-sent-copy';
@@ -42,12 +44,20 @@ export class TicketAssignedHandler {
     private readonly auditLogRepository: TypeOrmAuditLogRepository,
     private readonly frontendResolver: WorkspaceFrontendResolver,
     private readonly events: NestEventPublisher,
+    /** A deleted or suspended workspace sends nothing */
+    private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     /** Absent in tests that build the handler by hand: no copy is saved in Sent. */
     private readonly sentCopyStore?: ImapSentCopyStore,
   ) {}
 
+  private isLive(workspaceId: string): Promise<boolean> {
+    return workspaceIsLive(this.workspaceRepository, workspaceId);
+  }
+
+
   @OnEvent('ticket.assigned')
   async handle(event: TicketAssignedEvent): Promise<void> {
+    if (!(await this.isLive(event.workspaceId))) return;
     const template = new TicketAssignedTemplate();
     const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
     const ticketUrl = `${frontendUrl}/dashboard/workspaces/${event.workspaceSlug}/tickets/${event.ticketId}`;

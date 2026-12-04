@@ -10,6 +10,8 @@ export enum AuditAction {
   /** Never emitted: transfers are recorded as transfer-request-* entries. */
   TICKET_TRANSFERRED = 'ticket-transferred',
   TICKET_DELETED = 'ticket-deleted',
+  /** A system admin brought a deleted ticket back. */
+  TICKET_RESTORED = 'ticket-restored',
   /** An agent changed which emails the customer side of a ticket gets, with before and after. */
   TICKET_CUSTOMER_NOTICES_CHANGED = 'ticket-customer-notices-changed',
 
@@ -30,6 +32,9 @@ export enum AuditAction {
   /** Deleted and recoverable until its purge date (older entries: erased at once). */
   WORKSPACE_DELETED = 'workspace-deleted',
   WORKSPACE_RESTORED = 'workspace-restored',
+  /** Turned off by a system administrator (abuse, non-payment, a pause), with its reason. */
+  WORKSPACE_SUSPENDED = 'workspace-suspended',
+  WORKSPACE_REACTIVATED = 'workspace-reactivated',
   /** Erased for good with all its data and files, by the scheduler or a system admin. */
   WORKSPACE_PURGED = 'workspace-purged',
   WORKSPACE_PALETTE_UPDATED = 'workspace-palette-updated',
@@ -78,6 +83,10 @@ export enum AuditAction {
   SYSTEM_BRANDING_UPDATED = 'system-branding-updated',
   SYSTEM_LANGUAGE_UPDATED = 'system-language-updated',
   SYSTEM_INTERFACE_UPDATED = 'system-interface-updated',
+  /** Whether every email checks first that its recipients' domains can receive email. */
+  SYSTEM_EMAIL_DELIVERY_UPDATED = 'system-email-delivery-updated',
+  /** How the installation handles misuse: suspensions, alerts on suspicious activity. */
+  SYSTEM_SAFETY_UPDATED = 'system-safety-updated',
   /** The installation's logo or icon; an SVG is accepted, so a change is worth knowing about. */
   SYSTEM_LOGO_UPDATED = 'system-logo-updated',
   SYSTEM_LOGO_REMOVED = 'system-logo-removed',
@@ -101,6 +110,9 @@ export enum AuditAction {
   USER_CREATED = 'user-created',
   USER_ACTIVATED = 'user-activated',
   USER_DEACTIVATED = 'user-deactivated',
+  /** Suspended with a reason, together with the workspaces the person owns. */
+  USER_SUSPENDED = 'user-suspended',
+  USER_REACTIVATED = 'user-reactivated',
   /** The installation stopped (or resumed) emailing a person. */
   USER_EMAILS_CHANGED = 'user-emails-changed',
   USER_ADMIN_TOGGLED = 'user-admin-toggled',
@@ -201,6 +213,7 @@ export enum AuditAction {
   DEPARTMENT_CREATED = 'department-created',
   DEPARTMENT_UPDATED = 'department-updated',
   DEPARTMENT_DELETED = 'department-deleted',
+  DEPARTMENT_RESTORED = 'department-restored',
   DEPARTMENT_MEMBER_ADDED = 'department-member-added',
   DEPARTMENT_MEMBER_REMOVED = 'department-member-removed',
 
@@ -208,6 +221,7 @@ export enum AuditAction {
   ORGANIZATION_CREATED = 'organization-created',
   ORGANIZATION_UPDATED = 'organization-updated',
   ORGANIZATION_DELETED = 'organization-deleted',
+  ORGANIZATION_RESTORED = 'organization-restored',
   ORGANIZATION_MEMBER_ADDED = 'organization-member-added',
   ORGANIZATION_MEMBER_REMOVED = 'organization-member-removed',
   /** A member moved to another organization (or out of one) from the member list. */
@@ -221,6 +235,7 @@ export enum AuditAction {
   PROJECT_CREATED = 'project-created',
   PROJECT_UPDATED = 'project-updated',
   PROJECT_DELETED = 'project-deleted',
+  PROJECT_RESTORED = 'project-restored',
   PROJECT_CATEGORY_LINKED = 'project-category-linked',
   PROJECT_CATEGORY_UNLINKED = 'project-category-unlinked',
 
@@ -293,6 +308,12 @@ export enum AuditAction {
   WORKSPACE_AUDIT_RETENTION_UPDATED = 'workspace-audit-retention-updated',
   /** The daily retention run deleted entries, with how many per category. */
   AUDIT_LOG_PRUNED = 'audit-log-pruned',
+  /** How long deleted tickets, projects, departments and organizations are kept. */
+  DELETED_ITEMS_RETENTION_UPDATED = 'deleted-items-retention-updated',
+  /** The daily run erased deleted items past their retention, with how many of each kind. */
+  DELETED_ITEMS_PURGED = 'deleted-items-purged',
+  /** A workspace went past the abuse limits in the last hour and the installation's admins were told. */
+  ABUSE_ALERT_RAISED = 'abuse-alert-raised',
   /** A system admin sent an arbitrary email through the installation's own sender. */
   SYSTEM_ADMIN_EMAIL_SENT = 'system-admin-email-sent',
   SYSTEM_NOTIFICATION_SETTINGS_UPDATED = 'system-notification-settings-updated',

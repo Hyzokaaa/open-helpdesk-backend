@@ -31,7 +31,8 @@ export class DeleteWorkspace {
   ) {}
 
   async execute(props: DeleteWorkspaceProps): Promise<DeletedWorkspace> {
-    const workspace = await this.repository.findById(props.workspaceId);
+    // Suspended ones too: a system administrator may delete one (it then sends nothing about it)
+    const workspace = await this.repository.findByIdIncludingSuspended(props.workspaceId);
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
 
     await this.ensureOwner.execute({ workspace, userId: props.userId, isSystemAdmin: props.isSystemAdmin });

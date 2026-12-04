@@ -22,7 +22,7 @@ describe('WebhookDeliveryService', () => {
   };
   // The workspace statuses: "st-2" is one the workspace named
   const statuses = { findById: async (id: string) => (id === 'st-2' ? { name: 'Awaiting approval', behaviour: 'waiting' } : null) };
-  const service = () => new WebhookDeliveryService(repository as any, statuses as any);
+  const service = () => new WebhookDeliveryService(repository as any, statuses as any, { findById: async (id: string) => ({ getId: () => id }) } as any);
   const hook = (events: string[], overrides: Partial<{ id: string; isActive: boolean; workspaceId: string }> = {}) =>
     new Webhook({ id: overrides.id ?? 'wh-1', workspaceId: overrides.workspaceId ?? 'ws-1', url: 'https://hooks.example.com/in', events, secret: SECRET, isActive: overrides.isActive ?? true, createdAt: null });
   const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -40,6 +40,15 @@ describe('WebhookDeliveryService', () => {
   afterEach(() => {
     global.fetch = realFetch;
     jest.useRealTimers();
+  });
+
+  it('posts nothing for a suspended workspace (not found as live)', async () => {
+    webhooks = [hook(['ticket.created'])];
+    const suspended = new WebhookDeliveryService(repository as any, statuses as any, { findById: async () => null } as any);
+    await suspended.onTicketCreated({ workspaceId: 'ws-1', ticketId: 't-1' });
+    await flush();
+
+    expect(calls).toHaveLength(0);
   });
 
   it('posts the { event, data, timestamp } envelope signed with HMAC-SHA256 of the raw body, as documented', async () => {

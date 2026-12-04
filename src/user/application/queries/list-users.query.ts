@@ -19,6 +19,8 @@ export interface UserListItem {
   lastName: string;
   isSystemAdmin: boolean;
   isActive: boolean;
+  /** Why a system administrator suspended them; null unless suspended. */
+  suspendedReason: string | null;
   /** No email goes to them from any workspace (set by the installation's admins). */
   emailsDisabled: boolean;
   /** Signed link to the profile photo; null when the user has none. */
@@ -48,6 +50,7 @@ export class ListUsersQuery implements Query<Props, UserListItem[]> {
       lastName: u.lastName,
       isSystemAdmin: u.isSystemAdmin,
       isActive: u.isActive,
+      suspendedReason: u.suspendedReason,
       emailsDisabled: u.emailsDisabled,
       avatarUrl: u.avatarKey && this.storage ? await this.storage.getPresignedUrl(u.avatarKey) : null,
       createdAt: u.createdAt?.toISOString() ?? null,

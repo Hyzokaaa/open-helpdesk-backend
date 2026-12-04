@@ -13,6 +13,7 @@ import { SharedModule } from "./shared/shared.module";
 import { UserModule } from "./user/user.module";
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { WorkspaceModule } from "./workspace/workspace.module";
+import { WorkspaceSuspensionGuard } from "./workspace/infrastructure/nest/guards/workspace-suspension.guard";
 import { RealtimeModule } from "./realtime/realtime.module";
 import { TagModule } from "./tag/tag.module";
 import { DepartmentModule } from "./department/department.module";
@@ -35,6 +36,8 @@ import { CsatModule } from "./csat/csat.module";
 import { MailboxModule } from "./mailbox/mailbox.module";
 import { EmailInboundModule } from "./email-inbound/email-inbound.module";
 import { ApiKeyModule } from "./api-key/api-key.module";
+import { DeletedItemsModule } from './deleted-items/deleted-items.module';
+import { AbuseAlertModule } from './abuse-alert/abuse-alert.module';
 import { WebhookModule } from "./webhook/webhook.module";
 import { MatrixModule } from "./matrix/matrix.module";
 import { ApiModule } from "./api/api.module";
@@ -54,6 +57,8 @@ import { WidgetController } from "./shared/infrastructure/nest/controllers/widge
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: ApiKeyAuthGuard },
     { provide: APP_GUARD, useClass: EmailVerifiedGuard },
+    // After the sign-in guards, so system administrators can be let through
+    { provide: APP_GUARD, useClass: WorkspaceSuspensionGuard },
   ],
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -105,6 +110,8 @@ import { WidgetController } from "./shared/infrastructure/nest/controllers/widge
     EmailInboundModule,
     ApiKeyModule,
     WebhookModule,
+    DeletedItemsModule,
+    AbuseAlertModule,
     MatrixModule,
     ApiModule,
     AIModule,

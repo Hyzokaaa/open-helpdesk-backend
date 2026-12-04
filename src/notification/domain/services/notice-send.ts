@@ -72,12 +72,17 @@ export class SendNotice {
     private readonly frontendUrl: (workspaceId: string | null) => Promise<string>,
     /** Sends with a workspace's own sender, for notices that ask for it; without it they use the installation's. */
     private readonly workspaceEmail: ((workspaceId: string, params: SendEmailParams) => Promise<SendEmailResult>) | null = null,
+    /** Finds only live workspaces: a notice to a suspended one's people is not sent. Absent in tests that do not need it. */
+    private readonly liveWorkspaces: { findById(id: string): Promise<unknown | null> } | null = null,
   ) {}
 
   async execute(props: SendNoticeProps): Promise<SentNotice> {
     const sent: SentNotice = { inApp: [], email: [], matrix: [] };
     const kind = this.catalog.get(props.kind);
     if (!kind) throw new Error(`Unknown notice kind "${props.kind}"`);
+
+    // A suspended (or deleted) workspace says nothing to its people; the installation's administrators still hear about it
+    if (props.workspace && kind.audience !== 'system-admins' && this.liveWorkspaces && !(await this.liveWorkspaces.findById(props.workspace.id))) return sent;
 
     const excluded = new Set(props.exclude ?? []);
     const users = (await this.audience(kind, props)).filter((u) => u.isActive && !excluded.has(u.getId()));

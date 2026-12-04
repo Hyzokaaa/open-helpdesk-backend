@@ -21,6 +21,8 @@ export interface ParsedInboundEmail {
   attachments: ParsedAttachment[];
   mailboxId?: string;
   date?: Date;
+  /** Received while the workspace was suspended, taken in quietly: no confirmation to the customer. */
+  withoutCustomerEmails?: boolean;
   /**
    * Why a machine wrote it (an out-of-office reply, a bounce, a list, a robot), when one did; null
    * when a person did. It still reaches a ticket, but the helpdesk never answers it.

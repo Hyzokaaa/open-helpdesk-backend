@@ -370,7 +370,7 @@ export class WorkspaceController {
   @Post("deleted/:id/restore")
   async restoreDeleted(@Param("id") id: string, @CurrentUser() user: AuthUser) {
     const command = new RestoreWorkspaceCommand(
-      new RestoreWorkspace(this.workspaceRepository, new EnsureWorkspaceOwner(this.accountRepository)),
+      new RestoreWorkspace(this.workspaceRepository, new EnsureWorkspaceOwner(this.accountRepository), this.accountRepository, this.userRepository),
       new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
       this.eventPublisher,
     );
@@ -439,7 +439,7 @@ export class WorkspaceController {
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
-    const current = await this.workspaceRepository.findById(workspaceId);
+    const current = await this.workspaceRepository.findByIdIncludingSuspended(workspaceId);
     const service = new UpdateWorkspace(this.workspaceRepository);
     const auditLog = new CreateAuditLogEntry(
       this.idGenerator,
@@ -1275,7 +1275,7 @@ export class WorkspaceController {
       permission: PERMISSIONS.SLA_VIEW,
       isSystemAdmin: user.isSystemAdmin,
     });
-    const workspace = await this.workspaceRepository.findById(workspaceId);
+    const workspace = await this.workspaceRepository.findByIdIncludingSuspended(workspaceId);
     return { slaPolicy: workspace?.slaPolicy ?? null };
   }
 
@@ -1453,7 +1453,7 @@ export class WorkspaceController {
       permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
       isSystemAdmin: user.isSystemAdmin,
     });
-    const previousPolicy = (await this.workspaceRepository.findById(workspaceId))?.slaPolicy ?? null;
+    const previousPolicy = (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))?.slaPolicy ?? null;
     const service = new UpdateWorkspaceSlaPolicy(this.workspaceRepository);
     const command = new UpdateSlaPolicyCommand(service);
     const result = await command.execute({
@@ -1474,7 +1474,7 @@ export class WorkspaceController {
       // What was stored, not the raw request body
       metadata: {
         before: { slaPolicy: previousPolicy },
-        after: { slaPolicy: (await this.workspaceRepository.findById(workspaceId))?.slaPolicy ?? null },
+        after: { slaPolicy: (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))?.slaPolicy ?? null },
       },
       category: AuditCategory.WORKSPACE,
       level: AuditLevel.INFO,
@@ -2084,7 +2084,7 @@ export class WorkspaceController {
     try {
       primaryHost = new URL(frontendUrl).hostname;
     } catch {}
-    const previousDomain = (await this.workspaceRepository.findById(workspaceId))?.customDomain ?? null;
+    const previousDomain = (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))?.customDomain ?? null;
     const service = new SetCustomDomain(this.workspaceRepository, primaryHost);
     const workspace = await service.execute({
       workspaceId,
@@ -2161,7 +2161,7 @@ export class WorkspaceController {
         userId: user.userId,
         workspaceId,
         metadata: {
-          domain: (await this.workspaceRepository.findById(workspaceId))?.customDomain ?? null,
+          domain: (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))?.customDomain ?? null,
           dnsValid: result.dnsValid,
           txtValid: result.txtValid,
         },
@@ -2183,7 +2183,7 @@ export class WorkspaceController {
         userId: user.userId,
         workspaceId,
         metadata: {
-          domain: (await this.workspaceRepository.findById(workspaceId))
+          domain: (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))
             ?.customDomain,
         },
         category: AuditCategory.WORKSPACE,
@@ -2296,7 +2296,7 @@ export class WorkspaceController {
     const ext = MIME_TO_EXT[file.mimetype] ?? ".png";
     const key = `workspaces/${workspaceId}/logo${ext}`;
 
-    const workspace = await this.workspaceRepository.findById(workspaceId);
+    const workspace = await this.workspaceRepository.findByIdIncludingSuspended(workspaceId);
     if (!workspace) throw new EntityNotFoundError("Workspace not found");
 
     if (workspace.logo && workspace.logo !== key) {
@@ -2325,7 +2325,7 @@ export class WorkspaceController {
       isSystemAdmin: user.isSystemAdmin,
     });
 
-    const workspace = await this.workspaceRepository.findById(workspaceId);
+    const workspace = await this.workspaceRepository.findByIdIncludingSuspended(workspaceId);
     if (!workspace) throw new EntityNotFoundError("Workspace not found");
 
     if (workspace.logo) {
@@ -2373,7 +2373,7 @@ export class WorkspaceController {
     const ext = MIME_TO_EXT[file.mimetype] ?? ".png";
     const key = `workspaces/${workspaceId}/icon${ext}`;
 
-    const workspace = await this.workspaceRepository.findById(workspaceId);
+    const workspace = await this.workspaceRepository.findByIdIncludingSuspended(workspaceId);
     if (!workspace) throw new EntityNotFoundError("Workspace not found");
 
     if (workspace.icon && workspace.icon !== key) {
@@ -2402,7 +2402,7 @@ export class WorkspaceController {
       isSystemAdmin: user.isSystemAdmin,
     });
 
-    const workspace = await this.workspaceRepository.findById(workspaceId);
+    const workspace = await this.workspaceRepository.findByIdIncludingSuspended(workspaceId);
     if (!workspace) throw new EntityNotFoundError("Workspace not found");
 
     if (workspace.icon) {

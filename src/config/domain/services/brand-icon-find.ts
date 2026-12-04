@@ -21,6 +21,7 @@ export class FindBrandIcon {
 
   private async domainWorkspace(host: string) {
     const workspaces = await this.workspaces.findByCustomDomain(host);
-    return workspaces.find((w) => w.customDomainVerified && (w.appName || w.appSubtitle || w.logo || w.icon)) ?? null;
+    // A suspended workspace's icon is not shown: the installation's stands in
+    return workspaces.find((w) => w.customDomainVerified && !w.isSuspended() && (w.appName || w.appSubtitle || w.logo || w.icon)) ?? null;
   }
 }

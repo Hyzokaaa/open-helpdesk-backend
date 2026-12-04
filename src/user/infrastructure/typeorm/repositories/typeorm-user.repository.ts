@@ -83,6 +83,8 @@ export class TypeOrmUserRepository implements UserRepository {
       firstName: model.firstName,
       lastName: model.lastName,
       isActive: model.isActive,
+      suspendedReason: model.suspendedReason ?? null,
+      activeBeforeSuspension: model.activeBeforeSuspension ?? null,
       isSystemAdmin: model.isSystemAdmin,
       isEmailVerified: model.isEmailVerified,
       language: model.language,
@@ -109,6 +111,8 @@ export class TypeOrmUserRepository implements UserRepository {
     model.firstName = user.firstName;
     model.lastName = user.lastName;
     model.isActive = user.isActive;
+    model.suspendedReason = user.suspendedReason;
+    model.activeBeforeSuspension = user.activeBeforeSuspension;
     model.isSystemAdmin = user.isSystemAdmin;
     model.isEmailVerified = user.isEmailVerified;
     model.language = user.language;

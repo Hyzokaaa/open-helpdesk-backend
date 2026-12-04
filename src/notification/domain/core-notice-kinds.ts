@@ -80,4 +80,27 @@ export const EMAIL_RULE_UNASSIGNED_NOTICE: NoticeKind = {
   defaults: { inApp: true, email: true, matrix: false },
 };
 
-export const CORE_NOTICE_KINDS: NoticeKind[] = [MEMBER_JOINED_NOTICE, UPGRADE_AVAILABLE_NOTICE, EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE];
+/**
+ * A workspace went past the installation's limits in the last hour (tickets opened, or customers
+ * emailed): what abuse looks like. Only the installation's admins hear of it; in the app it always
+ * arrives, being about security.
+ */
+export const ABUSE_ALERT_NOTICE: NoticeKind = {
+  key: 'abuse-alert',
+  audience: 'system-admins',
+  label: { en: 'Unusual workspace activity', es: 'Actividad inusual en un workspace' },
+  description: {
+    en: 'A workspace opens more tickets or emails more customers in an hour than the limits in Settings → Safety allow.',
+    es: 'Un workspace abre más tickets o envía más correos a clientes en una hora de lo que permiten los límites de Ajustes → Seguridad.',
+  },
+  headline: {
+    en: '{workspace}: {count} {what} in the last hour (limit {limit})',
+    es: '{workspace}: {count} {what} en la última hora (límite {limit})',
+  },
+  action: { en: 'Review workspaces', es: 'Revisar workspaces' },
+  icon: '🚨',
+  defaults: { inApp: true, email: true, matrix: true },
+  mandatory: ['inApp'],
+};
+
+export const CORE_NOTICE_KINDS: NoticeKind[] = [MEMBER_JOINED_NOTICE, UPGRADE_AVAILABLE_NOTICE, EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE, ABUSE_ALERT_NOTICE];

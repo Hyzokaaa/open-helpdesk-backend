@@ -33,5 +33,6 @@ export interface TicketCustomerReopener {
     userId: string;
     note: string;
     windowDays: number;
+    withoutCustomerEmails?: boolean;
   }): Promise<unknown>;
 }

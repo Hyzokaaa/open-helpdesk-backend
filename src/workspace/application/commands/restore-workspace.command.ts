@@ -6,6 +6,7 @@ import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { WorkspaceLifecycleEvent } from '../../../email/domain/events';
+import { WORKSPACE_REACTIVATED_EVENT, WORKSPACE_SUSPENDED_EVENT } from '../../domain/suspension-events';
 
 interface Props {
   workspaceId: string;
@@ -27,7 +28,7 @@ export class RestoreWorkspaceCommand implements Command<Props, RestoreWorkspaceR
   ) {}
 
   async execute(props: Props): Promise<RestoreWorkspaceResponse> {
-    const workspace = await this.restoreWorkspace.execute(props);
+    const { workspace, withOwner } = await this.restoreWorkspace.execute(props);
 
     await this.createAuditLog.execute({
       action: AuditAction.WORKSPACE_RESTORED,
@@ -50,6 +51,16 @@ export class RestoreWorkspaceCommand implements Command<Props, RestoreWorkspaceR
       actorUserId: props.userId,
     };
     this.eventPublisher?.emit('workspace.restored', event);
+    // Its owner's suspension moved on while it was deleted: it follows them, as their other workspaces did
+    if (withOwner) {
+      this.eventPublisher?.emit(withOwner === 'suspended' ? WORKSPACE_SUSPENDED_EVENT : WORKSPACE_REACTIVATED_EVENT, { workspaceId: workspace.getId() });
+      await this.createAuditLog.execute({
+        action: withOwner === 'suspended' ? AuditAction.WORKSPACE_SUSPENDED : AuditAction.WORKSPACE_REACTIVATED,
+        entityType: 'workspace', entityId: workspace.getId(), userId: props.userId, workspaceId: workspace.getId(),
+        metadata: { name: workspace.name, slug: workspace.slug, withOwner: true, ...(withOwner === 'suspended' ? { reason: workspace.suspendedReason } : {}) },
+        category: AuditCategory.WORKSPACE, level: AuditLevel.WARNING, source: 'ui',
+      });
+    }
 
     return { id: workspace.getId(), name: workspace.name, slug: workspace.slug };
   }

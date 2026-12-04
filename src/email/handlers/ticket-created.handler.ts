@@ -1,3 +1,4 @@
+import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
@@ -79,6 +80,8 @@ export class TicketCreatedHandler {
 
   @OnEvent('ticket.created')
   async handle(event: TicketCreatedEvent): Promise<void> {
+    // A suspended workspace sends nothing: no email and no notice, to the team or the customer
+    if (!(await workspaceIsLive(this.workspaceRepository, event.workspaceId))) return;
     await this.notifyStakeholders(event);
     await this.sendReporterConfirmation(event);
   }
@@ -151,6 +154,8 @@ export class TicketCreatedHandler {
   }
 
   private async sendReporterConfirmation(event: TicketCreatedEvent): Promise<void> {
+    // Mail that waited out a suspension comes in without telling the customer, days later
+    if (event.withoutCustomerEmails) return;
     const creator = await this.userRepository.findById(event.reporterId);
     if (!creator) return;
 

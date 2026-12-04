@@ -55,6 +55,20 @@ describe('Recording an email send', () => {
     expect([entry.entityType, entry.entityId, entry.userId, entry.source]).toEqual(['invitation', 'inv-1', 'u-1', 'ui']);
   });
 
+  it('records a send left with nobody able to receive it as not sent on purpose, not an error', async () => {
+    await record({ success: false, undeliverable: ['a@x.com'] });
+    const entry = repository.entries[0];
+    expect(entry.action).toBe(AuditAction.EMAIL_SEND_FAILED);
+    expect(entry.level).toBe(AuditLevel.INFO);
+    expect(entry.metadata).toMatchObject({ reason: 'recipient-domain-cannot-receive', undeliverable: ['a@x.com'] });
+  });
+
+  it('names the recipients left out of a send that reached the others', async () => {
+    await record({ success: true, undeliverable: ['b@made-up.example'] }, { to: ['a@x.com', 'b@made-up.example'] });
+    expect(repository.entries[0].action).toBe(AuditAction.EMAIL_SENT);
+    expect(repository.entries[0].metadata).toMatchObject({ undeliverable: ['b@made-up.example'] });
+  });
+
   it('never fails the send when the audit write fails', async () => {
     repository.create = async () => { throw new Error('database down'); };
     await expect(record({ success: true })).resolves.toBeUndefined();

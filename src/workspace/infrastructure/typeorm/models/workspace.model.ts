@@ -106,4 +106,23 @@ export class WorkspaceModel {
 
   @Column({ type: 'timestamptz', nullable: true })
   purgeReminderSentAt!: Date | null;
+
+  /** Suspended by a system administrator: off everywhere, with no purge date, until reactivated. */
+  @Column({ type: 'timestamptz', nullable: true })
+  suspendedAt!: Date | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  suspendedById!: string | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  suspendedReason!: string | null;
+
+  @Column({ type: 'boolean', default: false })
+  suspendedWithOwner!: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  lastSuspensionStartedAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  lastSuspensionEndedAt!: Date | null;
 }

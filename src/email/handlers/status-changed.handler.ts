@@ -1,3 +1,4 @@
+import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
@@ -91,6 +92,8 @@ export class StatusChangedHandler {
 
   @OnEvent('ticket.statusChanged')
   async handle(event: StatusChangedEvent): Promise<void> {
+    // A suspended workspace sends nothing: no email and no notice, to the team or the customer
+    if (!(await workspaceIsLive(this.workspaceRepository, event.workspaceId))) return;
     // A quiet change comes with an assignment, which already notified the people involved
     if (event.quiet) return;
     const names = new TicketStatusNames(this.ticketStatusRepository);

@@ -18,11 +18,14 @@ export interface AdminUserDetailResponse {
   signupMethod: string | null;
   signupSource: UserSignupSource | null;
   isActive: boolean;
+  /** Why a system administrator suspended them; null unless suspended. */
+  suspendedReason: string | null;
   isSystemAdmin: boolean;
   isEmailVerified: boolean;
   emailsDisabled: boolean;
   preferences: PreferenceValues;
-  workspaces: { id: string; name: string; slug: string; role: string; suspended: boolean }[];
+  /** `suspended`: their membership there is; `workspaceSuspended`: the whole workspace is. */
+  workspaces: { id: string; name: string; slug: string; role: string; suspended: boolean; workspaceSuspended: boolean }[];
 }
 
 export class GetAdminUserDetailQuery implements Query<{ userId: string }, AdminUserDetailResponse> {
@@ -39,9 +42,9 @@ export class GetAdminUserDetailQuery implements Query<{ userId: string }, AdminU
 
     const memberships = await this.members.findByUserId(props.userId);
     const workspaces = (await Promise.all(memberships.map(async (m) => {
-      const workspace = await this.workspaces.findById(m.workspaceId);
+      const workspace = await this.workspaces.findByIdIncludingSuspended(m.workspaceId);
       // A deleted workspace keeps its rows until it is purged: it is not where they work any more
-      return workspace && !workspace.deletedAt ? { id: workspace.getId(), name: workspace.name, slug: workspace.slug, role: m.role, suspended: m.suspended } : null;
+      return workspace && !workspace.deletedAt ? { id: workspace.getId(), name: workspace.name, slug: workspace.slug, role: m.role, suspended: m.suspended, workspaceSuspended: workspace.isSuspended() } : null;
     }))).filter((w): w is NonNullable<typeof w> => w !== null);
 
     return {
@@ -54,6 +57,7 @@ export class GetAdminUserDetailQuery implements Query<{ userId: string }, AdminU
       signupMethod: user.signupMethod,
       signupSource: user.signupSource,
       isActive: user.isActive,
+      suspendedReason: user.suspendedReason,
       isSystemAdmin: user.isSystemAdmin,
       isEmailVerified: user.isEmailVerified,
       emailsDisabled: user.emailsDisabled,

@@ -75,7 +75,7 @@ describe('ExchangeOAuthCodeCommand', () => {
 
 describe('JwtStrategy', () => {
   const liveSessions = new Set(['s-1']);
-  const strategy = new JwtStrategy({ getOrThrow: () => 'secret' } as any, { isLive: async (sid: string) => liveSessions.has(sid) } as any);
+  const strategy = new JwtStrategy({ getOrThrow: () => 'secret' } as any, { isLive: async (sid: string) => liveSessions.has(sid), isUserActive: async () => true } as any);
   const claims = { sub: 'user-1', email: 'a@b.c', isSystemAdmin: false, isEmailVerified: true };
 
   it('does not accept single-purpose tokens as access tokens', async () => {
@@ -95,5 +95,10 @@ describe('JwtStrategy', () => {
 
   it('accepts tokens without a session, from the API token exchange', async () => {
     await expect(strategy.validate(claims)).resolves.toMatchObject({ userId: 'user-1' });
+  });
+
+  it('refuses a token without a session once its user is deactivated or suspended', async () => {
+    const inactive = new JwtStrategy({ getOrThrow: () => 'secret' } as any, { isLive: async () => true, isUserActive: async () => false } as any);
+    await expect(inactive.validate(claims)).rejects.toThrow();
   });
 });

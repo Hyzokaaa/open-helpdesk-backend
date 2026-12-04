@@ -19,4 +19,13 @@ export class SessionLiveness {
     );
     return rows.length > 0;
   }
+
+  /**
+   * For tokens with no session (the API token exchange gives those): at least their user must
+   * still be active, so a deactivated or suspended person is out at once there too.
+   */
+  async isUserActive(userId: string): Promise<boolean> {
+    const rows = await this.dataSource.query(`SELECT 1 FROM users WHERE id = $1 AND "isActive" = true`, [userId]);
+    return rows.length > 0;
+  }
 }

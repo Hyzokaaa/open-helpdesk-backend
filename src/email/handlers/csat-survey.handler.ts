@@ -1,3 +1,5 @@
+import { workspaceIsLive } from '../domain/workspace-live';
+import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
@@ -53,6 +55,8 @@ export class CsatSurveyHandler implements OnModuleInit {
     private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     private readonly mailboxRepository: TypeOrmMailboxRepository,
     private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
+    /** A deleted or suspended workspace sends nothing */
+    private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     /** Absent in tests that build the handler by hand: no copy is saved in Sent. */
     private readonly sentCopyStore?: ImapSentCopyStore,
     /** Absent in tests that build the handler by hand: the app's own wording. */
@@ -76,10 +80,15 @@ export class CsatSurveyHandler implements OnModuleInit {
     }
   }
 
+  private isLive(workspaceId: string): Promise<boolean> {
+    return workspaceIsLive(this.workspaceRepository, workspaceId);
+  }
+
   @OnEvent('ticket.statusChanged')
   async handle(event: StatusChangedEvent): Promise<void> {
     // A quiet change follows another one, or the settings moved the ticket: not a resolution to rate
     if (event.quiet) return;
+    if (!(await this.isLive(event.workspaceId))) return;
     if (!isDoneStatus(event.newStatus as TicketStatus)) return;
 
     if (this.surveyGuard) {

@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { UlidGenerator } from '../../../../shared/infrastructure/ulid-generator';
 import { NestEventPublisher } from '../../../../shared/infrastructure/nest-event-publisher';
 import { WorkspaceFrontendResolver } from '../../../../shared/infrastructure/workspace-frontend-resolver';
@@ -37,6 +38,7 @@ export class NoticeService implements NoticeSender {
     @Inject() private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
     /** Where a send through the mailbox the workspace sender is linked to notes how it went. */
     @Inject() private readonly mailboxRepository: TypeOrmMailboxRepository,
+    @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
   ) {}
 
   send(props: SendNoticeProps): Promise<SentNotice> {
@@ -53,6 +55,7 @@ export class NoticeService implements NoticeSender {
       this.events,
       (workspaceId) => (workspaceId ? this.frontendResolver.resolve(workspaceId) : Promise.resolve(this.frontendResolver.installation())),
       async (workspaceId, params) => sendWorkspaceEmail(this.emailService, await this.emailSenderRepository.findByWorkspaceId(workspaceId), params, this.mailboxRepository),
+      this.workspaceRepository,
     ).execute(props);
   }
 }

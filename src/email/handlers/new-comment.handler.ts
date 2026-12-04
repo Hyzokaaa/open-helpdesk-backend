@@ -1,3 +1,4 @@
+import { workspaceIsLive } from '../domain/workspace-live';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
 import { SaveSentCopy } from '../../mailbox/domain/services/mailbox-save-sent-copy';
@@ -78,6 +79,8 @@ export class NewCommentHandler {
 
   @OnEvent('comment.created')
   async handle(event: NewCommentEvent): Promise<void> {
+    // A suspended workspace sends nothing: no email and no notice, to the team or the customer
+    if (!(await workspaceIsLive(this.workspaceRepository, event.workspaceId))) return;
     const notified = await this.notifyStakeholders(event);
     await this.alertUnattendedReply(event, notified);
   }
@@ -101,7 +104,8 @@ export class NewCommentHandler {
     const everyone = [...stakeholders, ...extraMentioned];
     // A machine's answer (an out-of-office reply, a bounce) is for the team only: the customer side
     // is never emailed about it, so no robot is answered and no customer gets an autoreply
-    const users = event.automatic ? await this.teamOnly(event.workspaceId, everyone) : everyone;
+    // Taken quietly after a suspension: likewise, the customers are not written to days late
+    const users = event.automatic || event.withoutCustomerEmails ? await this.teamOnly(event.workspaceId, everyone) : everyone;
     if (users.length === 0) return new Set();
 
     const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));

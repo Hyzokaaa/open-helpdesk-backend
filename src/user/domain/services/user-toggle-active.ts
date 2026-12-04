@@ -23,6 +23,17 @@ export class ToggleUserActive {
       }
     }
 
+    // A suspension is lifted only by reactivating, which also brings back the workspaces suspended with them
+    if (props.isActive && user.suspendedReason) {
+      throw new DomainValidationError('This user is suspended: reactivate them instead');
+    }
+    // Deactivated meanwhile: reactivating the suspension then leaves them deactivated
+    if (!props.isActive && user.suspendedReason) {
+      user.activeBeforeSuspension = false;
+      await this.repository.update(user);
+      return user;
+    }
+
     user.isActive = props.isActive;
     await this.repository.update(user);
     return user;

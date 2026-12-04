@@ -28,6 +28,14 @@ export class UserModel {
   @Column({ default: true })
   isActive!: boolean;
 
+  /** Why a system administrator suspended the account; null unless it is suspended. */
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  suspendedReason!: string | null;
+
+  /** Whether the account was active when it was suspended, to give it back on reactivation; null unless suspended. */
+  @Column({ type: 'boolean', nullable: true })
+  activeBeforeSuspension!: boolean | null;
+
   @Column({ default: false })
   isSystemAdmin!: boolean;
 

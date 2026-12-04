@@ -96,6 +96,18 @@ describe('Sending a notice that is not about a ticket', () => {
     members.seed(new WorkspaceMember({ id: 'm-4', workspaceId: 'ws-1', userId: 'pau', role: WorkspaceRole.AGENT }));
   });
 
+  it('says nothing to the people of a suspended workspace', async () => {
+    const sent = await new SendNotice(
+      new NoticeCatalog([kind()]), new FakeIdGenerator(), { create: async (n: Notification) => { created.push(n); } } as never,
+      general_, chosen, users, members, { send: async (params: SendEmailParams) => { emails.push(params); return { success: true }; } },
+      audit, events, async () => 'https://help.acme.test', null, { findById: async () => null },
+    ).execute({ kind: 'member-joined', workspace: { id: 'ws-1', slug: 'acme' }, data: { who: 'Leo', workspace: 'Acme' }, path: '/x' });
+
+    expect(created).toHaveLength(0);
+    expect(emails).toHaveLength(0);
+    expect(sent).toEqual({ inApp: [], email: [], matrix: [] });
+  });
+
   it('tells the workspace\'s admins, and only them, in the app and by email, each in their language', async () => {
     const sent = await send();
 

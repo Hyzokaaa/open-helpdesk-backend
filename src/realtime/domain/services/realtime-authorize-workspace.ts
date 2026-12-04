@@ -21,7 +21,7 @@ export class AuthorizeWorkspaceChannel {
 
   async execute(props: AuthorizeWorkspaceChannelProps): Promise<string | null> {
     const workspace = props.workspaceId
-      ? await this.workspaceRepository.findById(props.workspaceId)
+      ? await this.workspaceRepository.findByIdIncludingSuspended(props.workspaceId)
       : props.workspaceSlug
         ? await this.workspaceRepository.findBySlug(props.workspaceSlug)
         : null;
@@ -29,8 +29,11 @@ export class AuthorizeWorkspaceChannel {
 
     const workspaceId = workspace.getId();
     if (props.isSystemAdmin) return workspaceId;
+    // A suspended workspace is off for its members, live updates included
+    if (workspace.isSuspended()) return null;
 
+    // A member suspended in the workspace has no access to it, as in the app
     const member = await this.memberRepository.findByWorkspaceAndUser(workspaceId, props.userId);
-    return member ? workspaceId : null;
+    return member && !member.suspended ? workspaceId : null;
   }
 }

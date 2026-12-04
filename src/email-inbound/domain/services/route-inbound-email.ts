@@ -137,6 +137,10 @@ export class RouteInboundEmail {
     // message unprocessed so it can still be picked up if the workspace is restored
     const workspace = await this.workspaceRepository.findById(workspaceId);
     if (!workspace) {
+      // Suspended meanwhile (it was live when the poll began): left for after it is reactivated
+      if ((await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))?.isSuspended()) {
+        return { action: 'rejected', reason: 'workspace-suspended' };
+      }
       const deleted = await this.workspaceRepository.findDeletedById(workspaceId);
       return { action: 'rejected', reason: deleted ? 'workspace-deleted' : 'workspace-not-found' };
     }
@@ -242,6 +246,7 @@ export class RouteInboundEmail {
             // What they wrote is why: the reopen tells the team with it, the reply below keeps it whole
             note: (said || parsed.subject || '(no text)').slice(0, 1000),
             windowDays,
+            ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
           });
         }
       }
@@ -285,6 +290,7 @@ export class RouteInboundEmail {
             workspaceSlug: workspace.slug,
             mailboxId: mailbox.getId(),
             ...(automatic && { automatic: true }),
+            ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
           };
           this.eventPublisher.emit('comment.created', event);
           if (!automatic) await this.recordReply?.execute({ ticketId: ticket.getId(), authorId: user.getId(), workspaceName: workspace.name, workspaceSlug: workspace.slug, source: 'email' });
@@ -365,6 +371,7 @@ export class RouteInboundEmail {
       source: 'email',
       mailboxId: mailbox.getId(),
       receivedAddress,
+      ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
     };
     if (this.ruleEffects && ruleResult.appliedRules.length > 0) {
       effects = await this.ruleEffects.after(ruleResult, ticket, { id: workspace.getId(), slug: workspace.slug }, effects, unassignedWork);

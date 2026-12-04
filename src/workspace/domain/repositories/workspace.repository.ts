@@ -10,12 +10,16 @@ export interface WorkspaceListStats {
 
 export interface WorkspaceRepository {
   create(workspace: Workspace): Promise<void>;
+  /** A live workspace: not deleted and not suspended. */
   findById(id: string): Promise<Workspace | null>;
+  /** Also a suspended one, for system administrators and the suspension itself. */
+  findByIdIncludingSuspended(id: string): Promise<Workspace | null>;
+  /** Suspended ones too: WorkspaceSuspensionGuard turns them away with their own answer. */
   findBySlug(slug: string): Promise<Workspace | null>;
   findByCustomDomain(domain: string): Promise<Workspace[]>;
   /** Live workspaces whose custom domain is verified, for the daily DNS check. */
   findWithVerifiedCustomDomain(): Promise<Workspace[]>;
-  findAll(sort?: SortOptions): Promise<Workspace[]>;
+  findAll(sort?: SortOptions, includeSuspended?: boolean): Promise<Workspace[]>;
   /** Members, live tickets and creation date of the given workspaces, keyed by workspace id. */
   findListStats(ids: string[]): Promise<Map<string, WorkspaceListStats>>;
   update(workspace: Workspace): Promise<void>;
@@ -26,6 +30,11 @@ export interface WorkspaceRepository {
   /** Turns the workspace off until it is restored or purged. */
   softDelete(id: string, deletedById: string, purgeAt: Date): Promise<void>;
   restore(id: string): Promise<void>;
+  /** Turns the workspace off for everyone and everything, with no purge date. */
+  suspend(id: string, by: { userId: string; reason: string; withOwner: boolean; at: Date }): Promise<void>;
+  /** Turns it back on, remembering when the suspension ran. */
+  reactivate(id: string, at: Date): Promise<void>;
+  findSuspendedIds(): Promise<string[]>;
   /** A deleted workspace, waiting to be purged. */
   findDeletedById(id: string): Promise<Workspace | null>;
   /** Deleted workspaces, of one account or of all of them, soonest purge first. */

@@ -41,6 +41,8 @@ export interface TicketFilters {
 export interface TicketRepository {
   create(ticket: Ticket): Promise<void>;
   findById(id: string): Promise<Ticket | null>;
+  /** Deleted ones too: for system administrators, who can read and restore them. */
+  findByIdIncludingDeleted(id: string): Promise<Ticket | null>;
   findAll(
     workspaceId: string,
     filters: TicketFilters,

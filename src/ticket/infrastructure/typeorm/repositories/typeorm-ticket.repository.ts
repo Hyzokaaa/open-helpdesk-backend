@@ -94,6 +94,11 @@ export class TypeOrmTicketRepository implements TicketRepository {
     return model ? this.toDomain(model) : null;
   }
 
+  async findByIdIncludingDeleted(id: string): Promise<Ticket | null> {
+    const model = await this.repository.findOne({ where: { id }, relations: ['tags'], withDeleted: true });
+    return model ? this.toDomain(model) : null;
+  }
+
   async findAll(
     workspaceId: string,
     filters: TicketFilters,

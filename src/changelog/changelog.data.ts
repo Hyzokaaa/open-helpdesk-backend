@@ -23,6 +23,40 @@ export interface ChangelogVersion {
 
 export const coreChangelog: ChangelogVersion[] = [
   {
+    version: '1.42.0',
+    date: '2026-12-03',
+    categories: [
+      {
+        title: { en: 'Email', es: 'Correo' },
+        features: [
+          { en: 'No more replies to made-up addresses: before any email is sent, recipients whose domain cannot receive email are left out, so a ticket opened by spam or phishing from an invented domain no longer sends a confirmation that only bounces back. If the domain cannot be checked at that moment, the email is sent as before', es: 'Se acabaron las respuestas a direcciones inventadas: antes de enviar cualquier correo se quitan los destinatarios cuyo dominio no puede recibir correo, así que un ticket abierto por spam o phishing desde un dominio inventado ya no envía una confirmación que solo vuelve rebotada. Si en ese momento no se puede comprobar el dominio, el correo se envía como siempre' },
+          { en: 'It applies to every email, whether it goes out through the installation\'s server, a workspace\'s or an address\'s own, and the installation administrator can turn it off in the installation\'s email settings', es: 'Se aplica a todos los correos, salgan por el servidor de la instalación, el de un workspace o el de una dirección, y el administrador de la instalación puede desactivarlo en los ajustes de correo de la instalación' },
+          { en: 'The audit log shows an email left out this way as Email Not Sent, with the reason, and an invitation to an address whose domain cannot receive email says so, so a typo is easy to spot', es: 'El registro de auditoría muestra el correo omitido así como Correo no enviado, con el motivo, y una invitación a una dirección cuyo dominio no puede recibir correo lo dice, así que una errata se detecta enseguida' },
+        ],
+      },
+      {
+        title: { en: 'Tickets', es: 'Tickets' },
+        features: [
+          { en: 'The comment box no longer covers the comments while you write: it stays at the bottom of the screen only while closed, and if you scroll up while writing, a bar takes you back to your comment', es: 'La caja de comentarios ya no tapa los comentarios mientras escribes: se queda fija abajo solo mientras está cerrada, y si subes mientras escribes, una barra te devuelve a tu comentario' },
+          { en: 'The people in the ticket sidebar line up in one column, each on a single line', es: 'Las personas en el lateral del ticket se alinean en una columna, cada una en una sola línea' },
+          { en: 'The audit log names the agent who opened a ticket on a customer\x27s behalf as its author, and the customer apart', es: 'El registro de auditoría muestra como autor al agente que abrió un ticket en nombre de un cliente, y al cliente aparte' },
+        ],
+      },
+      {
+        title: { en: 'Administration', es: 'Administración' },
+        features: [
+          { en: 'Installation administrators can suspend a workspace, with a reason, from Administration → Workspaces. While suspended, its app, portal, knowledge base, API keys and mailboxes stop, and it sends no email, webhook or notice. Nothing is deleted, and reactivating it brings everything back', es: 'Los administradores de la instalación pueden suspender un workspace, con un motivo, desde Administración → Workspaces. Mientras está suspendido se detienen su aplicación, portal, base de conocimiento, claves de API y buzones, y no envía correos, webhooks ni avisos. No se borra nada, y al reactivarlo vuelve todo' },
+          { en: 'Its members see a screen that says the workspace is suspended and why, and it is marked in their list of workspaces. Its portal, help center and ticket links, on its custom domain too, only say they are temporarily unavailable, without its branding', 'en-GB': 'Its members see a screen that says the workspace is suspended and why, and it is marked in their list of workspaces. Its portal, help centre and ticket links, on its custom domain too, only say they are temporarily unavailable, without its branding', es: 'Sus miembros ven una pantalla que dice que el workspace está suspendido y por qué, y aparece marcado en su lista de workspaces. Su portal, su centro de ayuda y sus enlaces de tickets, también en su dominio propio, solo dicen que no están disponibles temporalmente, sin su marca' },
+          { en: 'A person can be suspended too, from their page in Administration → Users: they are signed out everywhere, and the workspaces their account owns are suspended with them and come back when they are reactivated', es: 'También se puede suspender a una persona, desde su página en Administración → Usuarios: se cierran todas sus sesiones, y los workspaces que posee su cuenta se suspenden con ella y vuelven al reactivarla' },
+          { en: 'In Settings → Safety, choose what happens to the mail that reached a suspended workspace\x27s mailboxes once it is reactivated: tickets and replies without emails to the customers, as usual, or leave that mail out', es: 'En Ajustes → Seguridad eliges qué pasa con el correo que llegó a los buzones de un workspace suspendido cuando se reactiva: tickets y respuestas sin correos a los clientes, como siempre, o descartar ese correo' },
+          { en: 'Installation administrators are alerted when a workspace opens more tickets or emails more customers in an hour than the limits set in Settings → Safety, with lower limits for workspaces created in the last week. The notice arrives in the app, by email and on Matrix, at most once a day per workspace and reason, and links to the workspaces so one can be suspended', es: 'Los administradores de la instalación reciben un aviso cuando un workspace abre más tickets o envía más correos a clientes en una hora de lo que permiten los límites de Ajustes → Seguridad, con límites más bajos para los workspaces creados en la última semana. El aviso llega en la app, por correo y por Matrix, como mucho una vez al día por workspace y motivo, y enlaza a los workspaces para poder suspenderlo' },
+          { en: 'Installation administrators find everything deleted in any workspace in Administration → Deleted items: tickets, projects, departments, organizations and workspaces, with who deleted each and when. A deleted ticket can be read whole, with its conversation, and anything there can be restored as it was', 'en-GB': 'Installation administrators find everything deleted in any workspace in Administration → Deleted items: tickets, projects, departments, organisations and workspaces, with who deleted each and when. A deleted ticket can be read whole, with its conversation, and anything there can be restored as it was', es: 'Los administradores de la instalación encuentran todo lo eliminado en cualquier workspace en Administración → Elementos eliminados: tickets, proyectos, departamentos, organizaciones y workspaces, con quién eliminó cada cosa y cuándo. Un ticket eliminado se puede leer entero, con su conversación, y cualquier elemento se puede restaurar tal como estaba' },
+          { en: 'Deleted items are kept until restored, as before. To erase them for good after a number of days, with their files, choose how long to keep them in Settings → Deleted items', es: 'Lo eliminado se conserva hasta que se restaura, como hasta ahora. Para borrarlo definitivamente pasado un número de días, con sus archivos, elige cuánto tiempo conservarlo en Ajustes → Elementos eliminados' },
+        ],
+      },
+    ],
+  },
+  {
     version: '1.41.0',
     date: '2026-12-02',
     categories: [

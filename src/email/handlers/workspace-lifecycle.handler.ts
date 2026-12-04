@@ -12,6 +12,7 @@ import { WorkspaceLifecycleEvent } from '../domain/events';
 import { WorkspaceLifecycleKind, WorkspaceLifecycleTemplate } from '../templates/workspace-lifecycle.template';
 import { dateLocale } from '../templates/i18n';
 import { TypeOrmUserRepository } from '../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
+import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { WorkspaceRole } from '../../workspace/domain/enums/workspace-role.enum';
 import { User } from '../../user/domain/entities/user';
@@ -35,6 +36,7 @@ export class WorkspaceLifecycleHandler {
     config: ConfigService,
     private readonly auditLogRepository: TypeOrmAuditLogRepository,
     private readonly idGenerator: UlidGenerator,
+    private readonly workspaceRepository: TypeOrmWorkspaceRepository,
   ) {
     this.frontendUrl = config.get('FRONTEND_URL', 'http://localhost:5173');
   }
@@ -56,6 +58,8 @@ export class WorkspaceLifecycleHandler {
 
   private async notify(kind: WorkspaceLifecycleKind, event: WorkspaceLifecycleEvent, includeAdmins: boolean): Promise<void> {
     try {
+      // A suspended workspace sends nothing, not even about being deleted, purged or restored
+      if (await this.isSuspended(event.workspaceId)) return;
       const ownerId = await this.ownerOf(event.accountId);
       const adminIds = includeAdmins
         ? (await this.memberRepository.findByWorkspaceId(event.workspaceId))
@@ -82,6 +86,11 @@ export class WorkspaceLifecycleHandler {
     } catch (err) {
       this.logger.error(`Workspace ${kind} email for ${event.workspaceId} failed: ${(err as Error).message}`);
     }
+  }
+
+  private async isSuspended(workspaceId: string): Promise<boolean> {
+    const workspace = (await this.workspaceRepository.findDeletedById(workspaceId)) ?? (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId));
+    return !!workspace?.isSuspended();
   }
 
   private async ownerOf(accountId: string | null): Promise<string | null> {

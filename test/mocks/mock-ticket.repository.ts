@@ -31,7 +31,14 @@ export class MockTicketRepository implements TicketRepository {
   }
 
   async softDelete(id: string): Promise<void> {
+    this.deleted.push(...this.tickets.filter((t) => t.getId() === id));
     this.tickets = this.tickets.filter((t) => t.getId() !== id);
+  }
+
+  private deleted: Ticket[] = [];
+
+  async findByIdIncludingDeleted(id: string): Promise<Ticket | null> {
+    return (await this.findById(id)) ?? this.deleted.find((t) => t.getId() === id) ?? null;
   }
 
   async findByReference(workspaceId: string, reference: string): Promise<Ticket | null> {

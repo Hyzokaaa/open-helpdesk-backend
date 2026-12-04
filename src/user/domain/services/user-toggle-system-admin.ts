@@ -23,6 +23,11 @@ export class ToggleSystemAdmin {
       }
     }
 
+    // A system administrator cannot be suspended, so a suspended person cannot become one
+    if (props.isSystemAdmin && user.suspendedReason) {
+      throw new DomainValidationError('This user is suspended: reactivate them first');
+    }
+
     user.isSystemAdmin = props.isSystemAdmin;
     await this.repository.update(user);
     return user;

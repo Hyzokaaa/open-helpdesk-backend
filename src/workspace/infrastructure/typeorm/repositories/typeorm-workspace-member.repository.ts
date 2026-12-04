@@ -33,7 +33,13 @@ export class TypeOrmWorkspaceMemberRepository implements WorkspaceMemberReposito
     workspaceId: string,
     userId: string,
   ): Promise<WorkspaceMember | null> {
-    const model = await this.repository.findOneBy({ workspaceId, userId });
+    // With whether the workspace is suspended: the one lookup every member request goes through
+    const model = await this.repository
+      .createQueryBuilder('member')
+      .leftJoin('member.workspace', 'workspace')
+      .addSelect(['workspace.id', 'workspace.suspendedAt'])
+      .where('member.workspaceId = :workspaceId AND member.userId = :userId', { workspaceId, userId })
+      .getOne();
     return model ? this.toDomain(model) : null;
   }
 
@@ -76,6 +82,7 @@ export class TypeOrmWorkspaceMemberRepository implements WorkspaceMemberReposito
       mutedCustomerNotices: (model.mutedCustomerNotices ?? []) as TicketCustomerNotice[],
       notes: model.notes ?? null,
       joinedAt: model.createdAt ?? null,
+      workspaceSuspended: !!model.workspace?.suspendedAt,
     });
   }
 

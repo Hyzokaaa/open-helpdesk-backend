@@ -149,7 +149,7 @@ describe('Satisfaction survey: only to customers, and only when the ticket does 
     const handler = new CsatSurveyHandler(
       emailService as any, {} as any, users as any, tickets as any, csat as any, new MockNotificationPreferenceRepository() as any, new FakeIdGenerator() as any,
       { get: (_k: string, fallback: string) => fallback } as any, audit as any, members as any, new MockMailboxRepository() as any,
-      { findByWorkspaceId: async () => null } as any,
+      { findByWorkspaceId: async () => null } as any, { findById: async () => ({}) } as any,
     );
     await handler.handle(event);
     return { created, sent, audit };

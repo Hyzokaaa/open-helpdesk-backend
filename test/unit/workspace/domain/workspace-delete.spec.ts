@@ -1,3 +1,5 @@
+import { User } from '../../../../src/user/domain/entities/user';
+import { MockUserRepository } from '../../../mocks/mock-user.repository';
 import { DeleteWorkspace, WORKSPACE_RECOVERY_DAYS } from '../../../../src/workspace/domain/services/workspace-delete';
 import { RestoreWorkspace } from '../../../../src/workspace/domain/services/workspace-restore';
 import { PurgeWorkspace } from '../../../../src/workspace/domain/services/workspace-purge';
@@ -22,7 +24,12 @@ describe('Deleting, restoring and purging a workspace', () => {
     workspaces.seed(new Workspace({ id: 'ws-1', name: 'Acme Support', slug: 'acme', description: '', accountId: 'acc-owner', logo: 'workspaces/ws-1/logo.png' }));
     workspaces.seed(new Workspace({ id: 'ws-legacy', name: 'Legacy', slug: 'legacy', description: '' }));
     ensureOwner = new EnsureWorkspaceOwner(accounts);
+    users = new MockUserRepository();
+    users.seed(new User({ id: 'owner', email: 'owner@acme.test', password: 'x', firstName: 'Owner', lastName: '', isActive: true, isSystemAdmin: false, isEmailVerified: true, language: 'en', theme: 'system' }));
   });
+
+  let users: MockUserRepository;
+  const restorer = () => new RestoreWorkspace(workspaces, ensureOwner, accounts, users);
 
   const del = (props: Partial<{ workspaceId: string; userId: string; isSystemAdmin: boolean; confirmName: string }>) =>
     new DeleteWorkspace(workspaces, ensureOwner).execute({
@@ -59,7 +66,8 @@ describe('Deleting, restoring and purging a workspace', () => {
   describe('restoring', () => {
     it('brings it back exactly as it was, for its owner', async () => {
       await del({});
-      const restored = await new RestoreWorkspace(workspaces, ensureOwner).execute({ workspaceId: 'ws-1', userId: 'owner', isSystemAdmin: false });
+      const { workspace: restored, withOwner } = await restorer().execute({ workspaceId: 'ws-1', userId: 'owner', isSystemAdmin: false });
+      expect(withOwner).toBeNull();
 
       expect(restored.slug).toBe('acme');
       expect(restored.deletedAt).toBeNull();
@@ -67,16 +75,34 @@ describe('Deleting, restoring and purging a workspace', () => {
       expect(await workspaces.findById('ws-1')).not.toBeNull();
     });
 
+    it('comes back suspended when its owner was suspended while it was deleted', async () => {
+      await del({});
+      (await users.findById('owner'))!.suspendedReason = 'Phishing';
+      const { workspace, withOwner } = await restorer().execute({ workspaceId: 'ws-1', userId: 'root', isSystemAdmin: true });
+      expect(withOwner).toBe('suspended');
+      expect(workspace.isSuspended()).toBe(true);
+      expect(workspace.suspendedWithOwner).toBe(true);
+      expect(await workspaces.findById('ws-1')).toBeNull();
+    });
+
+    it('comes back live when the owner it was suspended with was reactivated while it was deleted', async () => {
+      await workspaces.suspend('ws-1', { userId: 'root', reason: 'Phishing', withOwner: true, at: now });
+      await del({ userId: 'root', isSystemAdmin: true });
+      const { workspace, withOwner } = await restorer().execute({ workspaceId: 'ws-1', userId: 'root', isSystemAdmin: true });
+      expect(withOwner).toBe('reactivated');
+      expect(workspace.isSuspended()).toBe(false);
+    });
+
     it('refuses anyone but its owner or a system admin', async () => {
       await del({});
-      await expect(new RestoreWorkspace(workspaces, ensureOwner).execute({ workspaceId: 'ws-1', userId: 'someone', isSystemAdmin: false }))
+      await expect(restorer().execute({ workspaceId: 'ws-1', userId: 'someone', isSystemAdmin: false }))
         .rejects.toThrow(AccessDeniedError);
-      await expect(new RestoreWorkspace(workspaces, ensureOwner).execute({ workspaceId: 'ws-1', userId: 'root', isSystemAdmin: true }))
+      await expect(restorer().execute({ workspaceId: 'ws-1', userId: 'root', isSystemAdmin: true }))
         .resolves.toBeDefined();
     });
 
     it('only restores a deleted workspace', async () => {
-      await expect(new RestoreWorkspace(workspaces, ensureOwner).execute({ workspaceId: 'ws-1', userId: 'owner', isSystemAdmin: false }))
+      await expect(restorer().execute({ workspaceId: 'ws-1', userId: 'owner', isSystemAdmin: false }))
         .rejects.toThrow(EntityNotFoundError);
     });
   });

@@ -1,4 +1,4 @@
-import { PortalClosedError } from '../../../shared/domain/errors';
+import { PortalClosedError, WorkspaceSuspendedError } from '../../../shared/domain/errors';
 import { User } from '../../../user/domain/entities/user';
 import { UserRepository } from '../../../user/domain/repositories/user.repository';
 import { Workspace } from '../../../workspace/domain/entities/workspace';
@@ -19,7 +19,8 @@ export interface ResolvedPortalAccess {
  * unknown token, ticket or workspace deleted, or its owner deactivated (a deactivated person
  * loses the portal as they lose the dashboard). While the workspace's portal is closed a live link
  * does not open either (PortalClosedError, so the page sends its owner to sign in); it works again
- * once the portal is reopened.
+ * once the portal is reopened. A suspended workspace's links do not open either
+ * (WorkspaceSuspendedError), until it is reactivated.
  */
 export class ResolveTicketPortalAccess {
   constructor(
@@ -40,6 +41,10 @@ export class ResolveTicketPortalAccess {
       this.workspaceRepository.findById(ticket.workspaceId),
       this.userRepository.findById(access.userId),
     ]);
+    // Suspended: the link is still good, the workspace is not available for now
+    if (!workspace && (await this.workspaceRepository.findByIdIncludingSuspended(ticket.workspaceId))?.isSuspended()) {
+      throw new WorkspaceSuspendedError();
+    }
     if (!workspace || !user || !user.isActive) return null;
     if (!workspace.portalEnabled) throw new PortalClosedError('This portal requires signing in');
 

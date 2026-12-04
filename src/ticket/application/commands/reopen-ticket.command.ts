@@ -35,6 +35,8 @@ interface Props extends TicketStatusRequest {
   windowDays?: number;
   /** Set when the action came through the public API, with the key that made it. */
   apiKeyId?: string;
+  /** Came in while its workspace was suspended and the installation takes that mail quietly: no email to the customer side. */
+  withoutCustomerEmails?: boolean;
 }
 
 export interface ReopenTicketResponse {
@@ -115,6 +117,7 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       assigneeId: ticket.assigneeId,
       reopenCount: ticket.reopenCount,
       ...workspace,
+      ...(props.withoutCustomerEmails && { withoutCustomerEmails: true }),
     };
     this.eventPublisher.emit('ticket.reopened', reopened);
 

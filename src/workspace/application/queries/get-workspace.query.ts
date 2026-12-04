@@ -18,6 +18,9 @@ export interface WorkspaceResponse {
   name: string;
   slug: string;
   description: string;
+  /** Suspended by the installation's administrators, who alone open it then, and why */
+  suspended: boolean;
+  suspendedReason: string | null;
   palette: string | null;
   defaultLanguage: string | null;
   /** Whether an admin picked defaultLanguage, so that it also leads the portal and new users */
@@ -86,6 +89,8 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       name: workspace.name,
       slug: workspace.slug,
       description: workspace.description,
+      suspended: workspace.isSuspended(),
+      suspendedReason: workspace.suspendedReason,
       palette: workspace.palette,
       defaultLanguage: workspace.defaultLanguage,
       defaultLanguageChosen: workspace.defaultLanguageChosen,

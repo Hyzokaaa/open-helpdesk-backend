@@ -1,3 +1,4 @@
+import { CoreConfigModule } from '../config/config.module';
 import { DepartmentModule } from '../department/department.module';
 import { CustomFieldModule } from '../custom-field/custom-field.module';
 import { NoticeModule } from '../notification/notice.module';
@@ -20,7 +21,7 @@ import { ProcessedEmailModel } from './infrastructure/typeorm/models/processed-e
 import { ProcessedEmailRepository } from './infrastructure/typeorm/repositories/processed-email.repository';
 
 @Module({
-  imports: [SharedModule, AuditLogModule, MailboxModule, UserModule, WorkspaceModule, TicketModule, CommentModule, AttachmentModule, EmailRuleModule, OrganizationModule, ProjectModule, DepartmentModule, CustomFieldModule, NoticeModule, TypeOrmModule.forFeature([ProcessedEmailModel])],
+  imports: [SharedModule, AuditLogModule, MailboxModule, UserModule, WorkspaceModule, TicketModule, CommentModule, AttachmentModule, EmailRuleModule, OrganizationModule, ProjectModule, DepartmentModule, CustomFieldModule, NoticeModule, CoreConfigModule, TypeOrmModule.forFeature([ProcessedEmailModel])],
   controllers: [MailboxImportController],
   providers: [ImapPollingService, ProcessedEmailRepository],
 })

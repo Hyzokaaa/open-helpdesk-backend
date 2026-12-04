@@ -19,6 +19,7 @@ interface Props {
   mutedCustomerNotices?: TicketCustomerNotice[];
   notes?: string | null;
   joinedAt?: Date | null;
+  workspaceSuspended?: boolean;
 }
 
 export class WorkspaceMember {
@@ -44,6 +45,11 @@ export class WorkspaceMember {
   notes: string | null;
   /** When they joined, shown on their page; null for members not yet stored. */
   readonly joinedAt: Date | null;
+  /**
+   * The workspace itself is suspended by the installation's administrators, as read with the
+   * membership: EnsureWorkspacePermission turns its members away (never stored on the member).
+   */
+  readonly workspaceSuspended: boolean;
 
   constructor(props: Props) {
     this.id = new Id(props.id);
@@ -57,6 +63,7 @@ export class WorkspaceMember {
     this.mutedCustomerNotices = props.mutedCustomerNotices ?? [];
     this.notes = props.notes ?? null;
     this.joinedAt = props.joinedAt ?? null;
+    this.workspaceSuspended = props.workspaceSuspended ?? false;
   }
 
   getId(): string {

@@ -34,6 +34,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!user) throw new UnauthorizedException();
     // Tokens from the API token exchange carry no session and keep their own lifetime
     if (user.sessionId && !(await this.liveness.isLive(user.sessionId))) throw new UnauthorizedException();
+    // ...but their user must still be active: a deactivation or suspension ends them at once
+    if (!user.sessionId && !(await this.liveness.isUserActive(user.userId))) throw new UnauthorizedException();
     return user;
   }
 }

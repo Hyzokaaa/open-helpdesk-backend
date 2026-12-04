@@ -7,6 +7,7 @@ import { WorkspaceMember } from '../../../src/workspace/domain/entities/workspac
 import { WorkspaceRole } from '../../../src/workspace/domain/enums/workspace-role.enum';
 import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
 import { MockWorkspaceMemberRepository } from '../../mocks/mock-workspace-member.repository';
+import { WORKSPACE_SUSPENDED_EVENT } from '../../../src/workspace/domain/suspension-events';
 
 const MINUTE = 60 * 1000;
 
@@ -32,7 +33,8 @@ class FakeSocket {
 
   constructor(public handshake: { auth: Record<string, unknown> }) {}
 
-  emit(event: string) { this.emitted.push(event); }
+  payloads: { event: string; payload: unknown }[] = [];
+  emit(event: string, payload?: unknown) { this.emitted.push(event); this.payloads.push({ event, payload }); }
   disconnect() { this.disconnected = true; }
   async join(room: string) { this.rooms.add(room); }
   async leave(room: string) { this.rooms.delete(room); }
@@ -73,7 +75,7 @@ describe('EventsGateway', () => {
     sockets = [];
 
     liveSessions = new Set(['s-live']);
-    const liveness = { isLive: async (sid: string) => liveSessions.has(sid) };
+    const liveness = { isLive: async (sid: string) => liveSessions.has(sid), isUserActive: async () => true };
     gateway = new EventsGateway(emitter, verifier as unknown as AccessTokenVerifier, liveness as any, workspaces as any, members as any);
     broadcasts = [];
     gateway.server = {
@@ -108,6 +110,22 @@ describe('EventsGateway', () => {
     await expect(gateway.handleJoin(socket as any, 'acme')).resolves.toEqual({ ok: false });
 
     expect(socket.rooms.size).toBe(0);
+  });
+
+  it('turns members out of a workspace when it is suspended, with the reason, and keeps them out', async () => {
+    const member = await connect('agent-token');
+    const admin = await connect('root-token');
+    await gateway.handleJoin(member as any, 'acme');
+    await gateway.handleJoin(admin as any, 'acme');
+
+    await workspaces.suspend('ws-1', { userId: 'root', reason: 'Phishing', withOwner: false, at: new Date() });
+    emitter.emit(WORKSPACE_SUSPENDED_EVENT, { workspaceId: 'ws-1' });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(member.rooms.size).toBe(0);
+    expect(member.payloads).toContainEqual({ event: 'workspace:suspended', payload: { workspaceSlug: 'acme', reason: 'Phishing' } });
+    expect(admin.rooms).toEqual(new Set(['workspace:ws-1']));
+    await expect(gateway.handleJoin(member as any, 'acme')).resolves.toEqual({ ok: false });
   });
 
   it('lets a system admin join any workspace', async () => {

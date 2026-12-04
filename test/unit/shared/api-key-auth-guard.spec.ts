@@ -3,6 +3,9 @@ import { Reflector } from '@nestjs/core';
 import { createHash } from 'crypto';
 import { ApiKeyAuthGuard } from '../../../src/shared/nest/guards/api-key-auth.guard';
 import { ApiKeyAuth } from '../../../src/shared/nest/decorators/api-key-auth.decorator';
+import { WorkspaceSuspendedException } from '../../../src/workspace/infrastructure/nest/guards/workspace-suspension.guard';
+import { Workspace } from '../../../src/workspace/domain/entities/workspace';
+import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
 
 const KEY = 'ohd_test-key';
 
@@ -75,6 +78,21 @@ describe('ApiKeyAuthGuard', () => {
     const { context } = requestTo(PublicApiController, PublicApiController.prototype.listTickets);
 
     await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('answers that the workspace is suspended, with its reason, and accepts the key again once reactivated', async () => {
+    const workspaces = new MockWorkspaceRepository();
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'One', slug: 'one', description: '' }));
+    await workspaces.suspend('ws-1', { userId: 'admin', reason: 'Phishing', withOwner: false, at: new Date() });
+    const users = { findById: async () => ({ isActive: true }) };
+    const apiKeys = { findByHash: async () => key, updateLastUsedAt: async () => {} };
+    const withWorkspaces = new ApiKeyAuthGuard(new Reflector(), apiKeys as any, users as any, workspaces as any);
+    const { context } = requestTo(PublicApiController, PublicApiController.prototype.listTickets);
+
+    await expect(withWorkspaces.canActivate(context)).rejects.toMatchObject({ response: { code: 'workspace-suspended', reason: 'Phishing' } });
+    await expect(withWorkspaces.canActivate(context)).rejects.toBeInstanceOf(WorkspaceSuspendedException);
+    await workspaces.reactivate('ws-1', new Date());
+    await expect(withWorkspaces.canActivate(context)).resolves.toBe(true);
   });
 
   it('leaves anything that is not an API key to the session guard', async () => {

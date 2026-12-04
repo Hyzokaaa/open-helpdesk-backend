@@ -10,6 +10,8 @@ interface Props {
   firstName: string;
   lastName: string;
   isActive: boolean;
+  suspendedReason?: string | null;
+  activeBeforeSuspension?: boolean | null;
   isSystemAdmin: boolean;
   isEmailVerified: boolean;
   language: string;
@@ -34,6 +36,10 @@ export class User {
   firstName: string;
   lastName: string;
   isActive: boolean;
+  /** Why a system administrator suspended the account; set only while it is suspended (and inactive). */
+  suspendedReason: string | null;
+  /** Whether the account was active when it was suspended: what reactivating gives back. Null unless suspended. */
+  activeBeforeSuspension: boolean | null;
   isSystemAdmin: boolean;
   isEmailVerified: boolean;
   language: string;
@@ -65,6 +71,8 @@ export class User {
     this.firstName = props.firstName;
     this.lastName = props.lastName;
     this.isActive = props.isActive;
+    this.suspendedReason = props.suspendedReason ?? null;
+    this.activeBeforeSuspension = props.activeBeforeSuspension ?? null;
     this.isSystemAdmin = props.isSystemAdmin;
     this.isEmailVerified = props.isEmailVerified;
     this.language = props.language;

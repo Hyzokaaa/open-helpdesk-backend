@@ -21,6 +21,8 @@ interface SendOutcome {
   optedOut?: boolean;
   /** Not sent on purpose because the ticket mutes this kind of customer email: which kind and who muted it. */
   muted?: { notice: string | null; setBy: unknown };
+  /** Recipients left out because their domain cannot receive email; with nobody left, nothing was sent. */
+  undeliverable?: string[];
 }
 
 interface RecordEmailSendProps {
@@ -68,13 +70,18 @@ export class RecordEmailSend {
       ...(result.via && !result.mock && { via: result.via }),
       ...(result.mailboxId && { mailboxId: result.mailboxId }),
     };
+    // Whom it was not sent to because their domain cannot receive email, whether the others got it or not
+    const undeliverable = result.undeliverable?.length ? result.undeliverable : null;
+    if (undeliverable) metadata.undeliverable = undeliverable;
+    // Left out on purpose, not a failure: nobody could receive it
+    const skipped = !sent && !!undeliverable && !result.mock && !result.error;
     if (sent) {
       // The server's own words with its queue id, so the email can be followed in its logs
       if (result.response) metadata.response = result.response;
       if (result.messageId) metadata.messageId = result.messageId;
       if (result.rejected?.length) metadata.rejected = result.rejected;
     } else {
-      metadata.reason = result.muted ? 'customer-notice-muted' : result.optedOut ? 'recipient-opted-out' : result.mock ? 'no-email-service' : 'send-failed';
+      metadata.reason = result.muted ? 'customer-notice-muted' : result.optedOut ? 'recipient-opted-out' : skipped ? 'recipient-domain-cannot-receive' : result.mock ? 'no-email-service' : 'send-failed';
       if (result.muted) {
         metadata.notice = result.muted.notice;
         metadata.setBy = result.muted.setBy ?? null;
@@ -93,7 +100,7 @@ export class RecordEmailSend {
       workspaceId: props.workspaceId,
       metadata,
       category: AuditCategory.EMAIL,
-      level: sent || result.optedOut ? AuditLevel.INFO : result.mock ? AuditLevel.WARNING : AuditLevel.ERROR,
+      level: sent || result.optedOut || skipped ? AuditLevel.INFO : result.mock ? AuditLevel.WARNING : AuditLevel.ERROR,
       source: props.source ?? 'system',
     }).catch(() => undefined);
   }

@@ -86,7 +86,7 @@ function setup() {
     undefined,
     senders,
   );
-  return { router, users, members, tickets, comments, events, senders, recordReply, followTicket };
+  return { router, users, members, tickets, comments, events, senders, recordReply, followTicket, workspaces };
 }
 
 describe('An email the helpdesk sent, coming back from one of its own addresses', () => {
@@ -319,5 +319,25 @@ describe('A machine answering an existing ticket (an out-of-office reply, a boun
     expect(followTicket.execute).toHaveBeenCalledTimes(1);
     const comment = events.events.find((e) => e.event === 'comment.created')!.data as NewCommentEvent;
     expect(comment.automatic).toBeUndefined();
+  });
+});
+
+describe('An email for a workspace suspended while it was being read', () => {
+  it('is left for after it is reactivated: not a ticket, and said so, so the poller does not mark it', async () => {
+    const { router, tickets, workspaces } = setup();
+    await workspaces.suspend(WS, { userId: 'admin', reason: 'Abuse', withOwner: false, at: new Date() });
+
+    expect(await router.execute(email())).toEqual({ action: 'rejected', reason: 'workspace-suspended' });
+    expect(tickets.getAll()).toHaveLength(0);
+  });
+
+  it('taken quietly after a suspension, a reply tells its event so the customers are not written to', async () => {
+    const { router, events, tickets } = setup();
+    await router.execute(email());
+    const ticket = tickets.getAll()[0];
+
+    await router.execute(email({ subject: `Re: ${ticket.name}`, thread: { ticketIds: [ticket.getId()], commentIds: [] }, withoutCustomerEmails: true }));
+    const comment = events.events.find((e) => e.event === 'comment.created');
+    expect(comment?.data).toMatchObject({ withoutCustomerEmails: true });
   });
 });

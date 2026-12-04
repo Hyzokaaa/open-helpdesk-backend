@@ -55,6 +55,8 @@ export class SendMatrixPlainNotice {
     const room = await this.roomRepository.findById(roomId);
     if (!room?.isActive) return;
     const workspace = await this.workspaceRepository.findById(room.workspaceId);
+    // A deleted or suspended workspace's rooms hear nothing more
+    if (!workspace) return;
     await this.send(room, matrixText(workspace?.defaultLanguage, 'skipped', { count }), `ohd-skipped-${room.getId()}-${Date.now()}`);
   }
 

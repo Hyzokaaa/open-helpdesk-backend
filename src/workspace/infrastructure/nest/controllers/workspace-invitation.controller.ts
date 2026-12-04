@@ -52,7 +52,7 @@ import { User } from '../../../../user/domain/entities/user';
 interface InvitationEmailOutcome {
   emailSent: boolean;
   emailFailure?: {
-    reason: 'no-email-service' | 'send-failed';
+    reason: 'no-email-service' | 'send-failed' | 'recipient-domain-cannot-receive';
     detail?: string;
     /** Kind of failure (`connectionErrorKind`), so the client can say it in plain words */
     code?: string;
@@ -63,6 +63,8 @@ interface InvitationEmailOutcome {
 function invitationEmailOutcome(result: SendEmailResult): InvitationEmailOutcome {
   if (result.success && !result.mock) return { emailSent: true };
   if (result.mock) return { emailSent: false, emailFailure: { reason: 'no-email-service' } };
+  // Not sent at all: the address's domain cannot receive email, most likely a typo in it
+  if (result.undeliverable?.length) return { emailSent: false, emailFailure: { reason: 'recipient-domain-cannot-receive' } };
   return { emailSent: false, emailFailure: { reason: 'send-failed', detail: result.error, code: result.errorCode, via: result.via } };
 }
 

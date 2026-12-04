@@ -2,7 +2,7 @@ import { EnsureTicketPortalAccess } from '../../../../src/ticket/domain/services
 import { ResolveTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-resolve';
 import { RevokeTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-revoke';
 import { ResolveOwnTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-resolve-own';
-import { EntityNotFoundError, PortalClosedError } from '../../../../src/shared/domain/errors';
+import { EntityNotFoundError, PortalClosedError, WorkspaceSuspendedError } from '../../../../src/shared/domain/errors';
 import { TicketPortalAccess } from '../../../../src/ticket/domain/entities/ticket-portal-access';
 import { User } from '../../../../src/user/domain/entities/user';
 import { Workspace } from '../../../../src/workspace/domain/entities/workspace';
@@ -95,6 +95,18 @@ describe('Ticket portal links', () => {
       expect(await resolve().execute('nope')).toBeNull();
 
       workspace.portalEnabled = true;
+      expect((await resolve().execute(own.token))?.user.getId()).toBe('reporter');
+    });
+
+    it('says the workspace is not available while it is suspended, and opens again once reactivated', async () => {
+      const own = await ensure().execute({ ticketId: 'ticket-a', userId: 'reporter' });
+
+      await workspaces.suspend('ws-a', { userId: 'admin', reason: 'Abuse', withOwner: false, at: new Date() });
+      await expect(resolve().execute(own.token)).rejects.toThrow(WorkspaceSuspendedError);
+      // An unknown link stays a plain "not found"
+      expect(await resolve().execute('nope')).toBeNull();
+
+      await workspaces.reactivate('ws-a', new Date());
       expect((await resolve().execute(own.token))?.user.getId()).toBe('reporter');
     });
   });

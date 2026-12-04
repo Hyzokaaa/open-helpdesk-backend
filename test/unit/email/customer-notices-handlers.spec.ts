@@ -1,3 +1,4 @@
+import { Workspace } from '../../../src/workspace/domain/entities/workspace';
 import { TicketCreatedHandler } from '../../../src/email/handlers/ticket-created.handler';
 import { StatusChangedHandler } from '../../../src/email/handlers/status-changed.handler';
 import { TicketReopenedHandler } from '../../../src/email/handlers/ticket-reopened.handler';
@@ -60,7 +61,8 @@ async function world(notices: CustomerNotices, status: TicketStatus = TicketStat
     members: members as any,
     frontend: { resolve: async () => 'https://app.example' } as any,
     categories: { findById: async () => null } as any,
-    workspaces: { findById: async () => null } as any,
+    // A live workspace: a suspended one (not found) sends nothing
+    workspaces: { findById: async (id: string) => new Workspace({ id, name: 'Acme', slug: 'acme', description: '' }) } as any,
     portal: new MockTicketPortalAccessRepository() as any,
     events: new FakeEventPublisher() as any,
     statuses: { findById: async () => null } as any,

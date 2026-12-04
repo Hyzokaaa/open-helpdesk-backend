@@ -11,6 +11,7 @@ import { Server, Socket } from 'socket.io';
 import { AccessTokenVerifier } from '../../../shared/infrastructure/access-token-verifier';
 import { SessionLiveness } from '../../../shared/infrastructure/session-liveness';
 import { SESSIONS_REVOKED_EVENT, SessionsRevokedEvent } from '../../../shared/domain/session-events';
+import { WORKSPACE_SUSPENDED_EVENT, WorkspaceSuspensionChangedEvent } from '../../../workspace/domain/suspension-events';
 import type { AuthUser } from '../../../shared/nest/strategies/jwt.strategy';
 import { TypeOrmWorkspaceRepository } from '../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
@@ -73,6 +74,9 @@ export class EventsGateway implements OnModuleInit, OnGatewayConnection, OnGatew
     this.eventEmitter.on(SESSIONS_REVOKED_EVENT, (data: SessionsRevokedEvent) => {
       if (data?.userId) void this.closeRevoked(data.userId);
     });
+    this.eventEmitter.on(WORKSPACE_SUSPENDED_EVENT, (data: WorkspaceSuspensionChangedEvent) => {
+      if (data?.workspaceId) void this.leaveSuspended(data.workspaceId);
+    });
     this.logger.log('WebSocket gateway initialized — forwarding events: ' + FORWARDED_EVENTS.join(', '));
   }
 
@@ -133,6 +137,7 @@ export class EventsGateway implements OnModuleInit, OnGatewayConnection, OnGatew
     const verified = this.tokenVerifier.verify(token);
     if (!verified || (expectedUserId && verified.user.userId !== expectedUserId)) return false;
     if (verified.user.sessionId && !(await this.liveness.isLive(verified.user.sessionId))) return false;
+    if (!verified.user.sessionId && !(await this.liveness.isUserActive(verified.user.userId))) return false;
 
     const state = this.state(client);
     state.user = verified.user;
@@ -153,6 +158,22 @@ export class EventsGateway implements OnModuleInit, OnGatewayConnection, OnGatew
       if (await this.liveness.isLive(user.sessionId)) continue;
       client.emit('auth:invalid');
       client.disconnect(true);
+    }
+  }
+
+  /** A workspace just suspended: its members' open sockets leave its channel and are told, so the app shows it at once. */
+  private async leaveSuspended(workspaceId: string): Promise<void> {
+    // The reason goes with it, so the screen members see says why without asking again
+    const reason = (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))?.suspendedReason ?? null;
+    for (const client of this.server.sockets.sockets.values()) {
+      const state = this.state(client);
+      if (!state.user || state.user.isSystemAdmin) continue;
+      for (const [slug, id] of state.workspaces) {
+        if (id !== workspaceId) continue;
+        await client.leave(room(workspaceId));
+        state.workspaces.delete(slug);
+        client.emit('workspace:suspended', { workspaceSlug: slug, reason });
+      }
     }
   }
 
