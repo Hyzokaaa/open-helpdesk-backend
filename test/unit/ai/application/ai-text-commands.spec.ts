@@ -11,12 +11,25 @@ import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-
 import { AccessDeniedError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 import { MockWorkspaceRepository } from '../../../mocks/mock-workspace.repository';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
+import { MockAiUsageRecordRepository } from '../../../mocks/mock-ai-usage-record.repository';
+import { FakeIdGenerator } from '../../../mocks/fake-id-generator';
+import { CreateAiUsageRecord } from '../../../../src/ai/domain/services/ai-usage-record-create';
+import { AiFeature } from '../../../../src/ai/domain/enums/ai-feature.enum';
+import { AiProvider } from '../../../../src/ai/domain/enums/ai-provider.enum';
+import { FindAiModelPrice } from '../../../../src/ai/domain/services/ai-model-price-find';
+import { ResolveAiUsageCost } from '../../../../src/ai/domain/services/ai-usage-cost-resolve';
+import { MockAiPublishedPriceRepository } from '../../../mocks/mock-ai-published-price.repository';
+import { RELEASE_AI_PRICES } from '../../../../src/ai/infrastructure/prices/release-ai-prices';
+import { MockAiModelPriceRepository } from '../../../mocks/mock-ai-model-price.repository';
+
+const recordUsageWith = (records: MockAiUsageRecordRepository) =>
+  new CreateAiUsageRecord(new FakeIdGenerator(), records, new ResolveAiUsageCost(new FindAiModelPrice(new MockAiModelPriceRepository(), MockAiPublishedPriceRepository.with(RELEASE_AI_PRICES))));
 
 class FakeAIService implements AIService {
   calls = 0;
   async complete(_options: ChatCompletionOptions): Promise<ChatCompletionResult> {
     this.calls++;
-    return { content: 'fixed text', model: 'fake' };
+    return { content: 'fixed text', provider: AiProvider.ANTHROPIC, model: 'claude-haiku-5-5', usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 0, cacheWriteTokens: 0, reportedCostUsd: null } };
   }
 }
 
@@ -41,12 +54,14 @@ describe('AI text commands', () => {
   let usage: InMemoryAiUsageRepository;
   let workspaces: MockWorkspaceRepository;
   let members: MockWorkspaceMemberRepository;
+  let records: MockAiUsageRecordRepository;
 
   beforeEach(() => {
     ai = new FakeAIService();
     usage = new InMemoryAiUsageRepository();
     workspaces = new MockWorkspaceRepository();
     members = new MockWorkspaceMemberRepository();
+    records = new MockAiUsageRecordRepository();
     workspaces.seed(new Workspace({ id: 'ws-victim', name: 'Victim', slug: 'victim', description: '' }));
     workspaces.seed(new Workspace({ id: 'ws-own', name: 'Own', slug: 'own', description: '' }));
     members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-own', userId: 'outsider', role: WorkspaceRole.ADMIN }));
@@ -54,11 +69,11 @@ describe('AI text commands', () => {
   });
 
   function improve(): ImproveTextCommand {
-    return new ImproveTextCommand(new ImproveText(ai), new EnsureWorkspacePermission(members), workspaces, usage);
+    return new ImproveTextCommand(new ImproveText(ai), new EnsureWorkspacePermission(members), workspaces, usage, recordUsageWith(records));
   }
 
   function translate(): TranslateTextCommand {
-    return new TranslateTextCommand(new TranslateText(ai), new EnsureWorkspacePermission(members), workspaces, usage);
+    return new TranslateTextCommand(new TranslateText(ai), new EnsureWorkspacePermission(members), workspaces, usage, recordUsageWith(records));
   }
 
   it('refuses a user who is not a member of the named workspace, and spends nothing', async () => {
@@ -72,6 +87,7 @@ describe('AI text commands', () => {
 
     expect(ai.calls).toBe(0);
     expect(usage.total()).toBe(0);
+    expect(records.records).toEqual([]);
   });
 
   it('refuses an unknown workspace', async () => {
@@ -96,5 +112,22 @@ describe('AI text commands', () => {
     await expect(
       improve().execute({ workspaceSlug: 'victim', userId: 'root', isSystemAdmin: true, text: 'helo' }),
     ).resolves.toEqual({ result: 'fixed text' });
+  });
+
+  it('records each call with its workspace, person, feature, model and tokens', async () => {
+    await improve().execute({ workspaceSlug: 'victim', userId: 'reporter', isSystemAdmin: false, text: 'helo' });
+    await translate().execute({ workspaceSlug: 'victim', userId: 'reporter', isSystemAdmin: false, text: 'hola', targetLanguage: 'en' });
+
+    expect(records.records.map((r) => ({ workspaceId: r.workspaceId, userId: r.userId, feature: r.feature, provider: r.provider, model: r.model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, cost: r.cost, costSource: r.costSource }))).toEqual([
+      { workspaceId: 'ws-victim', userId: 'reporter', feature: AiFeature.IMPROVE, provider: AiProvider.ANTHROPIC, model: 'claude-haiku-5-5', inputTokens: 120, outputTokens: 30, cost: '0.000027000000', costSource: 'catalog' },
+      { workspaceId: 'ws-victim', userId: 'reporter', feature: AiFeature.TRANSLATE, provider: AiProvider.ANTHROPIC, model: 'claude-haiku-5-5', inputTokens: 120, outputTokens: 30, cost: '0.000027000000', costSource: 'catalog' },
+    ]);
+  });
+
+  it('still answers when the record cannot be saved', async () => {
+    records.failWith = new Error('database down');
+
+    await expect(improve().execute({ workspaceSlug: 'victim', userId: 'reporter', isSystemAdmin: false, text: 'helo' }))
+      .resolves.toEqual({ result: 'fixed text' });
   });
 });

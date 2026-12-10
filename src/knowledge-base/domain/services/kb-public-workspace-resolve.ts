@@ -10,7 +10,8 @@ export class ResolvePublicKbWorkspace {
   constructor(private readonly workspaceRepository: WorkspaceRepository) {}
 
   async execute(slug: string): Promise<Workspace> {
-    const workspace = await this.workspaceRepository.findBySlug(slug);
+    // Its old addresses too: links and widgets out there keep working after it moves
+    const workspace = await this.workspaceRepository.findBySlugOrAlias(slug);
     if (!workspace || !workspace.publicKbEnabled) throw new EntityNotFoundError('Workspace not found');
     return workspace;
   }

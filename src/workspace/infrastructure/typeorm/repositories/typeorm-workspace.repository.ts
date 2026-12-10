@@ -1,11 +1,18 @@
 import { Injectable } from '@nestjs/common';
+import { PaginatedResult } from '../../../../shared/domain/paginated-result';
+import { containsPattern, LIKE_ESCAPE } from '../../../../shared/infrastructure/typeorm/like-pattern';
+import { WorkspaceDirectoryEntry, WorkspaceDirectoryFilter, WorkspaceDirectorySortField, WorkspaceDirectoryStatus } from '../../../domain/workspace-directory';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
 import { SortOptions } from '../../../../shared/domain/sort-options';
 import { Workspace } from '../../../domain/entities/workspace';
 import { WorkspaceListStats, WorkspaceRepository } from '../../../domain/repositories/workspace.repository';
 import { WorkspaceModel } from '../models/workspace.model';
+import { WorkspaceSlugAliasModel } from '../models/workspace-slug-alias.model';
 
+import { isUniqueViolation } from '../../../../shared/infrastructure/typeorm/unique-violation';
+import { DomainValidationError } from '../../../../shared/domain/errors';
+import { CustomDomainHolder } from '../../../domain/services/workspace-custom-domain-trust';
 @Injectable()
 export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
   constructor(
@@ -42,6 +49,29 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     // available, and each caller decides what of the workspace it still shows
     const models = await this.repository.findBy({ customDomain: domain });
     return models.map((m) => this.toDomain(m));
+  }
+
+  async findVerifiedCustomDomainOwnerId(domain: string): Promise<string | null> {
+    const owner = await this.repository.findOne({ where: { customDomain: domain, customDomainVerified: true }, withDeleted: true, select: { id: true } });
+    return owner?.id ?? null;
+  }
+
+  async findVerifiedCustomDomainHolder(domain: string): Promise<CustomDomainHolder | null> {
+    const holder = await this.repository.findOne({
+      where: { customDomain: domain, customDomainVerified: true },
+      withDeleted: true,
+      select: { id: true, name: true, slug: true, deletedAt: true, customDomainCheckFailures: true },
+    });
+    return holder
+      ? { id: holder.id, name: holder.name, slug: holder.slug, deleted: !!holder.deletedAt, checkFailures: holder.customDomainCheckFailures ?? 0 }
+      : null;
+  }
+
+  async releaseCustomDomain(workspaceId: string): Promise<void> {
+    await this.repository.createQueryBuilder().withDeleted().update(WorkspaceModel)
+      .set({ customDomainVerified: false })
+      .where('id = :id', { id: workspaceId })
+      .execute();
   }
 
   async findWithVerifiedCustomDomain(): Promise<Workspace[]> {
@@ -92,9 +122,72 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     return stats;
   }
 
+  async findDirectoryPage(filter: WorkspaceDirectoryFilter): Promise<PaginatedResult<WorkspaceDirectoryEntry>> {
+    const owner = `NULLIF(TRIM(CONCAT_WS(' ', "owner"."firstName", "owner"."lastName")), '')`;
+    // Tickets are another module's table, read here only to count them
+    const members = `(SELECT COUNT(*) FROM "workspace_members" m WHERE m."workspaceId" = "workspace"."id")`;
+    const tickets = `(SELECT COUNT(*) FROM "tickets" t WHERE t."workspaceId" = "workspace"."id" AND t."deletedAt" IS NULL)`;
+    const qb = this.repository.createQueryBuilder('workspace')
+      .leftJoin('accounts', 'account', '"account"."id" = "workspace"."accountId"')
+      .leftJoin('users', 'owner', '"owner"."id" = "account"."ownerId"');
+
+    if (filter.search) {
+      qb.andWhere(
+        `("workspace"."name" ILIKE :dirSearch ${LIKE_ESCAPE} OR "workspace"."slug" ILIKE :dirSearch ${LIKE_ESCAPE}
+          OR "workspace"."customDomain" ILIKE :dirSearch ${LIKE_ESCAPE} OR ${owner} ILIKE :dirSearch ${LIKE_ESCAPE})`,
+        { dirSearch: containsPattern(filter.search) },
+      );
+    }
+    if (filter.excludeIds?.length) qb.andWhere('"workspace"."id" NOT IN (:...dirExclude)', { dirExclude: filter.excludeIds });
+    if (filter.status === WorkspaceDirectoryStatus.ACTIVE) qb.andWhere('"workspace"."suspendedAt" IS NULL');
+    if (filter.status === WorkspaceDirectoryStatus.SUSPENDED) qb.andWhere('"workspace"."suspendedAt" IS NOT NULL');
+    const total = await qb.getCount();
+
+    const sortExpressions: Record<WorkspaceDirectorySortField, string> = {
+      [WorkspaceDirectorySortField.NAME]: 'LOWER("workspace"."name")',
+      [WorkspaceDirectorySortField.SLUG]: 'LOWER("workspace"."slug")',
+      [WorkspaceDirectorySortField.CREATED_AT]: '"workspace"."createdAt"',
+      [WorkspaceDirectorySortField.OWNER_NAME]: `LOWER(${owner})`,
+      [WorkspaceDirectorySortField.MEMBER_COUNT]: members,
+      [WorkspaceDirectorySortField.TICKET_COUNT]: tickets,
+    };
+    qb.addSelect(owner, 'ownerName')
+      .addSelect(members, 'memberCount')
+      .addSelect(tickets, 'ticketCount')
+      .orderBy(sortExpressions[filter.sortBy], filter.sortOrder === 'asc' ? 'ASC' : 'DESC', 'NULLS LAST')
+      // Ties keep a stable order, so a workspace never shows on two pages
+      .addOrderBy('"workspace"."id"', 'ASC')
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit);
+    const { entities, raw } = await qb.getRawAndEntities();
+    return {
+      items: entities.map((model, i) => ({
+        workspace: this.toDomain(model),
+        ownerName: (raw[i]?.ownerName as string | null) ?? null,
+        memberCount: Number(raw[i]?.memberCount ?? 0),
+        ticketCount: Number(raw[i]?.ticketCount ?? 0),
+        createdAt: model.createdAt ?? null,
+      })),
+      total,
+      page: filter.page,
+      limit: filter.limit,
+    };
+  }
+
   async update(workspace: Workspace): Promise<void> {
     const model = this.toModel(workspace);
-    await this.repository.save(model);
+    // The slug changes only through changeSlug: saving a workspace read before a rename (a slow
+    // domain recheck, a settings form) must not take the old one back
+    delete (model as Partial<WorkspaceModel>).slug;
+    try {
+      await this.repository.save(model);
+    } catch (error) {
+      // Two workspaces proving the same domain at once: the one that got there first keeps it
+      if (isUniqueViolation(error) && String((error as { driverError?: { constraint?: string } }).driverError?.constraint) === 'IDX_workspaces_verified_custom_domain') {
+        throw new DomainValidationError('This domain is already used by another workspace');
+      }
+      throw error;
+    }
   }
 
   async delete(id: string): Promise<void> {
@@ -102,8 +195,41 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
   }
 
   async existsBySlug(slug: string): Promise<boolean> {
+    return (await this.findSlugOwnerId(slug)) !== null;
+  }
+
+  async findBySlugOrAlias(slug: string): Promise<Workspace | null> {
+    const current = await this.findBySlug(slug);
+    if (current) return current;
+    const alias = await this.repository.manager.findOneBy(WorkspaceSlugAliasModel, { slug });
+    return alias ? this.findByIdIncludingSuspended(alias.workspaceId) : null;
+  }
+
+  async findSlugOwnerId(slug: string): Promise<string | null> {
     // The unique index covers deleted rows too, so a deleted workspace keeps its slug until purged
-    return await this.repository.exists({ where: { slug }, withDeleted: true });
+    const current = await this.repository.findOne({ where: { slug }, withDeleted: true, select: { id: true } });
+    if (current) return current.id;
+    const alias = await this.repository.manager.findOneBy(WorkspaceSlugAliasModel, { slug });
+    return alias?.workspaceId ?? null;
+  }
+
+  async findLastSlugChangeAt(workspaceId: string): Promise<Date | null> {
+    const latest = await this.repository.manager.findOne(WorkspaceSlugAliasModel, { where: { workspaceId }, order: { createdAt: 'DESC' } });
+    return latest?.createdAt ?? null;
+  }
+
+  async changeSlug(workspaceId: string, from: string, to: string): Promise<void> {
+    try {
+      await this.repository.manager.transaction(async (manager) => {
+        await manager.delete(WorkspaceSlugAliasModel, { slug: to, workspaceId });
+        await manager.insert(WorkspaceSlugAliasModel, { slug: from, workspaceId });
+        await manager.update(WorkspaceModel, { id: workspaceId }, { slug: to });
+      });
+    } catch (error) {
+      // Taken in the meantime (another workspace, or this rename sent twice): nothing changed
+      if (isUniqueViolation(error)) throw new DomainValidationError('This address is already taken');
+      throw error;
+    }
   }
 
   async softDelete(id: string, deletedById: string, purgeAt: Date): Promise<void> {

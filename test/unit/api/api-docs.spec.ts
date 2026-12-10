@@ -97,6 +97,15 @@ describe('public API OpenAPI document', () => {
     expect(ticketFilters).toEqual(expect.arrayContaining(['organizationId', 'organizationReference']));
   });
 
+  it('documents the members as a page, searchable and filtered by role', () => {
+    const list = document.paths['/api/v1/members'].get!;
+    expect((list as any)[REQUIRED_SCOPE_EXTENSION]).toBe('members:read');
+    expect(list.parameters!.map((p: any) => p.name).sort()).toEqual(['limit', 'page', 'role', 'search']);
+    const ok = (list.responses['200'] as any).content['application/json'].schema;
+    expect(ok.$ref).toBe('#/components/schemas/ApiMemberPage');
+    expect(Object.keys((document.components!.schemas as any).ApiMemberPage.properties).sort()).toEqual(['items', 'limit', 'page', 'total']);
+  });
+
   it('requires the API key and names a known scope on every operation', () => {
     for (const { path, method, op } of operations(document)) {
       const label = `${method} ${path}`;

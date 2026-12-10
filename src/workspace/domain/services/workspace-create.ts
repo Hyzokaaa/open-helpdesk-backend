@@ -4,6 +4,7 @@ import { DomainValidationError } from '../../../shared/domain/errors';
 import { Workspace } from '../entities/workspace';
 import { WorkspaceRepository } from '../repositories/workspace.repository';
 
+import { isReservedWorkspaceSlug } from '../workspace-slug';
 interface CreateWorkspaceProps {
   name: string;
   description: string;
@@ -22,6 +23,10 @@ export class CreateWorkspace {
   async execute(props: CreateWorkspaceProps): Promise<Workspace> {
     const slug = slugify(props.name);
     if (!slug) throw new DomainValidationError('Invalid workspace name');
+    // A slug the app's own routes use would leave the workspace unreachable
+    if (isReservedWorkspaceSlug(slug)) {
+      throw new DomainValidationError('This workspace URL is reserved. Choose a different name.');
+    }
 
     if (await this.repository.existsBySlug(slug)) {
       throw new DomainValidationError('This workspace URL is already taken. Choose a different name.');

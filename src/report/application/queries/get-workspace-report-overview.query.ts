@@ -41,14 +41,14 @@ export class GetWorkspaceReportOverviewQuery {
 
     const [openResult] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL`,
+       WHERE "workspaceId" = $1 AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId],
     );
 
     const rvDate = this.dateClause('"resolvedAt"', 2, props);
     const [resolvedResult] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1${rvDate.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${rvDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "resolvedAt" IS NOT NULL AND "discardReason" IS NULL`,
       [props.workspaceId, ...rvDate.params],
     );
@@ -57,7 +57,7 @@ export class GetWorkspaceReportOverviewQuery {
     const [avgResolution] = await this.dataSource.query(
       `SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600) as avg_hours
        FROM tickets
-       WHERE "workspaceId" = $1${arDate.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${arDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "discardReason" IS NULL`,
       [props.workspaceId, ...arDate.params],
     );
@@ -71,7 +71,7 @@ export class GetWorkspaceReportOverviewQuery {
          FROM comments c
          WHERE c."ticketId" = t.id AND c."authorId" != t."reporterId"
        ) fr ON fr.first_response IS NOT NULL
-       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL`,
+       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`,
       [props.workspaceId, ...frDate.params],
     );
 

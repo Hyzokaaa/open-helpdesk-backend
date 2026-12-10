@@ -161,7 +161,7 @@ export interface CustomDomainOwner {
   isMember: boolean;
 }
 
-/** The workspace other than `exceptWorkspaceId` whose custom domain is `domain` (any case), or null. */
+/** The workspace other than `exceptWorkspaceId` that proved `domain` its own (any case), or null: an unproven claim blocks nobody. */
 export async function findCustomDomainOwner(
   runner: SqlRunner,
   domain: string,
@@ -170,7 +170,7 @@ export async function findCustomDomainOwner(
 ): Promise<CustomDomainOwner | null> {
   const rows = await runner.query(
     `SELECT w.id, w.name, EXISTS (SELECT 1 FROM workspace_members m WHERE m."workspaceId" = w.id AND m."userId" = $3) AS "isMember" `
-    + `FROM workspaces w WHERE lower(w."customDomain") = $1 AND w.id <> $2 LIMIT 1`,
+    + `FROM workspaces w WHERE lower(w."customDomain") = $1 AND w."customDomainVerified" = true AND w.id <> $2 LIMIT 1`,
     [domain.toLowerCase().trim(), exceptWorkspaceId, userId],
   );
   const row = rows?.[0];
@@ -474,6 +474,7 @@ function validateExportData(data: WorkspaceExportData): void {
     optionalText(t, p, 'resolvedByEmail');
     date(t, p, 'createdAt');
     optionalDate(t, p, 'updatedAt');
+    optionalDate(t, p, 'lastActivityAt');
     optionalDate(t, p, 'firstResponseAt');
     optionalDate(t, p, 'resolvedAt');
     member(t, p, 'priority', oneOf(TicketPriority));
@@ -508,6 +509,7 @@ function validateExportData(data: WorkspaceExportData): void {
     optionalText(t, p, 'statusId');
     optionalDate(t, p, 'slaPausedAt');
     if (t.slaPausedSeconds != null && (!Number.isInteger(t.slaPausedSeconds) || t.slaPausedSeconds < 0)) fail(`${p}.slaPausedSeconds`, 'must be a whole number');
+    if (t.excludedFromMetrics != null && typeof t.excludedFromMetrics !== 'boolean') fail(`${p}.excludedFromMetrics`, 'must be true, false or absent');
     if (t.customerNotices != null && (typeof t.customerNotices !== 'object' || Array.isArray(t.customerNotices))) fail(`${p}.customerNotices`, 'must be an object');
     if (t.emailsDisabled != null && typeof t.emailsDisabled !== 'boolean') fail(`${p}.emailsDisabled`, 'must be true, false or absent');
     optionalText(t, p, 'receivedAddress');
@@ -549,6 +551,9 @@ function validateExportData(data: WorkspaceExportData): void {
     text(c, p, 'id');
     text(c, p, 'ticketId');
     optionalText(c, p, 'authorEmail');
+    if (c.automatedBy != null && (typeof c.automatedBy !== 'object' || typeof c.automatedBy.ruleId !== 'string' || typeof c.automatedBy.ruleName !== 'string')) {
+      fail(`${p}.automatedBy`, 'must name the rule (ruleId and ruleName)');
+    }
     if (typeof c.content !== 'string') fail(`${p}.content`, 'must be text');
     date(c, p, 'createdAt');
   });
@@ -1567,7 +1572,7 @@ export class ImportWorkspace {
           const targetId = categoryIdByFileSlug.get(c.slug);
           if (targetId) categoryIdBySourceId.set(c.id, targetId);
         }
-        type ImportedAction = { type: string; value?: string; fieldId?: string };
+        type ImportedAction = { type: string; value?: string; fieldId?: string; countInMetrics?: boolean; notifyTeam?: boolean };
         const remapAction = (action: ImportedAction): ImportedAction | null => {
           const one = (map: { get(id: string): string | undefined }) => {
             const targetId = action.value ? map.get(action.value) : undefined;
@@ -1601,7 +1606,7 @@ export class ImportWorkspace {
               return targets.length ? { type: action.type, value: [...new Set(targets)].join(',') } : null;
             }
             // Statuses are imported later: the source id is kept and remapped once they are (see below)
-            case EmailRuleActionType.SET_STATUS: return action.value ? { type: action.type, value: action.value } : null;
+            case EmailRuleActionType.SET_STATUS: return action.value ? { type: action.type, value: action.value, ...(action.countInMetrics === true && { countInMetrics: true }), ...(action.notifyTeam === true && { notifyTeam: true }) } : null;
             default: return action.value == null ? { type: action.type } : { type: action.type, value: action.value };
           }
         };
@@ -1828,8 +1833,8 @@ export class ImportWorkspace {
               "organizationId", "departmentId", "projectId",
               source, "registeredById", "originDate", "descriptionEditedAt", "mailboxId", reference,
               "firstResolvedAt", "reopenCount", "lastReopen", "statusId", "slaPausedAt", "slaPausedSeconds",
-              "customerNotices", "receivedAddress"
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36)
+              "customerNotices", "receivedAddress", "excludedFromMetrics", "lastActivityAt"
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)
           `, [
             newId, t.name, sanitizeHtml(t.description ?? ''), t.priority, t.status, categoryIdFor(t.category),
             targetWorkspaceId, userIdFor(t.reporterEmail), userIdFor(t.assigneeEmail), ticketNumber,
@@ -1858,6 +1863,10 @@ export class ImportWorkspace {
             // What its customers do not get travels with it; an older file maps as the migration did
             JSON.stringify(importedTicketNotices(t)),
             mailboxIdFor(t.mailboxOriginId) ? t.receivedAddress ?? null : null,
+            // Only a resolved ticket can be left out of the reports: an open one always counts
+            t.excludedFromMetrics === true && t.status === TicketStatus.RESOLVED,
+            // An older file has no last activity: its creation is the last thing known
+            t.lastActivityAt ?? t.createdAt,
           ]);
           ticketIdMap.set(t.id, newId);
           links.record(LINK.ticket, originOf(t), newId);
@@ -1952,7 +1961,7 @@ export class ImportWorkspace {
         // 5. Comments — map old ID → new ID. On a ticket being completed, a comment already there
         // (by identity, else same author and second) is mapped to, not added again.
         const commentIdMap = new Map<string, string>();
-        const existingComments = new ExistingChildren<{ id: string; ticketId: string; authorId: string; createdAt: Date }>(
+        const existingComments = new ExistingChildren<{ id: string; ticketId: string; authorId: string | null; createdAt: Date }>(
           completingIds.length
             ? await qr.query(`SELECT id, "ticketId", "authorId", "createdAt" FROM comments WHERE "ticketId" = ANY($1)`, [completingIds])
             : [],
@@ -1963,9 +1972,12 @@ export class ImportWorkspace {
         for (const c of data.comments) {
           const completingTicketId = completing.get(c.ticketId);
           const newTicketId = ticketIdMap.get(c.ticketId) ?? completingTicketId;
-          // comments.authorId is NOT NULL: a comment whose author no longer exists has nobody to
-          // belong to, and attributing it to someone else would misrepresent who wrote it
-          const authorId = userIdFor(c.authorEmail);
+          // A comment whose author no longer exists has nobody to belong to, and attributing it to
+          // someone else would misrepresent who wrote it; only an automatic message has no author
+          const automatedBy = c.automatedBy
+            ? { ruleId: emailRuleIdBySourceId.get(c.automatedBy.ruleId) ?? c.automatedBy.ruleId, ruleName: String(c.automatedBy.ruleName).slice(0, 200) }
+            : null;
+          const authorId = automatedBy ? null : userIdFor(c.authorEmail);
           if (!newTicketId) continue;
           if (completingTicketId) {
             const existingId = existingComments.find(identity, LINK.comment, originOf(c), completingTicketId,
@@ -1977,7 +1989,7 @@ export class ImportWorkspace {
               continue;
             }
           }
-          if (!authorId) {
+          if (!authorId && !automatedBy) {
             result.commentsSkipped++;
             continue;
           }
@@ -1990,9 +2002,9 @@ export class ImportWorkspace {
           // Same sanitizing as content created in the app: the file is user-supplied
           const content = sanitizeHtml(remapMentionMarkup(c.content ?? ''));
           await qr.query(`
-            INSERT INTO comments (id, content, "ticketId", "authorId", "mentionedUserIds", "createdAt")
-            VALUES ($1, $2, $3, $4, $5, $6)
-          `, [newId, content, newTicketId, authorId, [...mentioned].join(','), c.createdAt]);
+            INSERT INTO comments (id, content, "ticketId", "authorId", "mentionedUserIds", "createdAt", "automatedBy")
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+          `, [newId, content, newTicketId, authorId, [...mentioned].join(','), c.createdAt, automatedBy ? JSON.stringify(automatedBy) : null]);
           commentIdMap.set(c.id, newId);
           links.record(LINK.comment, originOf(c), newId);
           if (completingTicketId) completedTickets.add(completingTicketId);

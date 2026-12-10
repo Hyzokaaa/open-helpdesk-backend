@@ -32,6 +32,9 @@ export class UpdatePreferencesRequest {
   @IsOptional() @IsBoolean() matrixTicketUnassigned?: boolean;
   @IsOptional() @IsBoolean() matrixCommentCreated?: boolean;
   @IsOptional() @IsBoolean() matrixTransferRequest?: boolean;
+  @IsOptional() @IsBoolean() inAppOwnActions?: boolean;
+  @IsOptional() @IsBoolean() emailOwnActions?: boolean;
+  @IsOptional() @IsBoolean() matrixOwnActions?: boolean;
   @IsOptional() @IsBoolean() matrixUnattendedReply?: boolean;
   @IsOptional() @IsBoolean() matrixMentioned?: boolean;
   @IsOptional() @IsBoolean() bellUnreadOnly?: boolean;

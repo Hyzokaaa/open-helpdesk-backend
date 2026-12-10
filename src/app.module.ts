@@ -25,6 +25,7 @@ import { CommentModule } from "./comment/comment.module";
 import { AttachmentModule } from "./attachment/attachment.module";
 import { NotificationModule } from "./notification/notification.module";
 import { NoticeModule } from "./notification/notice.module";
+import { TableLayoutModule } from "./table-layout/table-layout.module";
 import { EmailModule } from "./email/email.module";
 import { AccountModule } from "./account/account.module";
 import { AuditLogModule } from "./audit-log/audit-log.module";
@@ -98,6 +99,7 @@ import { WidgetController } from "./shared/infrastructure/nest/controllers/widge
     AttachmentModule,
     NotificationModule,
     NoticeModule,
+    TableLayoutModule,
     EmailModule,
     AccountModule,
     AuditLogModule,

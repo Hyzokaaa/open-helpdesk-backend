@@ -64,7 +64,7 @@ describe('Sending notices that are not about a ticket to the users\' Matrix chat
     notify = new NotifyMatrixStandalone(
       new FakeIdGenerator(), client, cipher, bots, identities, directRooms, users, new MockAuditLogRepository(),
       new OpenMatrixDirectRoom(new FakeIdGenerator(), client, cipher, directRooms),
-      async (workspaceId) => (workspaceId ? 'https://help.globex.test' : 'https://helpdesk.example.org'),
+      async (workspaceId, path) => (workspaceId ? 'https://help.globex.test' : 'https://helpdesk.example.org') + path,
       new MatrixNoticeThrottle(), async () => undefined,
     );
   });

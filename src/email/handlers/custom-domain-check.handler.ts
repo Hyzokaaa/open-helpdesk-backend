@@ -45,6 +45,11 @@ export class CustomDomainCheckHandler {
     await this.notify('distrusted', event);
   }
 
+  @OnEvent('workspace.custom-domain-released')
+  async onReleased(event: CustomDomainCheckEvent): Promise<void> {
+    await this.notify('released', event);
+  }
+
   private async notify(kind: CustomDomainCheckKind, event: CustomDomainCheckEvent): Promise<void> {
     try {
       const adminIds = (await this.memberRepository.findByWorkspaceId(event.workspaceId))

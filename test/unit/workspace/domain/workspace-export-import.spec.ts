@@ -958,6 +958,7 @@ describe('ImportWorkspace', () => {
       comments: [
         { id: 'c-1', content: 'kept', ticketId: 't-1', authorEmail: 'former@example.com', mentionedUserIds: [], createdAt },
         { id: 'c-2', content: 'orphan', ticketId: 't-1', authorEmail: null, mentionedUserIds: [], createdAt },
+        { id: 'c-3', content: 'automatic', ticketId: 't-1', authorEmail: null, automatedBy: { ruleId: 'r-gone', ruleName: '3CX' }, mentionedUserIds: [], createdAt },
       ],
       participants: [{ ticketId: 't-1', userEmail: null, role: 'follower' }],
     });
@@ -968,8 +969,9 @@ describe('ImportWorkspace', () => {
     expect(userInsert.params.slice(1)).toEqual(['former@example.com', expect.any(String), 'Former', 'F', true, true]);
     expect(newMembers).toEqual([]);
     expect(qr.find(/INSERT INTO workspace_members/).map((q) => q.params[2])).toEqual(['u-1']);
-    expect(qr.find(/INSERT INTO comments/).map((q) => q.params[1])).toEqual(['kept']);
-    expect(result.commentsImported).toBe(1);
+    // An automatic message has no author by design: it comes, still naming its rule
+    expect(qr.find(/INSERT INTO comments/).map((q) => [q.params[1], q.params[3], q.params[6]])).toEqual([['kept', expect.any(String), null], ['automatic', null, JSON.stringify({ ruleId: 'r-gone', ruleName: '3CX' })]]);
+    expect(result.commentsImported).toBe(2);
     expect(result.commentsSkipped).toBe(1);
     expect(result.participantsImported).toBe(0);
   });

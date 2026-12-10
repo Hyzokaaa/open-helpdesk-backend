@@ -6,6 +6,7 @@ import { Comment } from '../../../domain/entities/comment';
 import { CommentRepository } from '../../../domain/repositories/comment.repository';
 import { CommentModel } from '../models/comment.model';
 
+import { CommentAutomation } from '../../../domain/entities/comment';
 @Injectable()
 export class TypeOrmCommentRepository implements CommentRepository {
   constructor(
@@ -47,7 +48,7 @@ export class TypeOrmCommentRepository implements CommentRepository {
     return (await this.repository.count({ where: { ticketId, authorId, createdAt: Between(from, to) } })) > 0;
   }
 
-  async findByTicketIdWithDates(ticketId: string): Promise<Array<{ id: string; content: string; authorId: string; createdAt: Date }>> {
+  async findByTicketIdWithDates(ticketId: string): Promise<Array<{ id: string; content: string; authorId: string | null; automatedBy: CommentAutomation | null; createdAt: Date }>> {
     const models = await this.repository.find({
       where: { ticketId },
       order: { createdAt: 'ASC' },
@@ -56,6 +57,7 @@ export class TypeOrmCommentRepository implements CommentRepository {
       id: m.id,
       content: m.content,
       authorId: m.authorId,
+      automatedBy: m.automatedBy ?? null,
       createdAt: m.createdAt,
     }));
   }
@@ -71,6 +73,7 @@ export class TypeOrmCommentRepository implements CommentRepository {
       content: model.content,
       ticketId: model.ticketId,
       authorId: model.authorId,
+      automatedBy: model.automatedBy ?? null,
       mentionedUserIds: model.mentionedUserIds?.filter(Boolean) ?? [],
       createdAt: model.createdAt,
       editedAt: model.editedAt ?? null,
@@ -83,6 +86,7 @@ export class TypeOrmCommentRepository implements CommentRepository {
     model.content = comment.content;
     model.ticketId = comment.ticketId;
     model.authorId = comment.authorId;
+    model.automatedBy = comment.automatedBy;
     model.mentionedUserIds = comment.mentionedUserIds;
     model.editedAt = comment.editedAt;
     return model;

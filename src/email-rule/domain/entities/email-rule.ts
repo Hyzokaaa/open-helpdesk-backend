@@ -9,6 +9,10 @@ export interface RuleAction {
   value?: string;
   /** The custom field a set-custom-field action fills. */
   fieldId?: string;
+  /** A set-status action to a resolved status: the ticket still counts in the reports. Absent, it does not. */
+  countInMetrics?: boolean;
+  /** A set-status action to a resolved status: the team is told of the new ticket. Absent, it is not. */
+  notifyTeam?: boolean;
 }
 
 interface Props {

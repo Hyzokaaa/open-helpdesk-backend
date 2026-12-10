@@ -1,4 +1,13 @@
 import { SetMemberEmails } from "../../../domain/services/workspace-member-set-emails";
+import { LookupWorkspaceStaffQuery } from "../../../application/queries/lookup-workspace-staff.query";
+import { ContactLookupRequestDto, PeopleLookupRequestDto } from "../dto/people-lookup.request";
+import { LookupWorkspacePeopleQuery } from "../../../application/queries/lookup-workspace-people.query";
+import { ContactDirectoryRequestDto, StaffDirectoryRequestDto } from "../dto/people-directory.request";
+import { LookupMemberCandidatesQuery } from "../../../application/queries/lookup-member-candidates.query";
+import { LookupUsersQuery } from "../../../../user/application/queries/lookup-users.query";
+import { UserLookupRequestDto } from "../../../../user/infrastructure/nest/dto/user-directory.request";
+import { ListWorkspaceStaffQuery } from "../../../application/queries/list-workspace-staff.query";
+import { ListWorkspaceContactsQuery } from "../../../application/queries/list-workspace-contacts.query";
 import {
   BadRequestException,
   Body,
@@ -89,7 +98,6 @@ import { Workspace } from "../../../domain/entities/workspace";
 import { NestEventPublisher } from "../../../../shared/infrastructure/nest-event-publisher";
 import { GetWorkspaceQuery } from "../../../application/queries/get-workspace.query";
 import { ListWorkspacesQuery } from "../../../application/queries/list-workspaces.query";
-import { ListWorkspaceMembersQuery } from "../../../application/queries/list-workspace-members.query";
 import { GetMyPermissionsQuery } from "../../../application/queries/get-my-permissions.query";
 import { TypeOrmUserRepository } from "../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository";
 import { TypeOrmWorkspaceRepository } from "../../typeorm/repositories/typeorm-workspace.repository";
@@ -103,7 +111,6 @@ import { AuditCategory } from "../../../../audit-log/domain/enums/audit-category
 import { AuditLevel } from "../../../../audit-log/domain/enums/audit-level.enum";
 import { CreateWorkspaceRequest } from "../dto/create-workspace.request";
 import { AddMemberRequest } from "../dto/add-member.request";
-import { SortDto } from "../../../../shared/nest/dto/sort.dto";
 import { ConfigService } from "@nestjs/config";
 import { ExportWorkspace } from "../../../domain/services/workspace-export";
 import {
@@ -198,6 +205,7 @@ import { UpdateWorkspaceReopenWindowRequest } from "../dto/update-workspace-reop
 import { UpdateWorkspacePortalAccessRequest } from "../dto/update-workspace-portal-access.request";
 import { UpdateWorkspacePortalAccess } from "../../../domain/services/workspace-update-portal-access";
 
+import { isReservedWorkspaceSlug } from "../../../domain/workspace-slug";
 const IMPORT_LIMITS = importLimitsFromEnv();
 
 /** The organization reference the ticket reference sample shows when the format includes one. */
@@ -305,7 +313,8 @@ export class WorkspaceController {
     const base = slugify(name.trim());
     if (!base) return { slug: '', available: false, suggestions: [] };
 
-    const available = !(await this.workspaceRepository.existsBySlug(base));
+    // A reserved word is never available: the app's own routes use it
+    const available = !isReservedWorkspaceSlug(base) && !(await this.workspaceRepository.existsBySlug(base));
     let suggestions: string[] = [];
 
     if (!available) {
@@ -324,19 +333,24 @@ export class WorkspaceController {
     return { slug: base, available, suggestions };
   }
 
+  /**
+   * The current address of a workspace reached by one it had before, for the app to move to it.
+   * Only for its members and the system administrators: to anybody else it does not exist.
+   */
+  @Get('resolve-slug')
+  async resolveSlug(@Query('slug') slug: string, @CurrentUser() user: AuthUser) {
+    const workspace = slug ? await this.workspaceRepository.findBySlugOrAlias(String(slug)) : null;
+    if (!workspace) throw new EntityNotFoundError('Workspace not found');
+    if (!user.isSystemAdmin && !(await this.memberRepository.findByWorkspaceAndUser(workspace.getId(), user.userId))) {
+      throw new EntityNotFoundError('Workspace not found');
+    }
+    return { slug: workspace.slug };
+  }
+
+  /** The workspaces the caller is a member of. Every workspace, for system administrators, is GET /admin/workspaces. */
   @Get()
-  list(@Query() sort: SortDto, @CurrentUser() user: AuthUser) {
-    const query = new ListWorkspacesQuery(
-      this.memberRepository,
-      this.workspaceRepository,
-      this.accountRepository,
-      this.userRepository,
-    );
-    return query.execute({
-      userId: user.userId,
-      isSystemAdmin: user.isSystemAdmin,
-      sort,
-    });
+  list(@CurrentUser() user: AuthUser) {
+    return new ListWorkspacesQuery(this.memberRepository, this.workspaceRepository).execute({ userId: user.userId });
   }
 
   // ── Deleted workspaces (recoverable until purged) ──
@@ -414,6 +428,7 @@ export class WorkspaceController {
       this.mailboxRepository,
       this.accountRepository,
       this.ticketReferenceRepository,
+      this.memberRepository,
     );
     const result = await query.execute({
       slug,
@@ -432,15 +447,16 @@ export class WorkspaceController {
     };
   }
 
+  /** Its name, description and address (slug): for its admins and the system administrators. */
   @Patch(":slug")
   async update(
     @Param("slug") slug: string,
-    @Body() body: { name?: string; description?: string },
+    @Body() body: { name?: string; description?: string; slug?: string },
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
     const current = await this.workspaceRepository.findByIdIncludingSuspended(workspaceId);
-    const service = new UpdateWorkspace(this.workspaceRepository);
+    const service = new UpdateWorkspace(this.workspaceRepository, new EnsureWorkspacePermission(this.memberRepository));
     const auditLog = new CreateAuditLogEntry(
       this.idGenerator,
       this.auditLogRepository,
@@ -448,11 +464,12 @@ export class WorkspaceController {
     const command = new UpdateWorkspaceCommand(service, auditLog);
     return command.execute({
       workspaceId,
-      name: body.name,
-      description: body.description,
+      name: typeof body.name === "string" ? body.name : undefined,
+      description: typeof body.description === "string" ? body.description : undefined,
+      slug: typeof body.slug === "string" ? body.slug : undefined,
       isSystemAdmin: user.isSystemAdmin,
       userId: user.userId,
-      previous: current ? { name: current.name, description: current.description } : undefined,
+      previous: current ? { name: current.name, description: current.description, slug: current.slug } : undefined,
     });
   }
 
@@ -552,35 +569,96 @@ export class WorkspaceController {
     });
   }
 
+  /** The Members page: the staff, searched, filtered, sorted and paged. */
   @Get(":slug/members")
-  async listMembers(
+  async listStaff(
     @Param("slug") slug: string,
-    @Query("autoCreated") autoCreated: string | undefined,
+    @Query() query: StaffDirectoryRequestDto,
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
-    const ensurePermission = new EnsureWorkspacePermission(
-      this.memberRepository,
-    );
-    await ensurePermission.execute({
+    return new ListWorkspaceStaffQuery(this.memberRepository, new EnsureWorkspacePermission(this.memberRepository), this.storage).execute({
       workspaceId,
       userId: user.userId,
-      permission: PERMISSIONS.WORKSPACE_MEMBERS_VIEW,
       isSystemAdmin: user.isSystemAdmin,
+      request: { search: query.q, role: query.role, status: query.status, sortBy: query.sort, sortOrder: query.order, page: query.page, limit: query.limit },
     });
-    const query = new ListWorkspaceMembersQuery(
-      this.memberRepository,
-      this.userRepository,
-      this.storage,
-    );
-    return query.execute({
+  }
+
+  /**
+   * Anyone in the workspace for contact pickers, contacts first and the staff with their role; or,
+   * with `email`, who has exactly that email ("on behalf of"). Declared before any ":slug/contacts/:id".
+   */
+  @Get(":slug/contacts/lookup")
+  async lookupPeople(
+    @Param("slug") slug: string,
+    @Query() query: ContactLookupRequestDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    return new LookupWorkspacePeopleQuery(this.memberRepository, new EnsureWorkspacePermission(this.memberRepository), this.storage).execute({
       workspaceId,
-      autoCreated:
-        autoCreated === "true"
-          ? true
-          : autoCreated === "false"
-            ? false
-            : undefined,
+      userId: user.userId,
+      isSystemAdmin: user.isSystemAdmin,
+      search: query.q,
+      email: query.email,
+      limit: query.limit,
+    });
+  }
+
+  /** The Contacts page: the User role, searched, filtered, sorted and paged. */
+  @Get(":slug/contacts")
+  async listContacts(
+    @Param("slug") slug: string,
+    @Query() query: ContactDirectoryRequestDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    return new ListWorkspaceContactsQuery(this.memberRepository, new EnsureWorkspacePermission(this.memberRepository), this.storage).execute({
+      workspaceId,
+      userId: user.userId,
+      isSystemAdmin: user.isSystemAdmin,
+      request: {
+        search: query.q, organizationId: query.organizationId, origin: query.origin, emails: query.emails,
+        sortBy: query.sort, sortOrder: query.order, page: query.page, limit: query.limit,
+      },
+    });
+  }
+
+  /**
+   * Staff matching what was typed, for pickers; with nothing typed, the first ones by name. Declared
+   * before ":slug/members/:userId" so that "lookup" is never taken for a user id.
+   */
+  @Get(":slug/members/lookup")
+  async lookupStaff(
+    @Param("slug") slug: string,
+    @Query() query: PeopleLookupRequestDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    return new LookupWorkspaceStaffQuery(this.memberRepository, new EnsureWorkspacePermission(this.memberRepository), this.storage).execute({
+      workspaceId,
+      userId: user.userId,
+      isSystemAdmin: user.isSystemAdmin,
+      search: query.q ?? "",
+      limit: query.limit,
+      organizationId: query.organizationId,
+    });
+  }
+
+  /** People who could be added to the workspace (not in it yet), for Add member. Before ":slug/members/:userId". */
+  @Get(":slug/members/candidates")
+  async lookupMemberCandidates(
+    @Param("slug") slug: string,
+    @Query() query: UserLookupRequestDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(slug);
+    return new LookupMemberCandidatesQuery(new LookupUsersQuery(this.userRepository, this.storage), this.memberRepository).execute({
+      workspaceId,
+      search: query.q,
+      limit: query.limit,
+      requestingUserIsAdmin: user.isSystemAdmin,
     });
   }
 
@@ -1774,7 +1852,8 @@ export class WorkspaceController {
       res.status(401).json({ message: "Invalid or expired export token" });
       return;
     }
-    const workspace = await this.workspaceRepository.findBySlug(slug);
+    // An old slug too: the link names the workspace it was made for, which may have moved since
+    const workspace = await this.workspaceRepository.findBySlugOrAlias(slug);
     if (!workspace || workspace.getId() !== entry.workspaceId) {
       res.status(404).json({ message: "Workspace not found" });
       return;
@@ -2192,7 +2271,34 @@ export class WorkspaceController {
       });
     }
 
-    return result;
+    // Taken from a workspace that had lost it: that one's log says so and its admins are told
+    if (result.verified && result.releasedFrom) {
+      const domain = (await this.workspaceRepository.findByIdIncludingSuspended(workspaceId))?.customDomain ?? "";
+      await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+        action: AuditAction.WORKSPACE_CUSTOM_DOMAIN_RELEASED,
+        entityType: "workspace",
+        entityId: result.releasedFrom.id,
+        userId: null,
+        workspaceId: result.releasedFrom.id,
+        metadata: { domain, deleted: result.releasedFrom.deleted, failedChecks: result.releasedFrom.checkFailures },
+        category: AuditCategory.WORKSPACE,
+        level: AuditLevel.WARNING,
+        source: "system",
+      });
+      if (!result.releasedFrom.deleted) {
+        this.eventPublisher.emit("workspace.custom-domain-released", {
+          workspaceId: result.releasedFrom.id,
+          workspaceName: result.releasedFrom.name,
+          workspaceSlug: result.releasedFrom.slug,
+          domain,
+          failingSince: new Date().toISOString(),
+        });
+      }
+    }
+
+    // What the caller learns: only that the domain is theirs now, nothing of the other workspace
+    const { releasedFrom: _released, ...answer } = result;
+    return answer;
   }
 
   /**

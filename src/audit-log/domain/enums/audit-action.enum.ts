@@ -58,6 +58,8 @@ export enum AuditAction {
   /** A DNS check that did not pass; says which record was missing. */
   WORKSPACE_CUSTOM_DOMAIN_VERIFICATION_FAILED = 'workspace-custom-domain-verification-failed',
   WORKSPACE_CUSTOM_DOMAIN_REMOVED = 'workspace-custom-domain-removed',
+  /** Another workspace proved the domain while this one no longer did (in the bin, or not pointing here): it lost it. */
+  WORKSPACE_CUSTOM_DOMAIN_RELEASED = 'workspace-custom-domain-released',
   /** The daily check found the verified domain no longer pointing to the installation. */
   WORKSPACE_CUSTOM_DOMAIN_CHECK_FAILED = 'workspace-custom-domain-check-failed',
   /** It kept failing: sessions are no longer handed over to it until it points here again. */
@@ -299,6 +301,17 @@ export enum AuditAction {
   SYSTEM_EMAIL_SETTINGS_CONFIGURED = 'system-email-settings-configured',
   SYSTEM_EMAIL_SETTINGS_DELETED = 'system-email-settings-deleted',
   SYSTEM_EMAIL_TEST_CONNECTION = 'system-email-test-connection',
+  /** The installation's AI provider, model or key was set or changed (never the key itself). */
+  SYSTEM_AI_SETTINGS_CONFIGURED = 'system-ai-settings-configured',
+  SYSTEM_AI_SETTINGS_DELETED = 'system-ai-settings-deleted',
+  SYSTEM_AI_TEST_CONNECTION = 'system-ai-test-connection',
+  /** A model's price per million tokens, set by hand (it wins over the published one). */
+  SYSTEM_AI_PRICE_SET = 'system-ai-price-set',
+  SYSTEM_AI_PRICE_REMOVED = 'system-ai-price-removed',
+  /** The daily refresh of published AI prices was turned on or off. */
+  SYSTEM_AI_PRICES_AUTO_REFRESH_SET = 'system-ai-prices-auto-refresh-set',
+  /** Published AI prices downloaded by hand, or a daily download that failed. */
+  SYSTEM_AI_PRICES_REFRESHED = 'system-ai-prices-refreshed',
   SYSTEM_MAILBOX_CONFIGURED = 'system-mailbox-configured',
   SYSTEM_MAILBOX_DELETED = 'system-mailbox-deleted',
   SYSTEM_MAILBOX_TEST_CONNECTION = 'system-mailbox-test-connection',

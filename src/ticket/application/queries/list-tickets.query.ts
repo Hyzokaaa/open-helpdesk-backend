@@ -1,4 +1,5 @@
 import { Query } from '../../../shared/domain/query';
+import { SummarizeUsersWithPhoto, UserSummaryWithPhoto } from '../../../user/domain/services/user-summarize-with-photo';
 import { PaginatedResult } from '../../../shared/domain/paginated-result';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS, hasPermission } from '../../../workspace/domain/permissions';
@@ -38,6 +39,8 @@ export interface TicketListItem {
   assigneeId: string | null;
   ticketNumber: string;
   createdAt: Date | null;
+  /** When a person last acted on it (opened, answered, edited, moved…). */
+  lastActivityAt: Date | null;
   tagIds: string[];
   customFields: Record<string, unknown>;
   departmentId: string | null;
@@ -46,6 +49,8 @@ export interface TicketListItem {
   resolutionBreached: boolean;
   /** How many times it was reopened. */
   reopenCount: number;
+  /** Name and photo of the assignee, for the team (the board shows them without loading every member). */
+  assignee?: UserSummaryWithPhoto | null;
 }
 
 export class ListTicketsQuery
@@ -56,6 +61,7 @@ export class ListTicketsQuery
     private readonly ensurePermission: EnsureWorkspacePermission,
     private readonly referenceFormats?: TicketReferenceFormats,
     private readonly findOrganization?: FindOrganizationByReference,
+    private readonly summarizeAssignees?: SummarizeUsersWithPhoto,
   ) {}
 
   async execute(props: Props): Promise<PaginatedResult<TicketListItem>> {
@@ -96,6 +102,11 @@ export class ListTicketsQuery
       props.limit,
     );
 
+    // One lookup for the page, and only for the team: a customer's list does not show who works on it
+    const assignees = this.summarizeAssignees && ctx.role !== WorkspaceRole.USER
+      ? await this.summarizeAssignees.execute(result.items.map((ticket) => ticket.assigneeId))
+      : null;
+
     return {
       items: result.items.map((ticket) => ({
         id: ticket.getId(),
@@ -109,6 +120,7 @@ export class ListTicketsQuery
         assigneeId: ticket.assigneeId,
         ticketNumber: ticketReferenceOf(ticket),
         createdAt: ticket.createdAt,
+        lastActivityAt: ticket.lastActivityAt ?? ticket.createdAt,
         tagIds: ticket.tagIds,
         customFields: ticket.customFields,
         departmentId: ticket.departmentId,
@@ -116,6 +128,7 @@ export class ListTicketsQuery
         firstResponseBreached: ticket.firstResponseBreached,
         resolutionBreached: ticket.resolutionBreached,
         reopenCount: ticket.reopenCount,
+        ...(assignees && { assignee: ticket.assigneeId ? assignees.get(ticket.assigneeId) ?? null : null }),
       })),
       total: result.total,
       page: result.page,

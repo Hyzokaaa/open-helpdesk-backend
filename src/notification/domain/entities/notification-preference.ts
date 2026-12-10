@@ -29,6 +29,9 @@ interface Props {
   matrixTicketUnassigned?: boolean;
   matrixCommentCreated?: boolean;
   matrixTransferRequest?: boolean;
+  inAppOwnActions?: boolean;
+  emailOwnActions?: boolean;
+  matrixOwnActions?: boolean;
   matrixUnattendedReply?: boolean;
   matrixMentioned?: boolean;
   bellUnreadOnly: boolean;
@@ -63,6 +66,9 @@ export class NotificationPreference {
   matrixTicketUnassigned: boolean;
   matrixCommentCreated: boolean;
   matrixTransferRequest: boolean;
+  inAppOwnActions: boolean;
+  emailOwnActions: boolean;
+  matrixOwnActions: boolean;
   matrixUnattendedReply: boolean;
   matrixMentioned: boolean;
   bellUnreadOnly: boolean;
@@ -96,6 +102,9 @@ export class NotificationPreference {
     this.matrixTicketUnassigned = props.matrixTicketUnassigned ?? true;
     this.matrixCommentCreated = props.matrixCommentCreated ?? true;
     this.matrixTransferRequest = props.matrixTransferRequest ?? true;
+    this.inAppOwnActions = props.inAppOwnActions ?? true;
+    this.emailOwnActions = props.emailOwnActions ?? true;
+    this.matrixOwnActions = props.matrixOwnActions ?? true;
     this.matrixUnattendedReply = props.matrixUnattendedReply ?? true;
     this.matrixMentioned = props.matrixMentioned ?? true;
     this.bellUnreadOnly = props.bellUnreadOnly;

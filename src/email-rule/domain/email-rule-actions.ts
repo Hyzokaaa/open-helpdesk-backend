@@ -30,10 +30,23 @@ export function parseNotifyTargets(value: string | undefined): NotifyTargets {
   return targets;
 }
 
+/** The people the actions point at: the assignee, the followers and those told. */
+export function actionPeople(actions: RuleAction[]): string[] {
+  return actions.flatMap((a) => {
+    if (a.type === EmailRuleActionType.ASSIGN_TO) return a.value ? [a.value] : [];
+    if (a.type === EmailRuleActionType.ADD_PARTICIPANTS) return idList(a.value);
+    if (a.type === EmailRuleActionType.NOTIFY) return parseNotifyTargets(a.value).userIds;
+    return [];
+  });
+}
+
 /** A comma list of ids, trimmed and without repeats. */
 export function idList(value: string | undefined): string[] {
   return [...new Set((value ?? '').split(',').map((v) => v.trim()).filter(Boolean))];
 }
+
+/** The longest text an "add comment" action may carry. */
+export const MAX_COMMENT_TEXT = 5000;
 
 /** The actions as sent, checked: known types, a value where the type needs one, within the limit. */
 export function cleanActions(raw: unknown): RuleAction[] {
@@ -54,6 +67,16 @@ export function cleanActions(raw: unknown): RuleAction[] {
       const { fieldId } = item as { fieldId?: unknown };
       if (typeof fieldId !== 'string' || !fieldId.trim()) throw new DomainValidationError('A custom field action needs its field');
       action.fieldId = fieldId.trim();
+    }
+    if (type === EmailRuleActionType.SET_STATUS && (item as { countInMetrics?: unknown }).countInMetrics === true) {
+      action.countInMetrics = true;
+    }
+    if (type === EmailRuleActionType.SET_STATUS && (item as { notifyTeam?: unknown }).notifyTeam === true) {
+      action.notifyTeam = true;
+    }
+    if (type === EmailRuleActionType.ADD_COMMENT) {
+      if (!action.value) throw new DomainValidationError('A comment action needs its text');
+      if (action.value.length > MAX_COMMENT_TEXT) throw new DomainValidationError(`A comment action has at most ${MAX_COMMENT_TEXT} characters`);
     }
     if (type === EmailRuleActionType.NOTIFY) {
       const targets = parseNotifyTargets(action.value);

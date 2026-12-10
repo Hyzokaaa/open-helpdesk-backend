@@ -25,6 +25,7 @@ import { WorkspaceTicketStatusModel } from '../../../../ticket-status/infrastruc
   unique: true,
 })
 @Index('IDX_tickets_workspace_created_at', ['workspaceId', 'createdAt'])
+@Index('IDX_tickets_workspace_last_activity', ['workspaceId', 'lastActivityAt'])
 @Index('IDX_tickets_workspace_reference', ['workspaceId', 'reference'], { unique: true })
 @Index('IDX_tickets_workspace_status', ['workspaceId', 'status'])
 @Index('IDX_tickets_workspace_status_id', ['workspaceId', 'statusId'])
@@ -122,6 +123,9 @@ export class TicketModel {
   @Column({ type: 'integer', default: 0 })
   slaPausedSeconds!: number;
 
+  @Column({ default: false })
+  excludedFromMetrics!: boolean;
+
   @Column({ type: 'jsonb', default: {} })
   aiCache!: Record<string, { source: string; result: string }>;
 
@@ -188,6 +192,15 @@ export class TicketModel {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;
+
+  /**
+   * When a person last did something on the ticket (it was opened, answered, edited, moved…), as
+   * its history records it: what a list sorted by "last updated" means. The ticket's own saves
+   * never write it, so an internal write (an AI cache, a flag) leaves it alone; the history moves it
+   * (`TicketLastActivitySubscriber`).
+   */
+  @Column({ type: 'timestamptz', default: () => 'now()', update: false })
+  lastActivityAt!: Date;
 
   @DeleteDateColumn({ type: 'timestamptz' })
   deletedAt!: Date | null;

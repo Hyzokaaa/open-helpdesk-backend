@@ -20,6 +20,15 @@ describe('CreateWorkspace', () => {
     expect(workspace.description).toBe('desc');
   });
 
+  it('refuses a name whose slug the app\'s own routes use, and one another workspace had before', async () => {
+    await expect(service.execute({ name: 'Tickets', description: '' })).rejects.toThrow('reserved');
+    await expect(service.execute({ name: 'KB', description: '' })).rejects.toThrow(DomainValidationError);
+    await expect(service.execute({ name: 'Resolve slug', description: '' })).rejects.toThrow('reserved');
+    const other = await service.execute({ name: 'Other', description: '' });
+    await repository.changeSlug(other.getId(), 'other', 'other-new');
+    await expect(service.execute({ name: 'Other', description: '' })).rejects.toThrow('already taken');
+  });
+
   it('should throw when slug is already taken', async () => {
     await service.execute({ name: 'My Workspace', description: '' });
 

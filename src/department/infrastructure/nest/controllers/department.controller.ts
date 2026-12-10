@@ -37,6 +37,9 @@ import { TypeOrmDepartmentRepository } from '../../typeorm/repositories/typeorm-
 import { TypeOrmDepartmentMemberRepository } from '../../typeorm/repositories/typeorm-department-member.repository';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
+import { STORAGE_SERVICE } from '../../../../shared/shared.module';
+import { StorageService } from '../../../../shared/domain/storage-service';
+import { SummarizeUsersWithPhoto } from '../../../../user/domain/services/user-summarize-with-photo';
 import { TypeOrmUserRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
 import { EnsureWorkspacePermission } from '../../../../workspace/domain/services/workspace-ensure-permission';
 import { CreateDepartmentRequest } from '../dto/create-department.request';
@@ -53,6 +56,7 @@ export class DepartmentController {
     @Inject() private readonly userRepository: TypeOrmUserRepository,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
+    @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
 
   @Post()
@@ -98,7 +102,10 @@ export class DepartmentController {
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    const query = new ListDepartmentsQuery(this.departmentRepository, this.departmentMemberRepository, ensurePermission, this.userRepository);
+    const query = new ListDepartmentsQuery(this.departmentRepository, this.departmentMemberRepository, ensurePermission, {
+      summarize: new SummarizeUsersWithPhoto(this.userRepository, this.storage),
+      workspaceMembers: this.memberRepository,
+    });
     return query.execute({ workspaceId, userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 

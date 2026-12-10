@@ -37,11 +37,13 @@ interface CreateTicketProps {
   /** Born assigned (an email rule's assignee, already checked to be on the team). */
   assigneeId?: string | null;
   /**
-   * Born in this workspace status instead of the queue (an email rule). Never a resolved one; a
-   * work status with nobody assigned stays in the queue (see unassignedWork), and the queue with
-   * somebody assigned becomes Pending, as an assignment would.
+   * Born in this workspace status instead of the queue (an email rule). A resolved one is resolved
+   * by nobody (see statusCountsInMetrics); a work status with nobody assigned stays in the queue
+   * (see unassignedWork), and the queue with somebody assigned becomes Pending, as an assignment would.
    */
   statusId?: string | null;
+  /** Born resolved by a rule: whether it still counts in the reports. Without it, it does not. */
+  statusCountsInMetrics?: boolean;
   /** The emails its customer side does not get, taken from its mailbox or an email rule (see ResolveTicketCustomerNotices). */
   customerNotices?: CustomerNotices;
   /** Why it was discarded, when it is born in a discarded status. */
@@ -109,7 +111,7 @@ export class CreateTicket {
   private async settle(ticket: Ticket, props: CreateTicketProps): Promise<WorkspaceTicketStatus | undefined> {
     ticket.assigneeId = props.assigneeId ?? null;
     const wanted = props.statusId ? await this.statuses.findById(props.workspaceId, props.statusId) : null;
-    let target = wanted && wanted.isActive && !isDoneStatus(wanted.behaviour) ? wanted : null;
+    let target = wanted && wanted.isActive ? wanted : null;
     let unassignedWork: WorkspaceTicketStatus | undefined;
     if (target && isWorkStatus(target.behaviour) && !ticket.assigneeId) {
       unassignedWork = target;
@@ -120,6 +122,12 @@ export class CreateTicket {
     }
     if (target) applyStatus(ticket, target);
     if (isDiscardedStatus(ticket.status)) ticket.discardReason = props.discardReason ?? null;
+    if (isDoneStatus(ticket.status)) {
+      // Nobody did the work: resolved by no one, and out of the reports unless the rule says it counts
+      ticket.resolvedAt = new Date();
+      ticket.firstResolvedAt = ticket.resolvedAt;
+      ticket.excludedFromMetrics = props.statusCountsInMetrics !== true;
+    }
     return unassignedWork;
   }
 }

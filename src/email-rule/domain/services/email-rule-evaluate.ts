@@ -24,6 +24,10 @@ export interface EmailRuleResult {
   /** The workspace status, and the rule that set it (a discarded ticket gives it as the reason). */
   statusId?: string;
   statusRule?: AppliedEmailRule;
+  /** When statusId is a resolved status: the ticket still counts in the reports. */
+  statusCountsInMetrics?: boolean;
+  /** When statusId is a resolved status: the team is told of the new ticket. */
+  statusNotifiesTeam?: boolean;
   projectId?: string;
   /** Custom field id → the value as the rule has it (text); a later rule overwrites the same field. */
   customFields?: Record<string, string>;
@@ -35,6 +39,8 @@ export interface EmailRuleResult {
   doNotEmail?: AppliedEmailRule;
   /** The first rule that said the sender gets no emails at all (their contact is flagged). */
   doNotEmailSender?: AppliedEmailRule;
+  /** Automatic messages to add to the new ticket, in the order the rules ran. */
+  comments?: { text: string; rule: AppliedEmailRule }[];
   /** Every rule that matched, in the order they ran. */
   appliedRules: AppliedEmailRule[];
   /** The rule that rejected the email. */
@@ -100,6 +106,8 @@ export class EvaluateEmailRules {
           break;
         case EmailRuleActionType.SET_STATUS:
           result.statusId = action.value;
+          result.statusCountsInMetrics = action.countInMetrics === true;
+          result.statusNotifiesTeam = action.notifyTeam === true;
           result.statusRule = applied;
           break;
         case EmailRuleActionType.SET_PROJECT:
@@ -125,6 +133,9 @@ export class EvaluateEmailRules {
           // Either way this ticket gets no emails; "sender" also flags the contact
           result.doNotEmail ??= applied;
           if (action.value === 'sender') result.doNotEmailSender ??= applied;
+          break;
+        case EmailRuleActionType.ADD_COMMENT:
+          if (action.value) (result.comments ??= []).push({ text: action.value, rule: applied });
           break;
       }
     }

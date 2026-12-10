@@ -23,7 +23,8 @@ export class AuthorizeWorkspaceChannel {
     const workspace = props.workspaceId
       ? await this.workspaceRepository.findByIdIncludingSuspended(props.workspaceId)
       : props.workspaceSlug
-        ? await this.workspaceRepository.findBySlug(props.workspaceSlug)
+        // An old slug too: a tab opened before a rename keeps its live updates (membership is checked below)
+        ? await this.workspaceRepository.findBySlugOrAlias(props.workspaceSlug)
         : null;
     if (!workspace) return null;
 

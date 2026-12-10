@@ -1,0 +1,34 @@
+import { WorkspaceRole } from './enums/workspace-role.enum';
+
+/** The workspace's staff: who can be assigned, transferred to, follow as the team, or be a department agent. */
+export const STAFF_ROLES: readonly WorkspaceRole[] = [WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT];
+
+/** Most people a picker shows at once; with nothing typed, the first ones by name. */
+export const PEOPLE_LOOKUP_MAX = 20;
+
+/** How many members the workspace has in each role, suspended ones included. */
+export type WorkspaceMemberCounts = Record<WorkspaceRole, number>;
+
+/** A person of the workspace as a response shows them: who, their role, and their photo signed to be shown. */
+export interface WorkspacePersonView {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  /** Null for a viewer who may not see the team's and other customers' addresses (a customer). */
+  email: string | null;
+  role: string;
+  avatarUrl: string | null;
+  /** The organization a contact belongs to, which tells namesakes apart where emails are not shown. */
+  organizationName?: string | null;
+}
+
+/** A person of the workspace as pickers show them. */
+export interface WorkspacePersonEntry {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  role: WorkspaceRole;
+  avatarKey: string | null;
+  organizationName?: string | null;
+}

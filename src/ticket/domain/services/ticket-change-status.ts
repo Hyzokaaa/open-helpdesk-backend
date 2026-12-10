@@ -112,6 +112,8 @@ export class ChangeTicketStatus {
       ticket.resolvedAt = null;
       ticket.resolvedById = null;
       ticket.discardReason = null;
+      // Back to work: whatever a rule resolved now counts like any other ticket
+      ticket.excludedFromMetrics = false;
     }
 
     await this.repository.update(ticket);

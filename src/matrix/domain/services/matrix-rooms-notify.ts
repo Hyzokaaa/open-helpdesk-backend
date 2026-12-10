@@ -12,7 +12,7 @@ import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.en
 import { MatrixRoom } from '../entities/matrix-room';
 import { MatrixBot } from '../entities/matrix-bot';
 import { MatrixNoticeEvent } from '../enums/matrix-notice-event.enum';
-import { MatrixNotice, matrixNoticeContent, matrixThreadNoteContent } from '../matrix-notice-content';
+import { MatrixNotice, matrixNoticeContent, matrixReplyNoteContent } from '../matrix-notice-content';
 import { MatrixFileSource, MatrixNoticeFile, matrixFilesToSend } from '../matrix-notice-files';
 import { matrixText } from '../matrix-notice-texts';
 import { MatrixNoticeThrottle } from '../matrix-notice-throttle';
@@ -22,6 +22,7 @@ import { MatrixRoomRepository } from '../repositories/matrix-room.repository';
 import { ResolveMatrixBot } from './matrix-bot-resolve';
 import { DeliverMatrixNotice } from './matrix-notice-deliver';
 
+import { WorkspaceLinks } from '../../../shared/domain/workspace-links';
 /** How much of a ticket's or reply's text a notice carries, when its room includes text. */
 export const MATRIX_EXCERPT_LENGTH = 300;
 /** A new ticket from an older email (a mailbox read for the first time) is not news to announce. */
@@ -62,7 +63,7 @@ type Change = (MatrixTicketChange | { event: MatrixNoticeEvent.TEAM_COMMENT; aut
 
 /**
  * Tells the workspace's rooms that hear of this kind of change about it, in the workspace's
- * language, threaded under the ticket. Never the ticket's text unless the room asked for it.
+ * language, replying to the ticket's first notice. Never the ticket's text unless the room asked for it.
  */
 export class NotifyMatrixRooms {
   constructor(
@@ -73,7 +74,8 @@ export class NotifyMatrixRooms {
     private readonly departmentRepository: DepartmentRepository,
     private readonly workspaceRepository: WorkspaceRepository,
     private readonly memberRepository: WorkspaceMemberRepository,
-    private readonly frontendUrl: (workspaceId: string) => Promise<string>,
+    /** The workspace's links: short on its own domain, with its slug on the installation's address. */
+    private readonly workspaceLinks: (workspaceId: string, slug: string) => Promise<WorkspaceLinks>,
     private readonly throttle: MatrixNoticeThrottle,
     private readonly deliver: DeliverMatrixNotice,
     private readonly files: MatrixFileSource,
@@ -94,7 +96,7 @@ export class NotifyMatrixRooms {
     if (!bot || !workspace) return 0;
 
     const lang = workspace.defaultLanguage ?? 'en';
-    const url = `${await this.frontendUrl(props.workspaceId)}/dashboard/workspaces/${workspace.slug}/tickets/${ticket.getId()}`;
+    const url = (await this.workspaceLinks(props.workspaceId, workspace.slug)).team(`tickets/${ticket.getId()}`);
     const files = await this.filesOf(props, ticket);
     const txnId = `ohd-${props.event}-${ticket.getId()}-${props.occurrence}`;
     let sent = 0;
@@ -112,7 +114,7 @@ export class NotifyMatrixRooms {
       });
       if (!result.sent) continue;
       sent++;
-      if (room.includeFiles) await this.sendFiles(room, bot, result.threadRootEventId, files, txnId, lang);
+      if (room.includeFiles) await this.sendFiles(room, bot, result.eventId, files, txnId, lang);
     }
     return sent;
   }
@@ -130,18 +132,18 @@ export class NotifyMatrixRooms {
     return [];
   }
 
-  /** The images and documents, one message each in the thread; each counts against the room's limit. */
-  private async sendFiles(room: MatrixRoom, bot: MatrixBot, threadRootEventId: string, files: MatrixNoticeFile[], txnId: string, lang: string): Promise<void> {
+  /** The images and documents, one message each replying to their notice; each counts against the room's limit. */
+  private async sendFiles(room: MatrixRoom, bot: MatrixBot, replyToEventId: string, files: MatrixNoticeFile[], txnId: string, lang: string): Promise<void> {
     const { send, tooLarge } = matrixFilesToSend(files);
     for (const file of tooLarge) {
       if (!this.throttle.take(room.getId())) return;
       const text = matrixText(lang, 'fileFailed', { name: file.name });
-      await this.deliver.execute({ room, bot, content: () => matrixThreadNoteContent(text, threadRootEventId), txnId: `${txnId}-file-${file.id}-failed`, ticketId: null });
+      await this.deliver.execute({ room, bot, content: () => matrixReplyNoteContent(text, replyToEventId), txnId: `${txnId}-file-${file.id}-failed`, ticketId: null });
     }
     for (const file of send) {
       if (!this.throttle.take(room.getId())) return;
       const failedText = matrixText(lang, 'fileFailed', { name: file.name });
-      const result = await this.deliver.sendFile({ room, bot, threadRootEventId, txnId: `${txnId}-file-${file.id}`, file, read: () => this.files.read(file), failedText });
+      const result = await this.deliver.sendFile({ room, bot, replyToEventId, txnId: `${txnId}-file-${file.id}`, file, read: () => this.files.read(file), failedText });
       if (!result.sent && result.lostAccess) return;
     }
   }

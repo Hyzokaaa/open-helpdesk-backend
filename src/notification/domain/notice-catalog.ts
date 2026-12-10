@@ -27,10 +27,10 @@ export function isMandatory(kind: NoticeKind, channel: NoticeChannel): boolean {
 
 /**
  * Whether a person has this kind on for this channel, as far as the kind goes: a mandatory channel
- * always; else what they chose (`chosen` holds their own choices), or the kind's default. Sending
- * also needs the channel itself on; the settings show this alone.
+ * always; else what they chose (`chosen` holds their own choices), or on: every channel is on by
+ * default. Sending also needs the channel itself set up and on; the settings show this alone.
  */
 export function isNoticeChannelOn(kind: NoticeKind, channel: NoticeChannel, chosen: NoticePreference[]): boolean {
   if (isMandatory(kind, channel)) return true;
-  return chosen.find((p) => p.kind === kind.key && p.channel === channel)?.enabled ?? kind.defaults[channel];
+  return chosen.find((p) => p.kind === kind.key && p.channel === channel)?.enabled ?? true;
 }

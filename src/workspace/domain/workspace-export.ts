@@ -157,6 +157,8 @@ export interface WorkspaceExportTicket {
   /** Since 1.41: the SLA clock stopped while the ticket waits, and how long it was stopped before. */
   slaPausedAt?: string | null;
   slaPausedSeconds?: number;
+  /** Since 1.43: an email rule resolved it on arrival and it is left out of the reports. Absent: it counts. */
+  excludedFromMetrics?: boolean;
   /**
    * Since 1.41: which emails its customer side does not get (CustomerNotices). Absent in older
    * files: nothing muted, unless `emailsDisabled` (a rule stopped them all) says otherwise.
@@ -168,6 +170,8 @@ export interface WorkspaceExportTicket {
   receivedAddress?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+  /** When a person last acted on it. Since 1.43; an older file takes its creation. */
+  lastActivityAt?: string | null;
 }
 
 /** A status of the workspace's tickets. Since 1.41. */
@@ -194,8 +198,10 @@ export interface WorkspaceExportComment {
   originId?: string;
   content: string;
   ticketId: string;
-  /** Null if the author no longer exists; such a comment cannot be imported. */
+  /** Null if the author no longer exists (such a comment cannot be imported), or for an automatic message. */
   authorEmail: string | null;
+  /** The email rule that wrote an automatic message, which has no author. Since 1.43. */
+  automatedBy?: { ruleId: string; ruleName: string } | null;
   mentionedUserIds: string[];
   createdAt: string;
 }
@@ -394,7 +400,7 @@ export interface WorkspaceExportEmailRule {
   conditions: { allOf: { anyOf: { field: string; operator: string; values: string[] }[] }[] }[] | { field: string; operator: string; value: string }[];
   /** Since 1.41: when the rule matches, the rules below it do not run. Older files: true. */
   stopProcessing?: boolean;
-  actions: { type: string; value?: string }[];
+  actions: { type: string; value?: string; countInMetrics?: boolean; notifyTeam?: boolean }[];
   /** Origin ids of the mailboxes the rule is limited to; empty means every mailbox. */
   mailboxOriginIds: string[];
 }

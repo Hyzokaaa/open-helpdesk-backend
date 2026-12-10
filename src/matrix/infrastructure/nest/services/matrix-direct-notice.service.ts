@@ -86,7 +86,7 @@ export class MatrixDirectNoticeService implements OnModuleInit, OnModuleDestroy 
       this.userRepository,
       this.auditLogRepository,
       new OpenMatrixDirectRoom(this.idGenerator, this.client, this.cipher, this.directRoomRepository),
-      (workspaceId) => (workspaceId ? this.frontendResolver.resolve(workspaceId) : Promise.resolve(this.frontendResolver.installation())),
+      (workspaceId, path) => this.frontendResolver.pageUrl(workspaceId, path),
       this.throttle,
     ).execute(event)));
   }
@@ -121,7 +121,7 @@ export class MatrixDirectNoticeService implements OnModuleInit, OnModuleDestroy 
       this.memberRepository,
       this.auditLogRepository,
       new OpenMatrixDirectRoom(this.idGenerator, this.client, this.cipher, this.directRoomRepository),
-      (workspaceId) => this.frontendResolver.resolve(workspaceId),
+      (workspaceId, slug) => this.frontendResolver.links(workspaceId, slug),
       this.throttle,
     ).execute(event));
   }

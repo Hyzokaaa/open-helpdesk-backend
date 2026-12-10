@@ -15,6 +15,8 @@ interface Props {
   ticketId: string;
   workspaceId: string;
   workspaceSlug: string;
+  /** The comment's author, when among the users: told as their "my own actions" switches allow, never of a mention. */
+  actorId?: string;
 }
 
 export interface CommentDispatched {
@@ -39,7 +41,7 @@ export class DispatchCommentNotifications {
     const mentionedIds = new Set(props.mentionedUserIds);
     const mentionedTeam: User[] = [];
     for (const user of props.users) {
-      if (mentionedIds.has(user.getId()) && (await this.isTeam(props.workspaceId, user))) mentionedTeam.push(user);
+      if (user.getId() !== props.actorId && mentionedIds.has(user.getId()) && (await this.isTeam(props.workspaceId, user))) mentionedTeam.push(user);
     }
 
     const mention = await this.dispatch.execute({
@@ -63,6 +65,7 @@ export class DispatchCommentNotifications {
       workspaceId: props.workspaceId,
       inAppPrefKey: 'inAppCommentCreated',
       emailPrefKey: 'emailCommentCreated',
+      actorId: props.actorId,
       // For the customer side it is the team's reply
       customerNotice: TicketCustomerNotice.REPLY,
       matrix: { prefKey: 'matrixCommentCreated', notice: { kind: 'comment', actorName: props.authorName } },

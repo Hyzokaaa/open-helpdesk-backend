@@ -59,8 +59,8 @@ export class TicketAssignedHandler {
   async handle(event: TicketAssignedEvent): Promise<void> {
     if (!(await this.isLive(event.workspaceId))) return;
     const template = new TicketAssignedTemplate();
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
-    const ticketUrl = `${frontendUrl}/dashboard/workspaces/${event.workspaceSlug}/tickets/${event.ticketId}`;
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
+    const ticketUrl = links.team(`tickets/${event.ticketId}`);
     const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events);
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
@@ -72,8 +72,8 @@ export class TicketAssignedHandler {
     const ticketEmail = new SendTicketEmail(this.emailService, this.mailboxRepository, this.emailSenderRepository, this.saveSentCopy());
     const sender = await ticketEmail.resolve(event.workspaceId, ticket?.mailboxId, ticket?.receivedAddress);
 
-    // Unassigned — notify previous assignee, unless they let go of the ticket themselves
-    if (event.previousAssigneeId && event.previousAssigneeId !== event.newAssigneeId && event.previousAssigneeId !== event.assignedById) {
+    // Unassigned — notify previous assignee; when they let go of it themselves, as their "my own actions" switches allow
+    if (event.previousAssigneeId && event.previousAssigneeId !== event.newAssigneeId) {
       const prevUsers = await this.userRepository.findByIds([event.previousAssigneeId]);
       if (prevUsers.length > 0) {
         const { emailRecipients } = await dispatch.execute({
@@ -85,6 +85,7 @@ export class TicketAssignedHandler {
           workspaceId: event.workspaceId,
           inAppPrefKey: 'inAppTicketAssigned',
           emailPrefKey: 'emailTicketAssigned',
+          actorId: event.assignedById ?? undefined,
           matrix: { prefKey: 'matrixTicketAssigned', notice: { kind: 'unassigned' } },
         });
 
@@ -106,8 +107,8 @@ export class TicketAssignedHandler {
       }
     }
 
-    // Assigned — notify new assignee, unless they assigned it to themselves (a pickup, for one)
-    if (event.newAssigneeId && event.newAssigneeId !== event.assignedById) {
+    // Assigned — notify new assignee; when they took it themselves (a pickup), as their "my own actions" switches allow
+    if (event.newAssigneeId) {
       const newUsers = await this.userRepository.findByIds([event.newAssigneeId]);
       if (newUsers.length > 0) {
         const { emailRecipients } = await dispatch.execute({
@@ -119,6 +120,7 @@ export class TicketAssignedHandler {
           workspaceId: event.workspaceId,
           inAppPrefKey: 'inAppTicketAssigned',
           emailPrefKey: 'emailTicketAssigned',
+          actorId: event.assignedById ?? undefined,
           matrix: { prefKey: 'matrixTicketAssigned', notice: { kind: 'assigned' } },
         });
 

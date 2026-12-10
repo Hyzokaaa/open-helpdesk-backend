@@ -6,6 +6,7 @@ import { CreateDepartment } from '../../../src/department/domain/services/depart
 import { CreateDepartmentCommand } from '../../../src/department/application/commands/create-department.command';
 import { SetDepartmentMembersCommand } from '../../../src/department/application/commands/set-department-members.command';
 import { ListDepartmentsQuery } from '../../../src/department/application/queries/list-departments.query';
+import { SummarizeUsersWithPhoto } from '../../../src/user/domain/services/user-summarize-with-photo';
 import { WorkspaceMember } from '../../../src/workspace/domain/entities/workspace-member';
 import { WorkspaceRole } from '../../../src/workspace/domain/enums/workspace-role.enum';
 import { EnsureWorkspacePermission } from '../../../src/workspace/domain/services/workspace-ensure-permission';
@@ -95,11 +96,41 @@ describe('Department agents', () => {
 
   it('the list says who is in each department and whether the caller is', async () => {
     await deptMembers.create(new DepartmentMember({ id: 'x1', departmentId: 'd1', userId: 'agent' }));
-    const users = { findById: async (id: string) => ({ firstName: id.toUpperCase(), lastName: 'X' }) };
-    const query = new ListDepartmentsQuery(departments, deptMembers, new EnsureWorkspacePermission(wsMembers), users as never);
+    const query = new ListDepartmentsQuery(departments, deptMembers, new EnsureWorkspacePermission(wsMembers), agentReaders());
     const [asAgent] = await query.execute({ workspaceId: WS, userId: 'agent', isSystemAdmin: false });
-    expect(asAgent).toMatchObject({ memberCount: 1, isMember: true, members: [{ userId: 'agent', firstName: 'AGENT', lastName: 'X' }] });
+    expect(asAgent).toMatchObject({
+      memberCount: 1, isMember: true,
+      members: [{ userId: 'agent', firstName: 'AGENT', lastName: 'X', avatarUrl: 'signed:photo-agent', role: WorkspaceRole.AGENT }],
+    });
     const [asAdmin] = await query.execute({ workspaceId: WS, userId: 'admin', isSystemAdmin: false });
     expect(asAdmin.isMember).toBe(false);
   });
+
+  it('names each agent once with their role now, and says who left the workspace', async () => {
+    departments.departments.push(new Department({ id: 'd2', name: 'Sales', description: null, workspaceId: WS }));
+    await deptMembers.create(new DepartmentMember({ id: 'x1', departmentId: 'd1', userId: 'agent' }));
+    await deptMembers.create(new DepartmentMember({ id: 'x2', departmentId: 'd2', userId: 'agent' }));
+    await deptMembers.create(new DepartmentMember({ id: 'x3', departmentId: 'd2', userId: 'gone' }));
+    const readers = agentReaders();
+    const list = await new ListDepartmentsQuery(departments, deptMembers, new EnsureWorkspacePermission(wsMembers), readers)
+      .execute({ workspaceId: WS, userId: 'admin', isSystemAdmin: false });
+    expect(readers.lookups).toEqual([['agent', 'gone']]);
+    expect(list.find((d) => d.id === 'd2')!.members).toEqual([
+      expect.objectContaining({ userId: 'agent', role: WorkspaceRole.AGENT }),
+      expect.objectContaining({ userId: 'gone', role: null }),
+    ]);
+  });
+
+  /** Names from the user ids, a photo for each, and the lookups made. */
+  const agentReaders = () => {
+    const lookups: string[][] = [];
+    const users = {
+      findByIds: async (ids: string[]) => {
+        lookups.push(ids);
+        return ids.map((id) => ({ getId: () => id, firstName: id.toUpperCase(), lastName: 'X', avatarKey: `photo-${id}` }));
+      },
+    };
+    const storage = { getPresignedUrl: async (key: string) => `signed:${key}` };
+    return { summarize: new SummarizeUsersWithPhoto(users as never, storage as never), workspaceMembers: wsMembers, lookups };
+  };
 });

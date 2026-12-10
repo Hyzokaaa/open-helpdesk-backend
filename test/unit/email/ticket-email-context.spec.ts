@@ -1,4 +1,5 @@
 import { ResolveTicketEmailLink } from '../../../src/email/domain/ticket-email-link';
+import { WorkspaceLinks } from '../../../src/shared/domain/workspace-links';
 import { EnsureTicketPortalAccess } from '../../../src/ticket/domain/services/ticket-portal-access-ensure';
 import { MockTicketPortalAccessRepository } from '../../mocks/mock-ticket-portal-access.repository';
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
@@ -9,7 +10,7 @@ import { MailboxType } from '../../../src/mailbox/domain/enums/mailbox-type.enum
 describe('ResolveTicketEmailLink', () => {
   let accesses: MockTicketPortalAccessRepository;
   let resolve: ResolveTicketEmailLink;
-  const base = { frontendUrl: 'https://help.x.com', workspaceSlug: 'acme', ticketId: 'T1', isSystemAdmin: false, portalEnabled: true, autoCreated: false };
+  const base = { links: new WorkspaceLinks('https://help.x.com', 'acme', false), ticketId: 'T1', isSystemAdmin: false, portalEnabled: true, autoCreated: false };
 
   beforeEach(() => {
     accesses = new MockTicketPortalAccessRepository();
@@ -36,6 +37,12 @@ describe('ResolveTicketEmailLink', () => {
     expect(await resolve.execute({ ...base, userId: 'gone', role: null })).toBe(dashboard);
     expect(await resolve.execute({ ...base, userId: null, role: WorkspaceRole.USER })).toBe(dashboard);
     expect(accesses.all()).toEqual([]);
+  });
+
+  it("on the workspace's own domain, gives the team its page without the slug and the customer the same private link", async () => {
+    const own = { ...base, links: new WorkspaceLinks('https://helpdesk.acme.com', 'acme', true) };
+    expect(await resolve.execute({ ...own, userId: 'agent', role: WorkspaceRole.AGENT })).toBe('https://helpdesk.acme.com/tickets/T1');
+    expect(await resolve.execute({ ...own, userId: 'reporter', role: WorkspaceRole.USER })).toMatch(/^https:\/\/helpdesk\.acme\.com\/portal\/tickets\/[0-9a-f-]{36}$/);
   });
 
   describe('with the portal closed', () => {

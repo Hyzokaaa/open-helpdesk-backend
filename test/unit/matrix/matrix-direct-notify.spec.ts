@@ -19,6 +19,7 @@ import { MockTicketRepository } from '../../mocks/mock-ticket.repository';
 import { MockUserRepository } from '../../mocks/mock-user.repository';
 import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
 import { MockWorkspaceMemberRepository } from '../../mocks/mock-workspace-member.repository';
+import { WorkspaceLinks } from '../../../src/shared/domain/workspace-links';
 import {
   FakeMatrixClient,
   FakeSecretCipher,
@@ -100,7 +101,7 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
     notify = new NotifyMatrixDirect(
       new FakeIdGenerator(), client, cipher, bots, identities, directRooms, threads, tickets, users, workspaces, members, audit,
       new OpenMatrixDirectRoom(new FakeIdGenerator(), client, cipher, directRooms),
-      async () => 'https://help.acme.test', throttle, async () => undefined,
+      async (_id: string, slug: string) => new WorkspaceLinks('https://help.acme.test', slug, false), throttle, async () => undefined,
     );
   });
 
@@ -140,12 +141,12 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
     expect((await notify.execute(event())).sent).toBe(0);
   });
 
-  it('keeps one chat and threads a ticket\'s notices under its first one', async () => {
+  it('keeps one chat and sends a ticket\'s later notices as replies to its first one', async () => {
     await notify.execute(event());
     await notify.execute(event({ kind: 'comment', actorName: 'Bob Test' }));
 
     expect(client.directRooms).toHaveLength(1);
-    expect(client.sent[1].content['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-1' });
+    expect(client.sent[1].content['m.relates_to']).toEqual({ 'm.in_reply_to': { event_id: '$event-1' } });
     expect(bodies()[1]).toMatch(/^💬 Bob Test wrote on TK-000007/);
   });
 

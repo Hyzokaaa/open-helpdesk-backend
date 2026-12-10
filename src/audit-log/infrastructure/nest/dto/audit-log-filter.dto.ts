@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { ArrayMaxSize, IsEnum, IsOptional, IsString } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { PaginationDto } from '../../../../shared/nest/dto/pagination.dto';
 import { AuditAction } from '../../../domain/enums/audit-action.enum';
@@ -36,6 +36,7 @@ export class AuditLogFilterDto extends PaginationDto {
 
   @IsOptional()
   @Transform(({ value }) => typeof value === 'string' ? value.split(',') : value)
+  @ArrayMaxSize(100)
   userIds?: string[];
 
   @IsString()

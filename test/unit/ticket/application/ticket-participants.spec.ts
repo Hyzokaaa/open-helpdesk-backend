@@ -9,6 +9,8 @@ import { RevokeTicketPortalAccess } from '../../../../src/ticket/domain/services
 import { TicketPortalAccess } from '../../../../src/ticket/domain/entities/ticket-portal-access';
 import { ListTicketParticipantsQuery } from '../../../../src/ticket/application/queries/list-ticket-participants.query';
 import { TicketWorld, WS_A, WS_B, makeTicket } from './ticket-security-fixtures';
+import { DescribeWorkspacePeople } from '../../../../src/workspace/domain/services/workspace-people-describe';
+import { FakeS3Storage } from '../../../mocks/fake-s3-storage';
 
 describe('Ticket followers', () => {
   let w: TicketWorld;
@@ -45,13 +47,25 @@ describe('Ticket followers', () => {
         .rejects.toThrow(EntityNotFoundError);
     });
 
-    it('the reporter still sees the followers of their own ticket, names resolved in one lookup', async () => {
+    it('the reporter still sees the followers of their own ticket, names resolved in one lookup, without their email', async () => {
       const findByIds = jest.spyOn(w.users, 'findByIds');
       const findById = jest.spyOn(w.users, 'findById');
       const result = await list().execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'reporter-a', isSystemAdmin: false });
-      expect(result).toEqual([{ id: 'p-1', userId: 'agent-a', firstName: 'agent-a', lastName: 'Test', email: 'agent-a@example.com', role: 'follower' }]);
+      expect(result).toEqual([{ id: 'p-1', userId: 'agent-a', firstName: 'agent-a', lastName: 'Test', email: null, role: 'follower' }]);
       expect(findByIds).toHaveBeenCalledTimes(1);
       expect(findById).not.toHaveBeenCalled();
+    });
+
+    it('the team sees the followers with their email', async () => {
+      const result = await list().execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'admin-a', isSystemAdmin: false });
+      expect(result.map((p) => p.email)).toEqual(['agent-a@example.com']);
+    });
+
+    it('with the photos wired, each follower comes with their workspace role and photo', async () => {
+      w.members.setPerson('agent-a', { firstName: 'agent-a', lastName: 'Test', email: 'agent-a@example.com', avatarKey: 'users/a.png' });
+      const result = await new ListTicketParticipantsQuery(w.participants, w.users, w.ensureTicketAccess(), new DescribeWorkspacePeople(w.members, new FakeS3Storage()))
+        .execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'reporter-a', isSystemAdmin: false });
+      expect(result).toEqual([{ id: 'p-1', userId: 'agent-a', firstName: 'agent-a', lastName: 'Test', email: null, role: 'follower', workspaceRole: 'agent', avatarUrl: 'https://fake-s3.com/users/a.png' }]);
     });
   });
 

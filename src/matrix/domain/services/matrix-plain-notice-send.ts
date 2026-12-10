@@ -66,7 +66,7 @@ export class SendMatrixPlainNotice {
     return this.deliver.execute({
       room,
       bot,
-      content: () => ({ msgtype: 'm.notice', body: `ℹ️ ${text}`, format: 'org.matrix.custom.html', formatted_body: `ℹ️ ${escapeHtml(text)}` }),
+      content: () => ({ msgtype: 'm.text', body: `ℹ️ ${text}`, format: 'org.matrix.custom.html', formatted_body: `ℹ️ ${escapeHtml(text)}` }),
       txnId,
       ticketId: null,
     });

@@ -77,6 +77,8 @@ import { PaginationDto } from '../../../../shared/nest/dto/pagination.dto';
 import { FILTER_NONE } from '../../../../ticket/infrastructure/nest/dto/ticket-filter.dto';
 import { ApiTicketFilterDto } from '../dto/api-ticket-filter.dto';
 import { ApiOrganizationFilterDto } from '../dto/api-organization-filter.dto';
+import { ApiMemberFilterDto } from '../dto/api-member-filter.dto';
+import { ListWorkspaceMembersPageQuery } from '../../../../workspace/application/queries/list-workspace-members-page.query';
 import { CreateApiTicketRequest } from '../dto/create-api-ticket.request';
 import { UpdateApiTicketRequest } from '../dto/update-api-ticket.request';
 import { CreateApiCommentRequest } from '../dto/create-api-comment.request';
@@ -88,6 +90,7 @@ import {
   ApiCreatedTicket,
   ApiExchangedToken,
   ApiMember,
+  ApiMemberPage,
   ApiOrganization,
   ApiOrganizationPage,
   ApiTicketDetail,
@@ -192,7 +195,7 @@ export class ApiController {
   @ApiQuery({
     name: 'sortBy',
     required: false,
-    enum: ['createdAt', 'ticketNumber', 'name', 'priority', 'status', 'categoryId', 'departmentId', 'organizationId'],
+    enum: ['createdAt', 'lastActivityAt', 'ticketNumber', 'name', 'priority', 'status', 'categoryId', 'departmentId', 'organizationId'],
     description: 'Sort field. Unknown values fall back to `createdAt`.',
   })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['ASC', 'DESC'], description: 'Default `DESC`.' })
@@ -642,29 +645,32 @@ export class ApiController {
 
   @Get('members')
   @ApiTags('Members')
-  @ApiScopedOperation({ scope: ApiKeyScope.MEMBERS_READ, summary: 'List workspace members', description: "Every member of the key's workspace, not paginated." })
-  @ApiOkResponse({ type: [ApiMember] })
+  @ApiScopedOperation({
+    scope: ApiKeyScope.MEMBERS_READ,
+    summary: 'List workspace members',
+    description: "Paginated members of the key's workspace, staff and contacts, by name.",
+    validates: true,
+  })
+  @ApiOkResponse({ type: ApiMemberPage })
+  @PAGE_QUERY
+  @LIMIT_QUERY
+  @ApiQuery({ name: 'search', required: false, description: 'Text the name or email contains, in any case.', example: 'jane' })
+  @ApiQuery({ name: 'role', required: false, enum: WorkspaceRole, enumName: 'WorkspaceRole', description: 'Only members with this role.' })
   async listMembers(
+    @Query() filters: ApiMemberFilterDto,
     @CurrentUser() user: AuthUser,
   ) {
     this.requireScope(user, ApiKeyScope.MEMBERS_READ);
     const workspaceId = this.resolveWorkspaceId(user);
-    const members = await this.memberRepository.findByWorkspaceId(workspaceId);
-    const result = [];
-    for (const member of members) {
-      const u = await this.userRepository.findById(member.userId);
-      if (u) {
-        result.push({
-          id: member.getId(),
-          userId: member.userId,
-          email: u.email,
-          firstName: u.firstName,
-          lastName: u.lastName,
-          role: member.role,
-        });
-      }
-    }
-    return result;
+    return new ListWorkspaceMembersPageQuery(this.memberRepository, new EnsureWorkspacePermission(this.memberRepository)).execute({
+      workspaceId,
+      userId: user.userId,
+      isSystemAdmin: user.isSystemAdmin,
+      search: filters.search,
+      role: filters.role,
+      page: filters.page,
+      limit: filters.limit,
+    });
   }
 
   // --- Organizations ---

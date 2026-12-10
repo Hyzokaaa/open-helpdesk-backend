@@ -3,12 +3,13 @@ import { CurrentUser } from '../../../../shared/nest/decorators/current-user.dec
 import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
 import { EntityNotFoundError } from '../../../../shared/domain/errors';
 import { ListAuditLogQuery } from '../../../application/queries/list-audit-log.query';
+import { LookupAuditActorsQuery } from '../../../application/queries/lookup-audit-actors.query';
+import { PeopleLookupRequestDto } from '../../../../workspace/infrastructure/nest/dto/people-lookup.request';
 import { EnsureWorkspacePermission } from '../../../../workspace/domain/services/workspace-ensure-permission';
 import { TypeOrmAuditLogRepository } from '../../typeorm/repositories/typeorm-audit-log.repository';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { AuditLogFilterDto } from '../dto/audit-log-filter.dto';
-import { TypeOrmUserRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
 
 @Controller('workspaces/:slug/audit-log')
 export class AuditLogController {
@@ -16,7 +17,6 @@ export class AuditLogController {
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
-    @Inject() private readonly userRepository: TypeOrmUserRepository,
   ) {}
 
   @Get()
@@ -27,8 +27,8 @@ export class AuditLogController {
   ) {
     const workspace = await this.resolveWorkspace(slug);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    const query = new ListAuditLogQuery(this.auditLogRepository, ensurePermission);
-    const result = await query.execute({
+    const query = new ListAuditLogQuery(this.auditLogRepository, ensurePermission, this.auditLogRepository);
+    return query.execute({
       workspaceId: workspace.getId(),
       userId: user.userId,
       isSystemAdmin: user.isSystemAdmin,
@@ -48,15 +48,23 @@ export class AuditLogController {
       page: filters.page,
       limit: filters.limit,
     });
+  }
 
-    // Who acted, also when they are no longer a member and the client cannot name them
-    const userIds = [...new Set(result.items.map((i) => i.userId).filter(Boolean))] as string[];
-    const users = userIds.length > 0 ? await this.userRepository.findByIds(userIds) : [];
-    const names = new Map(users.map((u) => [u.getId(), `${u.firstName} ${u.lastName}`.trim() || u.email]));
-    return {
-      ...result,
-      items: result.items.map((item) => ({ ...item, userName: item.userId ? names.get(item.userId) ?? null : null })),
-    };
+  /** Who acted in the workspace matching what was typed, also those who left: for the person filter. */
+  @Get('actors')
+  async actors(
+    @Param('slug') slug: string,
+    @Query() query: PeopleLookupRequestDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.resolveWorkspace(slug);
+    return new LookupAuditActorsQuery(this.auditLogRepository, new EnsureWorkspacePermission(this.memberRepository)).execute({
+      workspaceId: workspace.getId(),
+      userId: user.userId,
+      isSystemAdmin: user.isSystemAdmin,
+      search: query.q ?? '',
+      limit: query.limit,
+    });
   }
 
   private async resolveWorkspace(slug: string) {

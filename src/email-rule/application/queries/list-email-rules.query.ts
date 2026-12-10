@@ -1,6 +1,9 @@
 import { Query } from '../../../shared/domain/query';
 import { EmailRuleRepository } from '../../domain/repositories/email-rule.repository';
 import { RuleConditionSet, RuleAction } from '../../domain/entities/email-rule';
+import { actionPeople } from '../../domain/email-rule-actions';
+import { DescribeWorkspacePeople } from '../../../workspace/domain/services/workspace-people-describe';
+import { WorkspacePersonView } from '../../../workspace/domain/workspace-people';
 
 interface Props {
   workspaceId: string;
@@ -17,12 +20,22 @@ export interface EmailRuleListItem {
   actions: RuleAction[];
 }
 
-export class ListEmailRulesQuery implements Query<Props, EmailRuleListItem[]> {
-  constructor(private readonly repository: EmailRuleRepository) {}
+export interface EmailRuleList {
+  rules: EmailRuleListItem[];
+  /** The people the rules' actions point at, by id; who left the workspace is not here. */
+  people: Record<string, WorkspacePersonView>;
+}
 
-  async execute(props: Props): Promise<EmailRuleListItem[]> {
-    const rules = await this.repository.findByWorkspaceId(props.workspaceId);
-    return rules.map((r) => ({
+export class ListEmailRulesQuery implements Query<Props, EmailRuleList> {
+  constructor(
+    private readonly repository: EmailRuleRepository,
+    private readonly describePeople: DescribeWorkspacePeople,
+  ) {}
+
+  async execute(props: Props): Promise<EmailRuleList> {
+    const found = await this.repository.findByWorkspaceId(props.workspaceId);
+    const people = await this.describePeople.execute(props.workspaceId, found.flatMap((r) => actionPeople(r.actions)));
+    const rules = found.map((r) => ({
       id: r.getId(),
       name: r.name,
       position: r.position,
@@ -32,5 +45,6 @@ export class ListEmailRulesQuery implements Query<Props, EmailRuleListItem[]> {
       conditions: r.conditions,
       actions: r.actions,
     }));
+    return { rules, people };
   }
 }

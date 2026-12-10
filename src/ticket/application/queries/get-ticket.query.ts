@@ -10,6 +10,8 @@ import { AuditActivityRepository } from '../../../audit-log/domain/repositories/
 import { CommentRepository } from '../../../comment/domain/repositories/comment.repository';
 import { TicketReopen } from '../../domain/ticket-reopen';
 import { CustomerNotices, customerNoticesForViewer } from '../../domain/customer-notices';
+import { DescribeWorkspacePeople } from '../../../workspace/domain/services/workspace-people-describe';
+import { WorkspacePersonView } from '../../../workspace/domain/workspace-people';
 
 /** A comment by whoever resolved it this close to resolving counts as its closing comment. */
 const CLOSING_COMMENT_BEFORE_MS = 10 * 60 * 1000;
@@ -69,6 +71,11 @@ export interface TicketDetailResponse {
   firstResolvedAt: Date | null;
   reopenCount: number;
   /** The last reopen, with the people by name; the note is left out for the requester. */
+  /**
+   * The ticket's people who are still in the workspace, by id, with role and photo (for their card);
+   * their email only for the team. Who left keeps the name above.
+   */
+  people?: Record<string, WorkspacePersonView>;
   lastReopen: (TicketReopen & { by?: UserSummary | null; previousResolvedBy?: UserSummary | null }) | null;
   /** While resolved: whether whoever resolved it left a comment then. Absent when unknown. */
   resolvedWithComment?: boolean;
@@ -92,6 +99,7 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
     private readonly emailQuotes?: EmailQuoteRepository,
     private readonly comments?: CommentRepository,
     private readonly optOuts?: EmailOptOuts,
+    private readonly describePeople?: DescribeWorkspacePeople,
   ) {}
 
   async execute(props: Props): Promise<TicketDetailResponse> {
@@ -102,12 +110,14 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       throw new EntityNotFoundError('Ticket not found');
     }
 
-    const people = this.summarizeUsers
-      ? await this.summarizeUsers.execute([
-        ticket.reporterId, ticket.assigneeId, ticket.registeredById, ticket.resolvedById,
-        ticket.lastReopen?.byId ?? null, ticket.lastReopen?.previousResolvedById ?? null,
-      ])
-      : null;
+    const named = [
+      ticket.reporterId, ticket.assigneeId, ticket.registeredById, ticket.resolvedById,
+      ticket.lastReopen?.byId ?? null, ticket.lastReopen?.previousResolvedById ?? null,
+    ];
+    const people = this.summarizeUsers ? await this.summarizeUsers.execute(named) : null;
+    const cards = this.describePeople
+      ? await this.describePeople.execute(ticket.workspaceId, named, { withEmail: isTeam })
+      : undefined;
     const person = (id: string | null) => (id ? people?.get(id) ?? null : null);
 
     // Its creation counts too, so a ticket always has one, also once retention removed its entries
@@ -187,6 +197,7 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       customerNotices: customerNoticesForViewer(ticket.customerNotices, isTeam),
       ...(lastActivityAt !== undefined && { lastActivityAt }),
       ...(descriptionQuote && { descriptionQuotedLines: descriptionQuote.lineCount }),
+      ...(cards && { people: cards }),
       ...(people && {
         reporter: person(ticket.reporterId),
         assignee: person(ticket.assigneeId),

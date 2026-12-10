@@ -63,9 +63,22 @@ describe('New email rule actions: what is saved', () => {
     expect(() => cleanActions([{ type: Act.DO_NOT_EMAIL, value: 'everyone' }])).toThrow(DomainValidationError);
   });
 
+  it('keeps "counts in the reports" on a status action only when it is asked for', () => {
+    expect(cleanActions([{ type: Act.SET_STATUS, value: 's1', countInMetrics: true }])).toEqual([{ type: Act.SET_STATUS, value: 's1', countInMetrics: true }]);
+    expect(cleanActions([{ type: Act.SET_STATUS, value: 's1', notifyTeam: true }])).toEqual([{ type: Act.SET_STATUS, value: 's1', notifyTeam: true }]);
+    expect(cleanActions([{ type: Act.SET_STATUS, value: 's1', countInMetrics: 'yes' }])).toEqual([{ type: Act.SET_STATUS, value: 's1' }]);
+    expect(cleanActions([{ type: Act.SET_PRIORITY, value: 'low', countInMetrics: true }])).toEqual([{ type: Act.SET_PRIORITY, value: 'low' }]);
+  });
+
   it('keeps the field of a custom field action and needs it', () => {
     expect(cleanActions([{ type: Act.SET_CUSTOM_FIELD, fieldId: ' f1 ', value: ' 3 ' }])).toEqual([{ type: Act.SET_CUSTOM_FIELD, fieldId: 'f1', value: '3' }]);
     expect(() => cleanActions([{ type: Act.SET_CUSTOM_FIELD, value: '3' }])).toThrow(DomainValidationError);
+  });
+
+  it('needs the text of a comment action, within its limit', () => {
+    expect(cleanActions([{ type: Act.ADD_COMMENT, value: '  No action required.  ' }])).toEqual([{ type: Act.ADD_COMMENT, value: 'No action required.' }]);
+    expect(() => cleanActions([{ type: Act.ADD_COMMENT, value: '   ' }])).toThrow(DomainValidationError);
+    expect(() => cleanActions([{ type: Act.ADD_COMMENT, value: 'x'.repeat(5001) }])).toThrow(DomainValidationError);
   });
 
   it('needs somebody to notify, and reads the targets back', () => {
@@ -108,6 +121,27 @@ describe('New email rule actions: running every matching rule', () => {
     expect(result.notify).toEqual({ userIds: ['u1', 'u2'], departmentIds: ['d1'], rules: [{ id: 'First', name: 'First' }, { id: 'Second', name: 'Second' }] });
   });
 
+  it('says whether a ticket it resolves still counts in the reports', async () => {
+    const quiet = await evaluate(rule('3CX', [{ type: Act.SET_STATUS, value: 's-done' }]));
+    expect(quiet.statusId).toBe('s-done');
+    expect(quiet.statusCountsInMetrics).toBe(false);
+    const counted = await evaluate(rule('3CX', [{ type: Act.SET_STATUS, value: 's-done', countInMetrics: true }]));
+    expect(counted.statusCountsInMetrics).toBe(true);
+    expect(quiet.statusNotifiesTeam).toBe(false);
+    expect((await evaluate(rule('3CX', [{ type: Act.SET_STATUS, value: 's-done', notifyTeam: true }]))).statusNotifiesTeam).toBe(true);
+  });
+
+  it('collects the automatic messages of every matching rule, in order', async () => {
+    const result = await evaluate(
+      rule('3CX', [{ type: Act.ADD_COMMENT, value: 'No action required.' }]),
+      rule('Backups', [{ type: Act.ADD_COMMENT, value: 'Backup noted.' }]),
+    );
+    expect(result.comments).toEqual([
+      { text: 'No action required.', rule: { id: '3CX', name: '3CX' } },
+      { text: 'Backup noted.', rule: { id: 'Backups', name: 'Backups' } },
+    ]);
+  });
+
   it('stops the ticket emails with either scope, and the sender only with "sender"', async () => {
     const ticketOnly = await evaluate(rule('Abuse', [{ type: Act.DO_NOT_EMAIL, value: 'ticket' }]));
     expect(ticketOnly.doNotEmail).toEqual({ id: 'Abuse', name: 'Abuse' });
@@ -144,13 +178,24 @@ describe('A ticket born from rules: status and assignee fit like an assignment',
     expect(ticket.slaPausedAt).toBeInstanceOf(Date);
   });
 
-  it('is discarded with the rule as the reason, and never born resolved', async () => {
+  it('is discarded with the rule as the reason', async () => {
     const discarded = await create({ statusId: await statusId(TicketStatus.DISCARDED), discardReason: TicketDiscardReason.EMAIL_RULE });
     expect(discarded.ticket.status).toBe(TicketStatus.DISCARDED);
     expect(discarded.ticket.discardReason).toBe(TicketDiscardReason.EMAIL_RULE);
-    const resolved = await create({ statusId: await statusId(TicketStatus.RESOLVED) });
-    expect(resolved.ticket.status).toBe(TicketStatus.OPEN);
-    expect(resolved.ticket.resolvedAt).toBeNull();
+    expect(discarded.ticket.excludedFromMetrics).toBe(false);
+  });
+
+  it('is born resolved by nobody and left out of the reports, unless the rule says it counts', async () => {
+    const quiet = await create({ statusId: await statusId(TicketStatus.RESOLVED) });
+    expect(quiet.ticket.status).toBe(TicketStatus.RESOLVED);
+    expect(quiet.ticket.resolvedAt).toBeInstanceOf(Date);
+    expect(quiet.ticket.resolvedById).toBeNull();
+    expect(quiet.ticket.excludedFromMetrics).toBe(true);
+    const counted = await create({ statusId: await statusId(TicketStatus.RESOLVED), statusCountsInMetrics: true });
+    expect(counted.ticket.status).toBe(TicketStatus.RESOLVED);
+    expect(counted.ticket.excludedFromMetrics).toBe(false);
+    // Any other ticket counts
+    expect((await create({})).ticket.excludedFromMetrics).toBe(false);
   });
 
   it('carries what its customer side does not get, and nothing muted by default', async () => {

@@ -6,6 +6,9 @@ import { MailboxRepository } from '../../../mailbox/domain/repositories/mailbox.
 import { EnsureWorkspacePermission } from '../../domain/services/workspace-ensure-permission';
 import { AccountRepository } from '../../../account/domain/repositories/account.repository';
 import { WorkspaceTicketReferenceRepository } from '../../domain/repositories/workspace-ticket-reference.repository';
+import { WorkspaceMemberRepository } from '../../domain/repositories/workspace-member.repository';
+import { WorkspaceMemberCounts } from '../../domain/workspace-people';
+import { hasPermission, PERMISSIONS } from '../../domain/permissions';
 
 interface Props {
   slug: string;
@@ -48,6 +51,8 @@ export interface WorkspaceResponse {
   /** Whether the caller owns it: only the owner (or a system admin) can delete it. */
   isOwner: boolean;
   ticketReference: { style: string; prefix: string };
+  /** Members in each role, for whoever may see the members; null for the rest. */
+  memberCounts: WorkspaceMemberCounts | null;
 }
 
 export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
@@ -57,6 +62,7 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
     private readonly mailboxRepository?: MailboxRepository,
     private readonly accountRepository?: AccountRepository,
     private readonly ticketReferenceRepository?: WorkspaceTicketReferenceRepository,
+    private readonly memberRepository?: WorkspaceMemberRepository,
   ) {}
 
   async execute(props: Props): Promise<WorkspaceResponse> {
@@ -66,7 +72,7 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
     }
 
     // Membership only: the public branding a non-member needs comes from /internal/resolve-domain.
-    await this.ensurePermission.execute({
+    const requester = await this.ensurePermission.execute({
       workspaceId: workspace.getId(),
       userId: props.userId,
       isSystemAdmin: props.isSystemAdmin,
@@ -82,6 +88,10 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
 
     const reference = this.ticketReferenceRepository
       ? await this.ticketReferenceRepository.findByWorkspaceId(workspace.getId())
+      : null;
+
+    const memberCounts = this.memberRepository && hasPermission(requester.role, PERMISSIONS.WORKSPACE_MEMBERS_VIEW)
+      ? await this.memberRepository.countByRole(workspace.getId())
       : null;
 
     return {
@@ -111,6 +121,7 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       reopenWindowDays: workspace.reopenWindowDays,
       isOwner: !!account && account.ownerId === props.userId,
       ticketReference: { style: reference?.style ?? 'sequential', prefix: reference?.prefix ?? 'TK' },
+      memberCounts,
     };
   }
 }

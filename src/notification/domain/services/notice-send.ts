@@ -69,7 +69,8 @@ export class SendNotice {
     private readonly auditLogRepository: AuditLogRepository,
     private readonly events: EventPublisher,
     /** The app's address for a workspace (its own domain, if it has one), or the installation's. */
-    private readonly frontendUrl: (workspaceId: string | null) => Promise<string>,
+    /** The full address of a path: short on the workspace's own domain, the installation's otherwise. */
+    private readonly pageUrl: (workspaceId: string | null, path: string) => Promise<string>,
     /** Sends with a workspace's own sender, for notices that ask for it; without it they use the installation's. */
     private readonly workspaceEmail: ((workspaceId: string, params: SendEmailParams) => Promise<SendEmailResult>) | null = null,
     /** Finds only live workspaces: a notice to a suspended one's people is not sent. Absent in tests that do not need it. */
@@ -114,7 +115,7 @@ export class SendNotice {
       sent.inApp.push(user.getId());
     }
 
-    const url = `${await this.frontendUrl(props.workspace?.id ?? null)}${props.path}`;
+    const url = await this.pageUrl(props.workspace?.id ?? null, props.path);
     for (const user of users.filter((u) => wants(u, 'email'))) {
       await this.email(kind, user, noticeLang(user.language), props, url);
       sent.email.push(user.getId());

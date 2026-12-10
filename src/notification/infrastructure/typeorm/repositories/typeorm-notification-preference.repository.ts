@@ -66,6 +66,9 @@ export class TypeOrmNotificationPreferenceRepository
       matrixTicketUnassigned: model.matrixTicketUnassigned,
       matrixCommentCreated: model.matrixCommentCreated,
       matrixTransferRequest: model.matrixTransferRequest,
+      inAppOwnActions: model.inAppOwnActions,
+      emailOwnActions: model.emailOwnActions,
+      matrixOwnActions: model.matrixOwnActions,
       matrixUnattendedReply: model.matrixUnattendedReply,
       matrixMentioned: model.matrixMentioned,
       bellUnreadOnly: model.bellUnreadOnly,
@@ -104,6 +107,9 @@ export class TypeOrmNotificationPreferenceRepository
     model.matrixTicketUnassigned = pref.matrixTicketUnassigned;
     model.matrixCommentCreated = pref.matrixCommentCreated;
     model.matrixTransferRequest = pref.matrixTransferRequest;
+    model.inAppOwnActions = pref.inAppOwnActions;
+    model.emailOwnActions = pref.emailOwnActions;
+    model.matrixOwnActions = pref.matrixOwnActions;
     model.matrixUnattendedReply = pref.matrixUnattendedReply;
     model.matrixMentioned = pref.matrixMentioned;
     model.bellUnreadOnly = pref.bellUnreadOnly;

@@ -1,4 +1,4 @@
-import { parseClientVersion, findInstalledProduct } from '../../../src/config/domain/services/version-installed-product';
+import { parseClientVersion, findInstalledProduct, compareVersions, isPreRelease } from '../../../src/config/domain/services/version-installed-product';
 
 const releases = [
   { product: '1.24.0', components: { backend: '1.21.0', client: '1.21.0' } },
@@ -37,9 +37,40 @@ describe('parseClientVersion', () => {
     expect(parseClientVersion('1.22.1')).toBe('1.22.1');
     expect(parseClientVersion(' 10.0.12 ')).toBe('10.0.12');
   });
+  it('accepts development work, which matches no release but is still the version the browser runs', () => {
+    expect(parseClientVersion('1.43.0-dev.48+5116502')).toBe('1.43.0-dev.48+5116502');
+    expect(findInstalledProduct(releases, '1.43.0-dev.48+5116502', '1.43.0-dev.48+5116502')).toBeNull();
+  });
   it('rejects anything else', () => {
-    for (const bad of [undefined, null, '', 'dev', '1.22', '1.22.1-beta', 'd.d.d', '1x22x1']) {
+    for (const bad of [undefined, null, '', 'dev', '1.22', 'v1.22.1', '1.22.1-', 'd.d.d', '1x22x1', '1.2.3 <script>']) {
       expect(parseClientVersion(bad)).toBeNull();
     }
+  });
+});
+
+describe('compareVersions', () => {
+  const sorted = ['1.42.0', '1.43.0-dev.1+aaaaaaa', '1.43.0-dev.9+bbbbbbb', '1.43.0-dev.48+5116502', '1.43.0', '1.43.1', '1.44.0-dev.2+ccccccc', '2.0.0'];
+
+  it('orders releases and the development work between them as semver does', () => {
+    const shuffled = [...sorted].reverse();
+    expect(shuffled.sort(compareVersions)).toEqual(sorted);
+  });
+
+  it('puts development work before the release it leads to, and after the one it follows', () => {
+    expect(compareVersions('1.43.0-dev.48+5116502', '1.43.0')).toBeLessThan(0);
+    expect(compareVersions('1.43.0-dev.48+5116502', '1.42.0')).toBeGreaterThan(0);
+  });
+
+  it('ignores build metadata and a leading v', () => {
+    expect(compareVersions('1.43.0-dev.5+aaaaaaa', '1.43.0-dev.5+bbbbbbb')).toBe(0);
+    expect(compareVersions('v1.39.0', '1.39.0')).toBe(0);
+  });
+});
+
+describe('isPreRelease', () => {
+  it('tells development work from releases', () => {
+    expect(isPreRelease('1.43.0-dev.48+5116502')).toBe(true);
+    expect(isPreRelease('1.43.0')).toBe(false);
+    expect(isPreRelease('1.43.0+5116502')).toBe(false);
   });
 });

@@ -5,11 +5,14 @@ interface Props {
   ticketId: string;
   /** The Matrix room ID (!…). */
   roomId: string;
-  /** The notice the ticket's later notices answer in a thread. */
+  /** The ticket's first notice in the room, which its later notices reply to. */
   rootEventId: string;
 }
 
-/** Where a ticket's notices are threaded in a room. */
+/**
+ * A ticket's first notice in a room. Named after the threads notices used to go in (the table
+ * keeps the name); since 1.43 later notices are plain replies to it, so they notify.
+ */
 export class MatrixTicketThread {
   readonly id: Id;
   ticketId: string;

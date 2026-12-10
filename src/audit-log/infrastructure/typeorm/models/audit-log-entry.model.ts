@@ -10,6 +10,8 @@ import { UserModel } from '../../../../user/infrastructure/typeorm/models/user.m
 
 @Entity('audit_log_entries')
 @Index(['workspaceId', 'createdAt'])
+// Who acted in a workspace (the person filter) and their entries by date
+@Index('IDX_audit_log_workspace_user_created', ['workspaceId', 'userId', 'createdAt'])
 @Index(['userId'])
 @Index(['entityType', 'entityId'])
 @Index(['category'])

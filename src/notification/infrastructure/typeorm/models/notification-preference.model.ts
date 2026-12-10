@@ -97,6 +97,18 @@ export class NotificationPreferenceModel {
   @Column({ default: true })
   matrixTransferRequest!: boolean;
 
+  /** Off: the person's own actions leave no notice in their bell. */
+  @Column({ default: true })
+  inAppOwnActions!: boolean;
+
+  /** Off: the person is not emailed about what they did themselves. */
+  @Column({ default: true })
+  emailOwnActions!: boolean;
+
+  /** Off: the person's own actions are not sent to their Matrix chat. */
+  @Column({ default: true })
+  matrixOwnActions!: boolean;
+
   @Column({ default: true })
   matrixUnattendedReply!: boolean;
 

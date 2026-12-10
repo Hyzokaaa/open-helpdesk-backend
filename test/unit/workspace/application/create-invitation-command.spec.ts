@@ -10,6 +10,7 @@ import { FakeTokenService } from '../../../mocks/fake-token-service';
 import { MockUserRepository } from '../../../mocks/mock-user.repository';
 import { MockWorkspaceInvitationRepository } from '../../../mocks/mock-workspace-invitation.repository';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
+import { User } from '../../../../src/user/domain/entities/user';
 
 const WS = 'ws-1';
 
@@ -18,6 +19,7 @@ describe('Inviting as admin', () => {
   let members: MockWorkspaceMemberRepository;
   let create: CreateInvitationCommand;
   let batch: BatchInvitationCommand;
+  let users: MockUserRepository;
 
   beforeEach(() => {
     invitations = new MockWorkspaceInvitationRepository();
@@ -30,7 +32,7 @@ describe('Inviting as admin', () => {
       new FakeIdGenerator(),
       invitations,
       members,
-      new MockUserRepository(),
+      (users = new MockUserRepository()),
       new FakeTokenService(),
     );
     const ensurePermission = new EnsureWorkspacePermission(members);
@@ -91,5 +93,29 @@ describe('Inviting as admin', () => {
       invitations: [{ email: 'a@example.com', role: WorkspaceRole.AGENT }],
     });
     expect(results).toEqual([{ email: 'a@example.com', status: 'sent' }]);
+  });
+
+  it('tells in each failed entry why, by a code the client translates', async () => {
+    users.seed(new User({
+      id: 'agent', email: 'agent@example.com', password: 'x', firstName: 'Ana', lastName: '', isActive: true,
+      isSystemAdmin: false, isEmailVerified: true, language: 'en', theme: 'system',
+    }));
+    await invite('admin', WorkspaceRole.AGENT);
+
+    const results = await batch.execute({
+      workspaceId: WS,
+      requestingUserId: 'admin',
+      isSystemAdmin: false,
+      invitations: [
+        { email: 'agent@example.com', role: WorkspaceRole.AGENT },
+        { email: 'new@example.com', role: WorkspaceRole.AGENT },
+        { email: 'other@example.com', role: WorkspaceRole.AGENT },
+      ],
+    });
+    expect(results.map((r) => [r.email, r.status, r.code])).toEqual([
+      ['agent@example.com', 'error', 'already-member'],
+      ['new@example.com', 'error', 'already-invited'],
+      ['other@example.com', 'sent', undefined],
+    ]);
   });
 });

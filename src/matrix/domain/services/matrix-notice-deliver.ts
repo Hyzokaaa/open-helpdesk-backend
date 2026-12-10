@@ -9,7 +9,7 @@ import { MatrixBot } from '../entities/matrix-bot';
 import { MatrixRoom } from '../entities/matrix-room';
 import { MatrixTicketThread } from '../entities/matrix-ticket-thread';
 import { MatrixApiError, MatrixClient, MatrixMessageContent } from '../matrix-client';
-import { matrixFileContent, matrixThreadNoteContent } from '../matrix-notice-content';
+import { matrixFileContent, matrixReplyNoteContent } from '../matrix-notice-content';
 import { MatrixNoticeFile } from '../matrix-notice-files';
 import { MatrixRoomRepository } from '../repositories/matrix-room.repository';
 import { MatrixTicketThreadRepository } from '../repositories/matrix-ticket-thread.repository';
@@ -18,34 +18,34 @@ import { Sleep, realSleep, withMatrixRetries } from '../matrix-retries';
 interface Props {
   room: MatrixRoom;
   bot: MatrixBot;
-  /** Builds the message, answering in this thread root when there is one. */
-  content: (threadRootEventId: string | null) => MatrixMessageContent;
+  /** Builds the message, replying to the ticket's first notice in the room when there is one. */
+  content: (replyToEventId: string | null) => MatrixMessageContent;
   /** The same for every attempt of one notice, so a retry never posts it twice. */
   txnId: string;
-  /** The ticket the notice is about: its later notices answer in the thread this one opens. */
+  /** The ticket the notice is about: its later notices reply to the first one sent to the room. */
   ticketId: string | null;
-  /** Whether this notice opens the ticket's thread (a new ticket) rather than answer in it. */
+  /** Whether this notice is the ticket's first (a new ticket) rather than a reply to it. */
   opensThread?: boolean;
 }
 
 interface FileProps {
   room: MatrixRoom;
   bot: MatrixBot;
-  /** The ticket's thread the file answers in. */
-  threadRootEventId: string;
+  /** The notice the file belongs to, which it replies to. */
+  replyToEventId: string;
   txnId: string;
   file: MatrixNoticeFile;
   read: () => Promise<Buffer>;
-  /** Posted in the thread instead when the file cannot be sent (too large for the server, unreadable). */
+  /** Posted as a reply instead when the file cannot be sent (too large for the server, unreadable). */
   failedText: string;
 }
 
 export type MatrixDelivery =
-  | { sent: true; eventId: string; threadRootEventId: string }
+  | { sent: true; eventId: string }
   | { sent: false; error: string; lostAccess: boolean };
 
 /**
- * Sends one notice to a room: in the ticket's thread when it has one (else it becomes the root),
+ * Sends one notice to a room, replying to the ticket's first notice there (else it becomes that first one),
  * retrying what the server asks to wait for or fails on. When the bot lost access (token revoked,
  * removed from the room) the room is paused, with one audit entry, until a test works again.
  */
@@ -77,7 +77,7 @@ export class DeliverMatrixNotice {
         props.room.lastErrorAt = null;
         await this.roomRepository.save(props.room);
       }
-      return { sent: true, eventId, threadRootEventId: thread?.rootEventId ?? eventId };
+      return { sent: true, eventId };
     } catch (error) {
       if (!(error instanceof MatrixApiError)) throw error;
       return this.fail(props.room, error.message, error.lostAccess, error.errcode);
@@ -85,7 +85,7 @@ export class DeliverMatrixNotice {
   }
 
   /**
-   * Uploads one file to the homeserver and posts it in the ticket's thread. A file the server
+   * Uploads one file to the homeserver and posts it as a reply to its notice. A file the server
    * refuses or storage cannot read becomes a short note instead; lost access pauses the room.
    */
   async sendFile(props: FileProps): Promise<MatrixDelivery> {
@@ -98,12 +98,12 @@ export class DeliverMatrixNotice {
       const bytes = await props.read().catch(() => null);
       if (!bytes) throw new MatrixApiError(-1, null, `${props.file.name} could not be read from storage`);
       const contentUri = await this.withRetries(() => this.client.uploadMedia(homeserverUrl, token, bytes, props.file.mimeType, props.file.name));
-      const eventId = await this.withRetries(() => this.client.sendMessage(homeserverUrl, token, roomId, props.txnId, matrixFileContent(props.file, contentUri, props.threadRootEventId)));
-      return { sent: true, eventId, threadRootEventId: props.threadRootEventId };
+      const eventId = await this.withRetries(() => this.client.sendMessage(homeserverUrl, token, roomId, props.txnId, matrixFileContent(props.file, contentUri, props.replyToEventId)));
+      return { sent: true, eventId };
     } catch (error) {
       if (!(error instanceof MatrixApiError)) throw error;
       if (error.lostAccess) return this.fail(props.room, error.message, true, error.errcode);
-      await this.withRetries(() => this.client.sendMessage(homeserverUrl, token, roomId, `${props.txnId}-failed`, matrixThreadNoteContent(props.failedText, props.threadRootEventId)))
+      await this.withRetries(() => this.client.sendMessage(homeserverUrl, token, roomId, `${props.txnId}-failed`, matrixReplyNoteContent(props.failedText, props.replyToEventId)))
         .catch(() => undefined);
       return { sent: false, error: error.message, lostAccess: false };
     }

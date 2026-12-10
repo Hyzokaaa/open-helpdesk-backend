@@ -17,8 +17,9 @@ export type NoticeAudience = 'workspace-admins' | 'system-admins' | 'given';
 /**
  * A kind of notice that is not about a ticket: someone joined the team, someone signed up, a
  * payment failed… The core brings its own and an extension (cloud) adds more under NOTICE_KINDS,
- * so the core never knows what they are about. Each person turns each channel on or off in their
- * notification settings, unless the kind says the channel cannot be silenced.
+ * so the core never knows what they are about. Every channel is on for every kind until the person
+ * turns it off in their notification settings (a channel only sends once they set it up), so a new
+ * channel needs nothing here; a kind can only make a channel impossible to silence.
  */
 export interface NoticeKind {
   /** Stored as the in-app notification's type: kebab-case, never changed once released. */
@@ -40,8 +41,6 @@ export interface NoticeKind {
   action: NoticeText;
   /** In front of the Matrix notice. */
   icon: string;
-  /** On for whoever has not chosen yet. */
-  defaults: Record<NoticeChannel, boolean>;
   /** Channels it always goes by, whatever the person chose: kept for money and security. */
   mandatory?: NoticeChannel[];
 }

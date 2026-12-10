@@ -417,6 +417,132 @@ describe('RouteInboundEmail with email rules', () => {
     expect(notices.map((n) => n.kind)).toEqual(['email-rule-notice', 'email-rule-unassigned']);
     expect(result.ruleEffects).toMatchObject({ notified: ['agent-1'], emailsStopped: { name: 'Abuse', scope: 'ticket' }, unassignedWork: { statusId: inProgress.getId() } });
   });
+
+  it('puts a rule\'s organization on the ticket only: the sender joins an organization only by its email domain', async () => {
+    const { EvaluateEmailRules } = await import('../../../../src/email-rule/domain/services/email-rule-evaluate');
+    const { EmailRule } = await import('../../../../src/email-rule/domain/entities/email-rule');
+    const { Organization } = await import('../../../../src/organization/domain/entities/organization');
+    const { MockOrganizationRepository } = await import('../../../mocks/mock-organization.repository');
+    const idGenerator = new FakeIdGenerator();
+    const mailboxes = new MockMailboxRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const tickets = new MockTicketRepository();
+    const members = new MockWorkspaceMemberRepository();
+    const users = new MockUserRepository();
+    mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+    const organizations = new MockOrganizationRepository();
+    await organizations.create(new Organization({ id: 'org-imsm', name: 'IMSM Ltd', description: null, notes: null, logo: null, domains: ['imsm.com'], reference: null, workspaceId: 'ws-1' }));
+    const rules = [new EmailRule({
+      id: 'pbx', workspaceId: 'ws-1', name: '3CX', position: 0, isActive: true, stopProcessing: false, mailboxIds: [],
+      conditions: [{ allOf: [{ anyOf: [{ field: 'subject' as any, operator: 'contains' as any, values: ['voip-imsm'] }] }] }],
+      actions: [{ type: 'set-organization' as any, value: 'org-imsm' }],
+    })];
+    const service = new RouteInboundEmail(
+      mailboxes, users, members, workspaces, tickets,
+      new CreateUser(idGenerator, users, new FakePasswordHasher()),
+      new AddWorkspaceMember(idGenerator, members),
+      new CreateTicket(idGenerator, tickets, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog()),
+      new CreateComment(idGenerator, new MockCommentRepository()),
+      new FakeEventPublisher(),
+      undefined,
+      new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
+      organizations,
+    );
+    const organizationOf = async (email: string) => {
+      const user = await users.findByEmail(email);
+      return (await members.findByWorkspaceAndUser('ws-1', user!.getId()))?.organizationId ?? null;
+    };
+
+    // A shared sender: the ticket is IMSM's, the sender stays out of it
+    await service.execute(baseParsedEmail({ fromAddress: 'no-reply@itsupport.example', subject: '3CX Notification: voip-imsm' }));
+    expect(tickets.getAll()[0].organizationId).toBe('org-imsm');
+    expect(await organizationOf('no-reply@itsupport.example')).toBeNull();
+
+    // Someone of the organization's domain joins it
+    await service.execute(baseParsedEmail({ fromAddress: 'ana@imsm.com', subject: 'Printer' }));
+    expect(tickets.getAll()[1].organizationId).toBe('org-imsm');
+    expect(await organizationOf('ana@imsm.com')).toBe('org-imsm');
+  });
+
+  it('adds a rule\'s automatic message to the new ticket, with no author, and tells the customer side of it', async () => {
+    const { EvaluateEmailRules } = await import('../../../../src/email-rule/domain/services/email-rule-evaluate');
+    const { EmailRule } = await import('../../../../src/email-rule/domain/entities/email-rule');
+    const idGenerator = new FakeIdGenerator();
+    const mailboxes = new MockMailboxRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const tickets = new MockTicketRepository();
+    const members = new MockWorkspaceMemberRepository();
+    const comments = new MockCommentRepository();
+    mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+    const rules = [new EmailRule({
+      id: 'pbx', workspaceId: 'ws-1', name: '3CX notices', position: 0, isActive: true, stopProcessing: false, mailboxIds: [],
+      conditions: [{ allOf: [{ anyOf: [{ field: 'subject' as any, operator: 'contains' as any, values: ['3CX'] }] }] }],
+      actions: [{ type: 'add-comment' as any, value: 'No action required.\nThanks!' }],
+    })];
+    const events = new FakeEventPublisher();
+    const service = new RouteInboundEmail(
+      mailboxes, new MockUserRepository(), members, workspaces, tickets,
+      new CreateUser(idGenerator, new MockUserRepository(), new FakePasswordHasher()),
+      new AddWorkspaceMember(idGenerator, members),
+      new CreateTicket(idGenerator, tickets, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog()),
+      new CreateComment(idGenerator, comments),
+      events,
+      undefined,
+      new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
+    );
+
+    await service.execute(baseParsedEmail({ fromAddress: 'pbx@voip.example', subject: '3CX Notification: Backup Complete' }));
+    const ticket = tickets.getAll()[0];
+    const [comment] = (await comments.findByTicketId(ticket.getId(), 1, 10)).items;
+    expect(comment.authorId).toBeNull();
+    expect(comment.automatedBy).toEqual({ ruleId: 'pbx', ruleName: '3CX notices' });
+    expect(comment.content).toBe('<p>No action required.<br />Thanks!</p>');
+    // After the ticket's own notice, as the workspace's reply
+    const names = events.events.map((e) => e.event);
+    expect(names.indexOf('comment.automated')).toBeGreaterThan(names.indexOf('ticket.created'));
+    expect(events.events.find((e) => e.event === 'comment.automated')?.data).toMatchObject({ commentId: comment.getId(), ruleName: '3CX notices' });
+    expect(names).not.toContain('comment.created');
+  });
+
+  it('keeps the team quiet about a ticket a rule resolves on arrival, unless the rule says to tell it', async () => {
+    const { EvaluateEmailRules } = await import('../../../../src/email-rule/domain/services/email-rule-evaluate');
+    const { EmailRule } = await import('../../../../src/email-rule/domain/entities/email-rule');
+    const run = async (notifyTeam: boolean) => {
+      const idGenerator = new FakeIdGenerator();
+      const mailboxes = new MockMailboxRepository();
+      const workspaces = new MockWorkspaceRepository();
+      const tickets = new MockTicketRepository();
+      const members = new MockWorkspaceMemberRepository();
+      mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+      workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+      const catalog = fakeTicketStatusCatalog();
+      const resolved = await catalog.defaultFor('ws-1', TicketStatus.RESOLVED);
+      const rules = [new EmailRule({
+        id: 'backup', workspaceId: 'ws-1', name: 'Backups', position: 0, isActive: true, stopProcessing: false, mailboxIds: [],
+        conditions: [{ allOf: [{ anyOf: [{ field: 'subject' as any, operator: 'contains' as any, values: ['Backup Complete'] }] }] }],
+        actions: [{ type: 'set-status' as any, value: resolved.getId(), ...(notifyTeam && { notifyTeam: true }) }],
+      })];
+      const events = new FakeEventPublisher();
+      const service = new RouteInboundEmail(
+        mailboxes, new MockUserRepository(), members, workspaces, tickets,
+        new CreateUser(idGenerator, new MockUserRepository(), new FakePasswordHasher()),
+        new AddWorkspaceMember(idGenerator, members),
+        new CreateTicket(idGenerator, tickets, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), catalog),
+        new CreateComment(idGenerator, new MockCommentRepository()),
+        events,
+        undefined,
+        new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
+      );
+      await service.execute(baseParsedEmail({ fromAddress: 'pbx@voip.example', subject: '3CX Notification: Backup Complete' }));
+      expect(tickets.getAll()[0].status).toBe(TicketStatus.RESOLVED);
+      return events.events.find((e) => e.event === 'ticket.created')?.data as { quietForTeam?: boolean };
+    };
+
+    expect((await run(false)).quietForTeam).toBe(true);
+    expect((await run(true)).quietForTeam).toBeUndefined();
+  });
 });
 
 describe('RouteInboundEmail: what the customer receives is copied from the mailbox when the ticket is created', () => {

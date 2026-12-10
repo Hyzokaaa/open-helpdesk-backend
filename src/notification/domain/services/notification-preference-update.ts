@@ -30,6 +30,9 @@ export interface UpdatePreferenceProps {
   matrixTicketUnassigned?: boolean;
   matrixCommentCreated?: boolean;
   matrixTransferRequest?: boolean;
+  inAppOwnActions?: boolean;
+  emailOwnActions?: boolean;
+  matrixOwnActions?: boolean;
   matrixUnattendedReply?: boolean;
   matrixMentioned?: boolean;
   bellUnreadOnly?: boolean;
@@ -74,6 +77,9 @@ export class UpdateNotificationPreference {
         matrixTicketUnassigned: true,
         matrixCommentCreated: true,
         matrixTransferRequest: true,
+        inAppOwnActions: true,
+        emailOwnActions: true,
+        matrixOwnActions: true,
         matrixUnattendedReply: true,
         matrixMentioned: true,
         bellUnreadOnly: false,
@@ -106,6 +112,9 @@ export class UpdateNotificationPreference {
     if (props.matrixTicketUnassigned !== undefined) pref.matrixTicketUnassigned = props.matrixTicketUnassigned;
     if (props.matrixCommentCreated !== undefined) pref.matrixCommentCreated = props.matrixCommentCreated;
     if (props.matrixTransferRequest !== undefined) pref.matrixTransferRequest = props.matrixTransferRequest;
+    if (props.inAppOwnActions !== undefined) pref.inAppOwnActions = props.inAppOwnActions;
+    if (props.emailOwnActions !== undefined) pref.emailOwnActions = props.emailOwnActions;
+    if (props.matrixOwnActions !== undefined) pref.matrixOwnActions = props.matrixOwnActions;
     if (props.matrixUnattendedReply !== undefined) pref.matrixUnattendedReply = props.matrixUnattendedReply;
     if (props.matrixMentioned !== undefined) pref.matrixMentioned = props.matrixMentioned;
     if (props.bellUnreadOnly !== undefined) pref.bellUnreadOnly = props.bellUnreadOnly;

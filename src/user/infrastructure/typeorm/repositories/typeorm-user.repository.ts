@@ -6,6 +6,10 @@ import { User } from '../../../domain/entities/user';
 import { UserRepository } from '../../../domain/repositories/user.repository';
 import { UserModel } from '../models/user.model';
 import { UserSignupMethod } from '../../../domain/enums/user-signup-method.enum';
+import { PaginatedResult } from '../../../../shared/domain/paginated-result';
+import { LIKE_ESCAPE, startsWithPattern } from '../../../../shared/infrastructure/typeorm/like-pattern';
+import { UserDirectoryFilter, UserDirectoryStatus } from '../../../domain/user-directory';
+import { applyUserDirectoryFilter, orderUserDirectory, userFullName } from './user-directory-query';
 
 @Injectable()
 export class TypeOrmUserRepository implements UserRepository {
@@ -49,6 +53,30 @@ export class TypeOrmUserRepository implements UserRepository {
     qb.orderBy(expr, sortOrder, 'NULLS LAST');
     const models = await qb.getMany();
     return models.map((m) => this.toDomain(m));
+  }
+
+  async findPage(filter: UserDirectoryFilter): Promise<PaginatedResult<User>> {
+    const qb = this.repository.createQueryBuilder('user');
+    applyUserDirectoryFilter(qb, 'user', filter);
+    orderUserDirectory(qb, 'user', filter.sortBy, filter.sortOrder);
+    const [models, total] = await qb.skip((filter.page - 1) * filter.limit).take(filter.limit).getManyAndCount();
+    return { items: models.map((m) => this.toDomain(m)), total, page: filter.page, limit: filter.limit };
+  }
+
+  async lookup(search: string, limit: number): Promise<User[]> {
+    const qb = this.repository.createQueryBuilder('user');
+    applyUserDirectoryFilter(qb, 'user', { search, status: UserDirectoryStatus.ALL });
+    // Those whose name or email starts with the text before those that only contain it
+    qb.orderBy(`CASE WHEN ${userFullName('user')} LIKE :lookupStart ${LIKE_ESCAPE} OR LOWER("user"."email") LIKE :lookupStart ${LIKE_ESCAPE} THEN 0 ELSE 1 END`, 'ASC')
+      .setParameter('lookupStart', startsWithPattern(search.toLowerCase()))
+      .addOrderBy(userFullName('user'), 'ASC')
+      .addOrderBy('"user"."id"', 'ASC');
+    const models = await qb.take(limit).getMany();
+    return models.map((m) => this.toDomain(m));
+  }
+
+  async countActiveAdmins(): Promise<number> {
+    return this.repository.countBy({ isSystemAdmin: true, isActive: true });
   }
 
   async findByIds(ids: string[]): Promise<User[]> {

@@ -77,6 +77,8 @@ export class TypeOrmTicketRepository implements TicketRepository {
       ticket.reference = free.reference;
 
       const model = this.toModel(ticket);
+      // Its creation is its first activity (an import keeps the original date); the history moves it on
+      model.lastActivityAt = ticket.lastActivityAt ?? ticket.createdAt ?? new Date();
       model.tags = ticket.tagIds.map((id) => {
         const tag = new TagModel();
         tag.id = id;
@@ -195,6 +197,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
       category: { col: 'ticket.categoryId', lower: false },
       categoryId: { col: 'ticket.categoryId', lower: false },
       createdAt: { col: 'ticket.createdAt', lower: false },
+      lastActivityAt: { col: 'ticket.lastActivityAt', lower: false },
       organization: { col: 'ticket.organizationId', lower: false },
       organizationId: { col: 'ticket.organizationId', lower: false },
       department: { col: 'ticket.departmentId', lower: false },
@@ -301,6 +304,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
       resolvedAt: model.resolvedAt,
       resolvedById: model.resolvedById,
       createdAt: model.createdAt,
+      lastActivityAt: model.lastActivityAt ?? null,
       deletedAt: model.deletedAt,
       ticketNumber: model.ticketNumber,
       reference: model.reference ?? null,
@@ -312,6 +316,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
       resolutionBreached: model.resolutionBreached ?? false,
       slaPausedAt: model.slaPausedAt ?? null,
       slaPausedSeconds: model.slaPausedSeconds ?? 0,
+      excludedFromMetrics: model.excludedFromMetrics ?? false,
       aiCache: model.aiCache ?? {},
       departmentId: model.departmentId ?? null,
       organizationId: model.organizationId ?? null,
@@ -353,6 +358,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
     model.resolutionBreached = ticket.resolutionBreached;
     model.slaPausedAt = ticket.slaPausedAt;
     model.slaPausedSeconds = ticket.slaPausedSeconds;
+    model.excludedFromMetrics = ticket.excludedFromMetrics;
     model.aiCache = ticket.aiCache;
     model.departmentId = ticket.departmentId;
     model.organizationId = ticket.organizationId;

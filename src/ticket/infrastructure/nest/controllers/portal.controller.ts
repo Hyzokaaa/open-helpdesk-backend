@@ -103,7 +103,7 @@ export class PortalController {
   /** Answers also when the portal is closed: the page needs to know where to send people */
   @Get(':slug')
   async getPortalInfo(@Param('slug') slug: string) {
-    const workspace = await this.workspaceRepository.findBySlug(slug);
+    const workspace = await this.workspaceRepository.findBySlugOrAlias(slug);
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
 
     return {
@@ -114,6 +114,8 @@ export class PortalController {
       publicKbEnabled: workspace.publicKbEnabled,
       // The language the portal starts in, before the browser's; null when not picked
       defaultLanguage: workspaceLanguage(workspace),
+      // Its logo above its name; none while suspended (its branding could be what got it suspended)
+      logo: workspace.logo && !workspace.isSuspended() ? await this.storage.getPresignedUrl(workspace.logo) : null,
     };
   }
 
@@ -265,7 +267,7 @@ export class PortalController {
 
     // Fetch comments with author names and dates
     const comments = await this.commentRepository.findByTicketIdWithDates(ticket.getId());
-    const authorIds = [...new Set(comments.map((c) => c.authorId))];
+    const authorIds = [...new Set(comments.map((c) => c.authorId).filter((id): id is string => !!id))];
     const authors = new Map<string, string>();
     // Who answers for the workspace: several customers can write on one ticket, so not being
     // the reporter does not make an author part of the team
@@ -327,10 +329,11 @@ export class PortalController {
       // Already in the portal's address; the page needs it to upload files with a reply
       workspaceSlug: workspace?.slug ?? '',
       workspacePalette: workspace?.palette ?? null,
+      workspaceLogo: workspace?.logo && !workspace.isSuspended() ? await this.storage.getPresignedUrl(workspace.logo) : null,
       // For the requester only: until when they can say it is not solved, while resolved; null otherwise
       ...(ticket.reporterId === viewer.getId() && { reopenUntil: requesterReopenUntil(ticket, viewer.getId(), workspace?.reopenWindowDays ?? DEFAULT_REOPEN_WINDOW_DAYS) }),
       attachments: attachmentList,
-      comments: comments.map((c) => ({
+      comments: comments.map((c) => (c.authorId ? {
         id: c.id,
         content: c.content,
         authorName: authors.get(c.authorId) ?? '',
@@ -338,6 +341,16 @@ export class PortalController {
         // Whose link this is: their own replies, not only the reporter's, sit on their side
         isOwn: c.authorId === viewer.getId(),
         isTeam: team.has(c.authorId),
+        createdAt: c.createdAt,
+      } : {
+        // An automatic message speaks for the workspace; which rule wrote it is the team's business
+        id: c.id,
+        content: c.content,
+        authorName: workspace?.name ?? '',
+        isReporter: false,
+        isOwn: false,
+        isTeam: true,
+        automatic: true,
         createdAt: c.createdAt,
       })),
     };

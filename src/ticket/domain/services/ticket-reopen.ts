@@ -124,6 +124,8 @@ export class ReopenTicket {
     ticket.resolvedAt = null;
     ticket.resolvedById = null;
     ticket.discardReason = null;
+    // Reopened, it is real work: it counts in the reports from now on
+    ticket.excludedFromMetrics = false;
     ticket.reopenCount += 1;
     ticket.lastReopen = reopen;
 

@@ -1,14 +1,9 @@
 import { Query } from '../../../shared/domain/query';
-import { SortOptions } from '../../../shared/domain/sort-options';
-import { AccountRepository } from '../../../account/domain/repositories/account.repository';
-import { UserRepository } from '../../../user/domain/repositories/user.repository';
 import { WorkspaceMemberRepository } from '../../domain/repositories/workspace-member.repository';
 import { WorkspaceRepository } from '../../domain/repositories/workspace.repository';
 
 interface Props {
   userId: string;
-  isSystemAdmin?: boolean;
-  sort?: SortOptions;
 }
 
 export interface WorkspaceListItem {
@@ -16,7 +11,7 @@ export interface WorkspaceListItem {
   name: string;
   slug: string;
   description: string;
-  // Null when a system admin sees a workspace they are not a member of
+  /** Null in the system administrators' directory for a workspace they are not a member of. */
   role: string | null;
   ownerName?: string;
   palette: string | null;
@@ -35,52 +30,17 @@ export interface WorkspaceListItem {
   suspendedWithOwner?: boolean;
 }
 
+/**
+ * The workspaces of the person asking: those they are a member of, for everyone, system
+ * administrators too (their directory of every workspace is ListWorkspaceDirectoryQuery), newest first.
+ */
 export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
   constructor(
     private readonly memberRepository: WorkspaceMemberRepository,
     private readonly workspaceRepository: WorkspaceRepository,
-    private readonly accountRepository?: AccountRepository,
-    private readonly userRepository?: UserRepository,
   ) {}
 
   async execute(props: Props): Promise<WorkspaceListItem[]> {
-    if (props.isSystemAdmin) {
-      const allWorkspaces = await this.workspaceRepository.findAll(props.sort, true);
-      const stats = await this.workspaceRepository.findListStats(allWorkspaces.map((w) => w.getId()));
-      const result: WorkspaceListItem[] = [];
-      for (const workspace of allWorkspaces) {
-        const membership = await this.memberRepository.findByWorkspaceAndUser(workspace.getId(), props.userId);
-        let ownerName: string | undefined;
-        if (workspace.accountId && this.accountRepository && this.userRepository) {
-          const account = await this.accountRepository.findById(workspace.accountId);
-          if (account) {
-            const owner = await this.userRepository.findById(account.ownerId);
-            if (owner) ownerName = `${owner.firstName} ${owner.lastName}`;
-          }
-        }
-        result.push({
-          id: workspace.getId(),
-          name: workspace.name,
-          slug: workspace.slug,
-          description: workspace.description,
-          role: membership?.role ?? null,
-          ownerName,
-          palette: workspace.palette,
-          customDomain: workspace.customDomain,
-          customDomainVerified: workspace.customDomainVerified,
-          logo: workspace.logo,
-          icon: workspace.icon,
-          memberCount: stats.get(workspace.getId())?.memberCount ?? 0,
-          ticketCount: stats.get(workspace.getId())?.ticketCount ?? 0,
-          createdAt: stats.get(workspace.getId())?.createdAt?.toISOString() ?? null,
-          suspended: workspace.isSuspended(),
-          suspendedReason: workspace.suspendedReason,
-          suspendedWithOwner: workspace.suspendedWithOwner,
-        });
-      }
-      return result;
-    }
-
     const memberships = await this.memberRepository.findByUserId(props.userId);
 
     const workspaces: WorkspaceListItem[] = [];

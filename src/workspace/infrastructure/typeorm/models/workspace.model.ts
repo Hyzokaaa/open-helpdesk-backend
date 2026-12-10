@@ -12,6 +12,8 @@ import { TicketOpenMode } from '../../../../config/domain/enums/ticket-open-mode
 
 @Entity('workspaces')
 @Index('IDX_workspaces_purge_at', ['purgeAt'])
+// One domain, one workspace: the one that proved it its own (an unverified claim blocks nobody)
+@Index('IDX_workspaces_verified_custom_domain', ['customDomain'], { unique: true, where: '"customDomainVerified" = true AND "customDomain" IS NOT NULL' })
 export class WorkspaceModel {
   @PrimaryColumn()
   id!: string;

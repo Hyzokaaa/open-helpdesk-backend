@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { AdminWorkspaceDirectoryController } from './infrastructure/nest/controllers/admin-workspace-directory.controller';
 import { NodeMailDnsLookup } from '../email/infrastructure/dns/node-mail-dns-lookup';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SharedModule } from '../shared/shared.module';
@@ -10,6 +11,7 @@ import { MailboxModule } from '../mailbox/mailbox.module';
 import { ProjectModule } from '../project/project.module';
 import { TicketStatusModule } from '../ticket-status/ticket-status.module';
 import { WorkspaceModel } from './infrastructure/typeorm/models/workspace.model';
+import { WorkspaceSlugAliasModel } from './infrastructure/typeorm/models/workspace-slug-alias.model';
 import { WorkspaceMemberModel } from './infrastructure/typeorm/models/workspace-member.model';
 import { WorkspaceInvitationModel } from './infrastructure/typeorm/models/workspace-invitation.model';
 import { TypeOrmWorkspaceRepository } from './infrastructure/typeorm/repositories/typeorm-workspace.repository';
@@ -49,9 +51,9 @@ import { TypeOrmWorkspaceTicketReferenceRepository } from './infrastructure/type
     MailboxModule,
     forwardRef(() => ProjectModule),
     TicketStatusModule,
-    TypeOrmModule.forFeature([WorkspaceModel, WorkspaceMemberModel, WorkspaceInvitationModel, WorkspaceEmailSenderModel, WorkspaceCreationSettingsModel, WorkspaceImportLinkModel, WorkspaceAnalyticsSettingsModel, WorkspaceTicketReferenceModel]),
+    TypeOrmModule.forFeature([WorkspaceModel, WorkspaceSlugAliasModel, WorkspaceMemberModel, WorkspaceInvitationModel, WorkspaceEmailSenderModel, WorkspaceCreationSettingsModel, WorkspaceImportLinkModel, WorkspaceAnalyticsSettingsModel, WorkspaceTicketReferenceModel]),
   ],
-  controllers: [AdminSuspensionController, AdminUserController, WorkspaceController, WorkspaceInvitationController, WorkspaceImportController, InvitationPublicController, DomainCheckController, WorkspaceCreationSettingsController, WorkspaceAnalyticsController],
+  controllers: [AdminWorkspaceDirectoryController, AdminSuspensionController, AdminUserController, WorkspaceController, WorkspaceInvitationController, WorkspaceImportController, InvitationPublicController, DomainCheckController, WorkspaceCreationSettingsController, WorkspaceAnalyticsController],
   providers: [NodeMailDnsLookup, TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, WorkspacePurgeScheduler, CustomDomainCheckScheduler, InvitationExpiryScheduler, TypeOrmWorkspaceTicketReferenceRepository],
   exports: [TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, TypeOrmWorkspaceTicketReferenceRepository],
 })

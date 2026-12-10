@@ -1,3 +1,4 @@
+import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
@@ -13,7 +14,7 @@ import { CustomerEmailTextService } from '../../email-template/infrastructure/ne
 import type { CustomerEmailText } from '../../email-template/domain/services/customer-email-text-render';
 import { customerTemplateValues } from '../domain/customer-template-values';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
-import { NewCommentEvent } from '../domain/events';
+import { AutomatedCommentEvent, NewCommentEvent } from '../domain/events';
 import { TypeOrmUserRepository } from '../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
 import { TypeOrmNotificationRepository } from '../../notification/infrastructure/typeorm/repositories/typeorm-notification.repository';
 import { TypeOrmNotificationPreferenceRepository } from '../../notification/infrastructure/typeorm/repositories/typeorm-notification-preference.repository';
@@ -86,6 +87,39 @@ export class NewCommentHandler {
   }
 
   /**
+   * An email rule's automatic message: the customer side of the ticket gets it as the workspace's
+   * reply, as it would get an agent's (and not when the ticket's emails are off). The team is not
+   * told: it hears of the ticket itself, and nobody on it wrote this.
+   */
+  @OnEvent('comment.automated')
+  async handleAutomated(event: AutomatedCommentEvent): Promise<void> {
+    if (!(await workspaceIsLive(this.workspaceRepository, event.workspaceId))) return;
+    const stakeholders = await new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository)
+      .execute({ ticketId: event.ticketId, excludeUserId: '' });
+    const team = new Set((await this.teamOnly(event.workspaceId, stakeholders)).map((u) => u.getId()));
+    const customers = stakeholders.filter((u) => !team.has(u.getId()));
+    if (customers.length === 0) return;
+
+    const asComment: NewCommentEvent = { ...event, authorId: '', authorName: event.workspaceName, mentionedUserIds: [] };
+    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
+    const { comment } = await new DispatchCommentNotifications(dispatch, this.memberRepository).execute({
+      users: customers,
+      mentionedUserIds: [],
+      authorName: event.workspaceName,
+      ticketName: event.ticketName,
+      ticketId: event.ticketId,
+      workspaceId: event.workspaceId,
+      workspaceSlug: event.workspaceSlug,
+    });
+    await this.sendEmails(asComment, comment.users, comment.emailRecipients, 'comment');
+    const recorder = new RecordEmailSend(this.idGenerator, this.auditLogRepository);
+    await recordOptedOut(recorder, comment.optedOut, { type: 'ticket-notification', workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName });
+    if (comment.mutedNotice) {
+      await recordOptedOut(recorder, comment.muted, { type: 'comment-notification', workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName, muted: comment.mutedNotice });
+    }
+  }
+
+  /**
    * The people of the ticket, plus anyone mentioned. A mentioned team member hears "you were mentioned"
    * instead of the comment, on each channel they want mentions on; elsewhere they get the comment as
    * anyone would. Never both on one channel. Returns who was told.
@@ -101,7 +135,8 @@ export class NewCommentHandler {
     const stakeholderIds = new Set(stakeholders.map((u) => u.getId()));
     const extraMentionIds = event.mentionedUserIds.filter((id) => id !== event.authorId && !stakeholderIds.has(id));
     const extraMentioned = extraMentionIds.length > 0 ? await this.userRepository.findByIds(extraMentionIds) : [];
-    const everyone = [...stakeholders, ...extraMentioned];
+    // The author, when on the team, as their "my own actions" switches allow
+    const everyone = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...stakeholders, ...extraMentioned], actorId: event.authorId, workspaceId: event.workspaceId });
     // A machine's answer (an out-of-office reply, a bounce) is for the team only: the customer side
     // is never emailed about it, so no robot is answered and no customer gets an autoreply
     // Taken quietly after a suspension: likewise, the customers are not written to days late
@@ -111,6 +146,7 @@ export class NewCommentHandler {
     const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
     const { mentioned, comment } = await new DispatchCommentNotifications(dispatch, this.memberRepository).execute({
       users,
+      actorId: event.authorId,
       mentionedUserIds: event.mentionedUserIds,
       authorName: event.authorName,
       ticketName: event.ticketName,
@@ -158,7 +194,7 @@ export class NewCommentHandler {
 
     const template = new NewCommentTemplate();
     const ticket = await this.ticketRepository.findById(event.ticketId);
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
     // The ticket's own mailbox, or one the workspace reads, so a reply by email reaches the ticket
     const replyMailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository).execute({
       ticketMailboxId: ticket?.mailboxId ?? event.mailboxId,
@@ -178,8 +214,7 @@ export class NewCommentHandler {
       const recipient = usersByEmail.get(emails[0].toLowerCase());
       const member = recipient ? await this.memberRepository.findByWorkspaceAndUser(event.workspaceId, recipient.getId()) : null;
       const ticketUrl = await resolveLink.execute({
-        frontendUrl,
-        workspaceSlug: event.workspaceSlug,
+        links,
         ticketId: event.ticketId,
         userId: recipient?.getId() ?? null,
         role: member?.role ?? null,

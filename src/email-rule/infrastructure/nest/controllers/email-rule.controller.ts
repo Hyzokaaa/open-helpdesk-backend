@@ -28,6 +28,9 @@ import { UpdateEmailRuleCommand } from '../../../application/commands/update-ema
 import { DeleteEmailRuleCommand } from '../../../application/commands/delete-email-rule.command';
 import { ReorderEmailRulesCommand } from '../../../application/commands/reorder-email-rules.command';
 import { ListEmailRulesQuery } from '../../../application/queries/list-email-rules.query';
+import { DescribeWorkspacePeople } from '../../../../workspace/domain/services/workspace-people-describe';
+import { StorageService } from '../../../../shared/domain/storage-service';
+import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { EmailRule } from '../../../domain/entities/email-rule';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { CreateAuditLogEntry } from '../../../../audit-log/domain/services/audit-log-create';
@@ -49,6 +52,7 @@ export class EmailRuleController {
     @Inject() private readonly emailRuleReferences: TypeOrmEmailRuleReferences,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
+    @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
 
   private async resolveWorkspaceId(slug: string): Promise<string> {
@@ -71,7 +75,7 @@ export class EmailRuleController {
   async list(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
     const workspaceId = await this.resolveWorkspaceId(slug);
     await this.ensureAdmin(workspaceId, user);
-    const query = new ListEmailRulesQuery(this.emailRuleRepository);
+    const query = new ListEmailRulesQuery(this.emailRuleRepository, new DescribeWorkspacePeople(this.memberRepository, this.storage));
     return query.execute({ workspaceId });
   }
 

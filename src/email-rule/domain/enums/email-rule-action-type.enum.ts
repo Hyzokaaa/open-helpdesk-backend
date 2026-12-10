@@ -19,4 +19,9 @@ export enum EmailRuleActionType {
    * (their contact is flagged: none of their tickets get emails from the workspace).
    */
   DO_NOT_EMAIL = 'do-not-email',
+  /**
+   * An automatic message on the new ticket, with the rule's text (value): the workspace speaks, no
+   * person. The customer gets it as a reply unless emails are off for the ticket.
+   */
+  ADD_COMMENT = 'add-comment',
 }

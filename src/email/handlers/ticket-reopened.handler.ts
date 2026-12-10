@@ -1,3 +1,4 @@
+import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
@@ -95,7 +96,8 @@ export class TicketReopenedHandler {
       && !stakeholders.some((u) => u.getId() === event.previousResolvedById)
       ? await this.userRepository.findByIds([event.previousResolvedById])
       : [];
-    const users = [...stakeholders, ...extra];
+    // Whoever reopened it, when on the team, as their "my own actions" switches allow
+    const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...stakeholders, ...extra], actorId: event.reopenedById, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
     // The requester (and customers following it) never see the team's note
@@ -144,6 +146,7 @@ export class TicketReopenedHandler {
       workspaceId: event.workspaceId,
       inAppPrefKey: 'inAppStatusChanged',
       emailPrefKey: 'emailStatusChanged',
+      actorId: event.reopenedById,
       // The team only: a customer's own notices stay in the app and by email
       matrix: team ? { prefKey: 'matrixStatusChanged', notice: { kind: 'reopened', oldStatus: event.oldStatus, newStatus: event.newStatus, ...(await this.statusNames(event)) } } : undefined,
     });
@@ -153,7 +156,7 @@ export class TicketReopenedHandler {
     if (emailRecipients.size === 0) return;
 
     const template = new TicketReopenedTemplate();
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
     const mailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository).execute({
@@ -172,8 +175,7 @@ export class TicketReopenedHandler {
       const recipient = usersByEmail.get(emails[0].toLowerCase());
       const member = recipient ? await this.memberRepository.findByWorkspaceAndUser(event.workspaceId, recipient.getId()) : null;
       const ticketUrl = await resolveLink.execute({
-        frontendUrl,
-        workspaceSlug: event.workspaceSlug,
+        links,
         ticketId: event.ticketId,
         userId: recipient?.getId() ?? null,
         role: member?.role ?? null,

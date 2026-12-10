@@ -21,6 +21,8 @@ interface Props {
   resolvedAt: Date | null;
   resolvedById: string | null;
   createdAt: Date | null;
+  /** When a person last acted on it, from its history; read only (the history moves it). */
+  lastActivityAt?: Date | null;
   deletedAt: Date | null;
   ticketNumber?: number;
   reference?: string | null;
@@ -32,6 +34,7 @@ interface Props {
   resolutionBreached?: boolean;
   slaPausedAt?: Date | null;
   slaPausedSeconds?: number;
+  excludedFromMetrics?: boolean;
   aiCache?: Record<string, { source: string; result: string }>;
   source?: TicketSource;
   departmentId?: string | null;
@@ -65,6 +68,7 @@ export class Ticket {
   resolvedAt: Date | null;
   resolvedById: string | null;
   createdAt: Date | null;
+  lastActivityAt: Date | null;
   deletedAt: Date | null;
   ticketNumber: number;
   /** The reference people see, fixed at creation; null only for tickets not yet stored. */
@@ -83,6 +87,11 @@ export class Ticket {
   slaPausedAt: Date | null;
   /** How long the SLA clock was stopped before, in all: its deadlines move this much later. */
   slaPausedSeconds: number;
+  /**
+   * Left out of the reports (times, SLA, counts): an email rule resolved it the moment it arrived
+   * and was told it does not count. Reopening it makes it real work again.
+   */
+  excludedFromMetrics: boolean;
   aiCache: Record<string, { source: string; result: string }>;
   departmentId: string | null;
   organizationId: string | null;
@@ -116,6 +125,7 @@ export class Ticket {
     this.resolvedAt = props.resolvedAt;
     this.resolvedById = props.resolvedById ?? null;
     this.createdAt = props.createdAt;
+    this.lastActivityAt = props.lastActivityAt ?? null;
     this.deletedAt = props.deletedAt;
     this.ticketNumber = props.ticketNumber ?? 0;
     this.reference = props.reference ?? null;
@@ -127,6 +137,7 @@ export class Ticket {
     this.resolutionBreached = props.resolutionBreached ?? false;
     this.slaPausedAt = props.slaPausedAt ?? null;
     this.slaPausedSeconds = props.slaPausedSeconds ?? 0;
+    this.excludedFromMetrics = props.excludedFromMetrics ?? false;
     this.aiCache = props.aiCache ?? {};
     this.departmentId = props.departmentId ?? null;
     this.organizationId = props.organizationId ?? null;

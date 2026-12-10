@@ -32,6 +32,11 @@ interface DispatchProps {
   workspaceId: string;
   /** What this email is for the customer side of the ticket, so the ticket's customer emails setting applies. */
   customerNotice?: TicketCustomerNotice;
+  /**
+   * Who did it, when they are among the users: on each channel they are told only while their
+   * "my own actions" switch for it is on. The caller leaves the actor out when they are a customer.
+   */
+  actorId?: string;
 }
 
 /** The user IDs told on each channel. */
@@ -68,7 +73,8 @@ export class DispatchNotifications {
 
     const userIds = props.users.map((u) => u.getId());
     const prefs = await this.preferenceRepository.findByUserIds(userIds);
-    const skipped = (channel: keyof NotifiedChannels, user: User) => !!props.skip?.[channel].has(user.getId());
+    const skipped = (channel: keyof NotifiedChannels, user: User) =>
+      !!props.skip?.[channel].has(user.getId()) || !ownActionAllowed(props.actorId, channel, user.getId(), prefs);
 
     // In-app notifications
     for (const user of props.inApp === false ? [] : props.users) {
@@ -128,6 +134,7 @@ export class DispatchNotifications {
     const userIds = props.users
       .filter((user) => {
         if (props.skip?.matrix.has(user.getId())) return false;
+        if (!ownActionAllowed(props.actorId, 'matrix', user.getId(), prefs)) return false;
         const pref = prefs.get(user.getId());
         return !!pref && pref.matrixEnabled && pref[key] === true;
       })
@@ -153,4 +160,16 @@ export class DispatchNotifications {
     if (!pref) return true;
     return pref.emailEnabled && pref[key] === true;
   }
+}
+
+const OWN_ACTION_KEYS: Record<keyof NotifiedChannels, 'inAppOwnActions' | 'emailOwnActions' | 'matrixOwnActions'> = {
+  inApp: 'inAppOwnActions',
+  email: 'emailOwnActions',
+  matrix: 'matrixOwnActions',
+};
+
+/** Anyone else always passes; the actor only while their switch for the channel is on (on until they turn it off). */
+function ownActionAllowed(actorId: string | undefined, channel: keyof NotifiedChannels, userId: string, prefs: Map<string, NotificationPreference>): boolean {
+  if (!actorId || userId !== actorId) return true;
+  return prefs.get(userId)?.[OWN_ACTION_KEYS[channel]] !== false;
 }

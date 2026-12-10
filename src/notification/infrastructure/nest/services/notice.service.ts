@@ -53,7 +53,7 @@ export class NoticeService implements NoticeSender {
       this.emailService,
       this.auditLogRepository,
       this.events,
-      (workspaceId) => (workspaceId ? this.frontendResolver.resolve(workspaceId) : Promise.resolve(this.frontendResolver.installation())),
+      (workspaceId, path) => this.frontendResolver.pageUrl(workspaceId, path),
       async (workspaceId, params) => sendWorkspaceEmail(this.emailService, await this.emailSenderRepository.findByWorkspaceId(workspaceId), params, this.mailboxRepository),
       this.workspaceRepository,
     ).execute(props);

@@ -1,3 +1,4 @@
+import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
@@ -82,7 +83,8 @@ export class TicketCreatedHandler {
   async handle(event: TicketCreatedEvent): Promise<void> {
     // A suspended workspace sends nothing: no email and no notice, to the team or the customer
     if (!(await workspaceIsLive(this.workspaceRepository, event.workspaceId))) return;
-    await this.notifyStakeholders(event);
+    // Resolved by a rule that does not tell the team: its people hear nothing; the sender, as ever
+    if (!event.quietForTeam) await this.notifyStakeholders(event);
     await this.sendReporterConfirmation(event);
   }
 
@@ -102,7 +104,8 @@ export class TicketCreatedHandler {
     const stakeholderIds = new Set(ticketStakeholders.map((u) => u.getId()));
     const extraAdmins = admins.filter((u) => !stakeholderIds.has(u.getId()));
 
-    const users = [...ticketStakeholders, ...extraAdmins];
+    // Whoever opened it, when on the team, as their "my own actions" switches allow
+    const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...ticketStakeholders, ...extraAdmins], actorId: event.reporterId, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
     const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
@@ -115,14 +118,15 @@ export class TicketCreatedHandler {
       workspaceId: event.workspaceId,
       inAppPrefKey: 'inAppTicketCreated',
       emailPrefKey: 'emailTicketCreated',
+      actorId: event.reporterId,
       matrix: { prefKey: 'matrixTicketCreated', notice: { kind: 'ticket-created' } },
     });
 
     if (emailRecipients.size === 0) return;
 
     const template = new TicketCreatedTemplate();
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
-    const ticketUrl = `${frontendUrl}/dashboard/workspaces/${event.workspaceSlug}/tickets/${event.ticketId}`;
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
+    const ticketUrl = links.team(`tickets/${event.ticketId}`);
     const mailbox = event.mailboxId
       ? await this.mailboxRepository.findById(event.mailboxId)
       : null;
@@ -180,12 +184,11 @@ export class TicketCreatedHandler {
     }
 
     const lang = creator.language || 'en';
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
     // Their portal link while the portal is open; once it is closed, the dashboard or no link at all
     const workspace = await this.workspaceRepository.findById(event.workspaceId);
     const ticketUrl = await new ResolveTicketEmailLink(new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository)).execute({
-      frontendUrl,
-      workspaceSlug: event.workspaceSlug,
+      links,
       ticketId: event.ticketId,
       userId: creator.getId(),
       role: member.role,

@@ -29,6 +29,9 @@ interface Props {
   matrixTicketUnassigned?: boolean;
   matrixCommentCreated?: boolean;
   matrixTransferRequest?: boolean;
+  inAppOwnActions?: boolean;
+  emailOwnActions?: boolean;
+  matrixOwnActions?: boolean;
   matrixUnattendedReply?: boolean;
   matrixMentioned?: boolean;
   bellUnreadOnly?: boolean;
@@ -61,6 +64,9 @@ export interface UpdatePreferencesResponse {
   matrixTicketUnassigned: boolean;
   matrixCommentCreated: boolean;
   matrixTransferRequest: boolean;
+  inAppOwnActions: boolean;
+  emailOwnActions: boolean;
+  matrixOwnActions: boolean;
   matrixUnattendedReply: boolean;
   matrixMentioned: boolean;
   bellUnreadOnly: boolean;
@@ -102,6 +108,9 @@ export class UpdatePreferencesCommand implements Command<Props, UpdatePreference
       matrixTicketUnassigned: pref.matrixTicketUnassigned,
       matrixCommentCreated: pref.matrixCommentCreated,
       matrixTransferRequest: pref.matrixTransferRequest,
+      inAppOwnActions: pref.inAppOwnActions,
+      emailOwnActions: pref.emailOwnActions,
+      matrixOwnActions: pref.matrixOwnActions,
       matrixUnattendedReply: pref.matrixUnattendedReply,
       matrixMentioned: pref.matrixMentioned,
       bellUnreadOnly: pref.bellUnreadOnly,

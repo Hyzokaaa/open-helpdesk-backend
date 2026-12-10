@@ -62,7 +62,10 @@ export class WorkspaceAnalyticsController {
   @Public()
   @Get('public')
   async getPublic(@Param('slug') slug: string) {
-    const workspaceId = await this.resolveWorkspaceId(slug);
+    // Its old addresses too, as the portal itself: a visitor by an old link gets this workspace's choice
+    const workspace = await this.workspaceRepository.findBySlugOrAlias(slug);
+    if (!workspace) throw new EntityNotFoundError('Workspace not found');
+    const workspaceId = workspace.getId();
     const query = new GetWorkspacePublicAnalyticsQuery(this.analyticsRepository);
     return query.execute({ workspaceId });
   }

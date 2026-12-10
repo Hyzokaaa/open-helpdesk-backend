@@ -3,6 +3,7 @@ import { DomainValidationError, EntityNotFoundError } from '../../../shared/doma
 import { Workspace } from '../entities/workspace';
 import { WorkspaceRepository } from '../repositories/workspace.repository';
 
+import { CustomDomainHolder, claimOfCustomDomain } from './workspace-custom-domain-trust';
 interface VerifyCustomDomainProps {
   workspaceId: string;
 }
@@ -13,6 +14,8 @@ export interface DomainVerificationResult {
   txtValid: boolean;
   cnameTarget: string;
   txtRecord: string;
+  /** The workspace that held the domain and lost it (in the bin, or no longer pointing here): it is this one's now. */
+  releasedFrom?: CustomDomainHolder;
 }
 
 /** DNS names compare case-insensitively and may carry the root's trailing dot. */
@@ -71,7 +74,16 @@ export class VerifyCustomDomain {
     const dnsValid = await this.checkDns(domain);
     const txtValid = await keepsVerificationRecord(domain, token);
 
+    let releasedFrom: CustomDomainHolder | undefined;
     if (dnsValid && txtValid) {
+      // One domain, one workspace: another that proved it first keeps it, unless it lost it since
+      const holder = await this.repository.findVerifiedCustomDomainHolder(domain);
+      const claim = claimOfCustomDomain(holder, workspace.getId());
+      if (claim === 'taken') throw new DomainValidationError('This domain is already used by another workspace');
+      if (claim === 'release') {
+        await this.repository.releaseCustomDomain(holder!.id);
+        releasedFrom = holder!;
+      }
       workspace.customDomainVerified = true;
       workspace.customDomainCheckFailures = 0;
       workspace.customDomainFailingSince = null;
@@ -83,6 +95,7 @@ export class VerifyCustomDomain {
       dnsValid,
       txtValid,
       cnameTarget: this.expectedCnameTarget,
+      ...(releasedFrom && { releasedFrom }),
       txtRecord: token,
     };
   }

@@ -27,7 +27,7 @@ export class SendMatrixDirectSkipped {
     const user = await this.userRepository.findById(props.userId);
     const text = matrixText(user?.language ?? null, 'dmSkipped', { count: props.count, app: APP_NAME });
     await this.client.sendMessage(bot.homeserverUrl, token, room.roomId, `ohd-dm-skipped-${room.getId()}-${Date.now()}`, {
-      msgtype: 'm.notice',
+      msgtype: 'm.text',
       body: `ℹ️ ${text}`,
       format: 'org.matrix.custom.html',
       formatted_body: `ℹ️ ${escapeHtml(text)}`,

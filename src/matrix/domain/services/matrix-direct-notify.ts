@@ -28,6 +28,7 @@ import { MATRIX_TEAM_ROLES } from './matrix-direct-bot-find';
 import { OpenMatrixDirectRoom } from './matrix-direct-room-open';
 import { ReachMatrixDirectRoom } from './matrix-direct-room-reach';
 
+import { WorkspaceLinks } from '../../../shared/domain/workspace-links';
 /** The throttle's key for a user's chat with a bot: its summary goes to that chat. */
 export function matrixDirectThrottleKey(botId: string, userId: string): string {
   return `direct:${botId}:${userId}`;
@@ -41,7 +42,7 @@ export interface MatrixDirectNotified {
 
 /**
  * Sends a personal notice to each user's direct chat with the workspace's bot (its own, else the
- * installation's), in their language and threaded under the ticket. Only to team members with a
+ * installation's), in their language and replying to the ticket's first notice. Only to team members with a
  * verified account. A user who left that chat has this bot's notices paused until they reconnect
  * it; the chats with other bots go on.
  */
@@ -60,7 +61,8 @@ export class NotifyMatrixDirect {
     private readonly memberRepository: WorkspaceMemberRepository,
     private readonly auditLogRepository: AuditLogRepository,
     private readonly openRoom: OpenMatrixDirectRoom,
-    private readonly frontendUrl: (workspaceId: string) => Promise<string>,
+    /** The workspace's links: short on its own domain, with its slug on the installation's address. */
+    private readonly workspaceLinks: (workspaceId: string, slug: string) => Promise<WorkspaceLinks>,
     private readonly throttle: MatrixNoticeThrottle,
     private readonly sleep: Sleep = realSleep,
   ) {}
@@ -70,7 +72,8 @@ export class NotifyMatrixDirect {
     const identities = (await this.identityRepository.findByUserIds(event.userIds)).filter((i) => matrixIdentityStatus(i) === 'verified');
     if (identities.length === 0) return result;
 
-    const workspace = await this.workspaceRepository.findBySlug(event.workspaceSlug);
+    // An old slug too: the workspace may have moved between the event and now
+    const workspace = await this.workspaceRepository.findBySlugOrAlias(event.workspaceSlug);
     if (!workspace || workspace.isSuspended()) return result;
     const ticket = await this.ticketRepository.findById(event.ticketId);
     if (!ticket || ticket.workspaceId !== workspace.getId() || ticket.deletedAt) return result;
@@ -79,7 +82,7 @@ export class NotifyMatrixDirect {
     if (!bot || !token) return result;
 
     const users = new Map((await this.userRepository.findByIds(identities.map((i) => i.userId))).map((u) => [u.getId(), u]));
-    const url = `${await this.frontendUrl(workspace.getId())}/dashboard/workspaces/${workspace.slug}/tickets/${ticket.getId()}`;
+    const url = (await this.workspaceLinks(workspace.getId(), workspace.slug)).team(`tickets/${ticket.getId()}`);
     const occurrence = this.idGenerator.create();
     for (const identity of identities) {
       const user = users.get(identity.userId);

@@ -24,10 +24,14 @@ export class CommentModel {
   ticketId!: string;
 
   @ManyToOne(() => UserModel)
-  author!: UserModel;
+  author!: UserModel | null;
 
-  @Column()
-  authorId!: string;
+  /** Null for an automatic message, which automatedBy then names. */
+  @Column({ type: 'varchar', nullable: true })
+  authorId!: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  automatedBy!: { ruleId: string; ruleName: string } | null;
 
   @Column('simple-array', { default: '' })
   mentionedUserIds!: string[];

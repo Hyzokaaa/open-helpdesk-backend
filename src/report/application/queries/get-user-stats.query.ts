@@ -133,7 +133,7 @@ export class GetUserStatsQuery {
   private async getOverview(props: Props): Promise<UserStatsResult['overview']> {
     const [resolvedTotal] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND "resolvedById" = $2 AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1 AND "resolvedById" = $2 AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "discardReason" IS NULL`,
       [props.workspaceId, props.targetUserId],
     );
@@ -141,21 +141,21 @@ export class GetUserStatsQuery {
     const rpDate = this.dateClause('"resolvedAt"', 3, props);
     const [resolvedPeriod] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND "resolvedById" = $2${rpDate.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1 AND "resolvedById" = $2${rpDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "discardReason" IS NULL`,
       [props.workspaceId, props.targetUserId, ...rpDate.params],
     );
 
     const [totalAssigned] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND "assigneeId" = $2 AND "deletedAt" IS NULL`,
+       WHERE "workspaceId" = $1 AND "assigneeId" = $2 AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId],
     );
 
     const [activeTickets] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
        WHERE "workspaceId" = $1 AND "assigneeId" = $2
-         AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL`,
+         AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId],
     );
 
@@ -163,7 +163,7 @@ export class GetUserStatsQuery {
     const [avgResolution] = await this.dataSource.query(
       `SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600) as avg_hours
        FROM tickets
-       WHERE "workspaceId" = $1 AND "resolvedById" = $2${arDate.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1 AND "resolvedById" = $2${arDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "discardReason" IS NULL`,
       [props.workspaceId, props.targetUserId, ...arDate.params],
     );
@@ -177,7 +177,7 @@ export class GetUserStatsQuery {
          FROM comments c
          WHERE c."ticketId" = t.id AND c."authorId" = $2
        ) fr ON fr.first_response IS NOT NULL
-       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL`,
+       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...frDate.params],
     );
 
@@ -189,7 +189,7 @@ export class GetUserStatsQuery {
        FROM csat_responses cr
        INNER JOIN tickets t ON t.id = cr."ticketId"
        WHERE cr."workspaceId" = $1 AND t."resolvedById" = $2${csDate.sql}
-         AND cr.rating IS NOT NULL AND t."deletedAt" IS NULL`,
+         AND cr.rating IS NOT NULL AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...csDate.params],
     );
 
@@ -206,7 +206,7 @@ export class GetUserStatsQuery {
   }
 
   private async getTicketsByStatus(props: Props): Promise<TicketsByStatusRow[]> {
-    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND t."assigneeId" = $2 AND t."deletedAt" IS NULL`, [props.workspaceId, props.targetUserId]);
+    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND t."assigneeId" = $2 AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`, [props.workspaceId, props.targetUserId]);
   }
 
   private async getResolutionTrend(props: Props): Promise<{ date: string; resolved: number }[]> {
@@ -215,7 +215,7 @@ export class GetUserStatsQuery {
       `SELECT DATE("resolvedAt") as date, COUNT(*) as count
        FROM tickets
        WHERE "workspaceId" = $1 AND "resolvedById" = $2${dc.sql}
-         AND "deletedAt" IS NULL AND "discardReason" IS NULL
+         AND "deletedAt" IS NULL AND NOT "excludedFromMetrics" AND "discardReason" IS NULL
        GROUP BY DATE("resolvedAt") ORDER BY date`,
       [props.workspaceId, props.targetUserId, ...dc.params],
     );
@@ -234,21 +234,21 @@ export class GetUserStatsQuery {
 
     const [ticketsCreated] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND "reporterId" = $2${dc.sql} AND "deletedAt" IS NULL`,
+       WHERE "workspaceId" = $1 AND "reporterId" = $2${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...dc.params],
     );
 
     const [ticketsResolved] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
        WHERE "workspaceId" = $1 AND "reporterId" = $2 AND status = 'resolved'${dc.sql}
-         AND "deletedAt" IS NULL`,
+         AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...dc.params],
     );
 
     const [ticketsPending] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
        WHERE "workspaceId" = $1 AND "reporterId" = $2
-         AND status NOT IN ('resolved', 'discarded')${dc.sql} AND "deletedAt" IS NULL`,
+         AND status NOT IN ('resolved', 'discarded')${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...dc.params],
     );
 
@@ -256,7 +256,7 @@ export class GetUserStatsQuery {
       `SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600) as avg_hours
        FROM tickets
        WHERE "workspaceId" = $1 AND "reporterId" = $2
-         AND "resolvedAt" IS NOT NULL${dc.sql} AND "deletedAt" IS NULL`,
+         AND "resolvedAt" IS NOT NULL${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...dc.params],
     );
 
@@ -268,7 +268,7 @@ export class GetUserStatsQuery {
        FROM csat_responses cr
        INNER JOIN tickets t ON t.id = cr."ticketId"
        WHERE cr."workspaceId" = $1 AND t."reporterId" = $2
-         AND cr.rating IS NOT NULL${csDate.sql} AND t."deletedAt" IS NULL`,
+         AND cr.rating IS NOT NULL${csDate.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...csDate.params],
     );
 
@@ -289,7 +289,7 @@ export class GetUserStatsQuery {
   }
 
   private async getReporterTicketsByStatus(props: Props): Promise<TicketsByStatusRow[]> {
-    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND t."reporterId" = $2 AND t."deletedAt" IS NULL`, [props.workspaceId, props.targetUserId]);
+    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND t."reporterId" = $2 AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`, [props.workspaceId, props.targetUserId]);
   }
 
   private async getCreationTrend(props: Props): Promise<{ date: string; resolved: number }[]> {
@@ -301,7 +301,7 @@ export class GetUserStatsQuery {
       `SELECT DATE(${dateExpr}) as date, COUNT(*) as count
        FROM tickets
        WHERE "workspaceId" = $1 AND "reporterId" = $2${dc.sql}
-         AND "deletedAt" IS NULL
+         AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
        GROUP BY DATE(${dateExpr}) ORDER BY date`,
       [props.workspaceId, props.targetUserId, ...dc.params],
     );

@@ -3,6 +3,8 @@ import { PaginatedResult } from '../../../shared/domain/paginated-result';
 import { AuditLogFilters, AuditLogRepository } from '../../domain/repositories/audit-log.repository';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
+import { AuditActorRepository } from '../../domain/repositories/audit-actor.repository';
+import { AuditActorView, auditActorName, auditActorView } from '../../domain/audit-actor-view';
 
 interface Props {
   workspaceId: string;
@@ -25,15 +27,23 @@ export interface AuditLogItem {
   level: string;
   source: string | null;
   createdAt?: Date;
+  /** Who acted, by name (their email when they have none), also when they left; null for the system. */
+  userName?: string | null;
 }
 
-export class ListAuditLogQuery implements Query<Props, PaginatedResult<AuditLogItem>> {
+export interface AuditLogPage extends PaginatedResult<AuditLogItem> {
+  /** The people who acted on this page, by id, whether or not they are still members. */
+  actors?: Record<string, AuditActorView>;
+}
+
+export class ListAuditLogQuery implements Query<Props, AuditLogPage> {
   constructor(
     private readonly repository: AuditLogRepository,
     private readonly ensurePermission: EnsureWorkspacePermission,
+    private readonly actorRepository?: AuditActorRepository,
   ) {}
 
-  async execute(props: Props): Promise<PaginatedResult<AuditLogItem>> {
+  async execute(props: Props): Promise<AuditLogPage> {
     await this.ensurePermission.execute({
       workspaceId: props.workspaceId,
       userId: props.userId,
@@ -48,7 +58,10 @@ export class ListAuditLogQuery implements Query<Props, PaginatedResult<AuditLogI
       props.limit,
     );
 
+    const actors = this.actorRepository ? await this.describeActors(props.workspaceId, result.items.map((e) => e.userId)) : undefined;
+
     return {
+      ...(actors && { actors }),
       items: result.items.map((entry) => ({
         id: entry.getId(),
         action: entry.action,
@@ -61,10 +74,17 @@ export class ListAuditLogQuery implements Query<Props, PaginatedResult<AuditLogI
         level: entry.level,
         source: entry.source,
         createdAt: entry.createdAt,
+        ...(actors && { userName: entry.userId && actors[entry.userId] ? auditActorName(actors[entry.userId]) : null }),
       })),
       total: result.total,
       page: result.page,
       limit: result.limit,
     };
+  }
+
+  private async describeActors(workspaceId: string, userIds: (string | null)[]): Promise<Record<string, AuditActorView>> {
+    const ids = [...new Set(userIds.filter((id): id is string => !!id))];
+    const found = await this.actorRepository!.findActors(workspaceId, ids);
+    return Object.fromEntries(found.map((a) => [a.userId, auditActorView(a)]));
   }
 }

@@ -19,6 +19,8 @@ const STATUS_MAP: Record<string, number> = {
   TooManyRequestsError: HttpStatus.TOO_MANY_REQUESTS,
   // 423 Locked (Nest has no name for it): the workspace exists but is off
   WorkspaceSuspendedError: 423,
+  // AI is not configured, or its provider failed: the rest of the app keeps working
+  AiUnavailableError: HttpStatus.SERVICE_UNAVAILABLE,
 };
 
 /** Told about every refused request, to audit it. Failing to record never changes the response. */

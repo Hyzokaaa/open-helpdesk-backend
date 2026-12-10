@@ -15,9 +15,10 @@ import { CreateComment } from '../../../comment/domain/services/comment-create';
 import { CreateAttachment } from '../../../attachment/domain/services/attachment-create';
 import { TicketPriority } from '../../../ticket/domain/enums/ticket-priority.enum';
 import { TicketSource } from '../../../ticket/domain/enums/ticket-source.enum';
+import { TicketStatus } from '../../../ticket/domain/enums/ticket-status.enum';
 import { TicketCategoryRepository } from '../../../project/domain/repositories/ticket-category.repository';
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
-import { TicketCreatedEvent, NewCommentEvent } from '../../../email/domain/events';
+import { TicketCreatedEvent, NewCommentEvent, AutomatedCommentEvent } from '../../../email/domain/events';
 import { ParsedInboundEmail } from '../../infrastructure/imap/imap-email-parser';
 import { EvaluateEmailRules, EmailRuleResult } from '../../../email-rule/domain/services/email-rule-evaluate';
 import { OrganizationRepository } from '../../../organization/domain/repositories/organization.repository';
@@ -301,17 +302,17 @@ export class RouteInboundEmail {
     }
 
     // 5. Create new ticket (in the workspace found at the start)
-    // Resolve organization: email rule takes priority, fallback to auto-enroll by domain
-    let organizationId: string | null = ruleResult.organizationId ?? null;
-    if (!organizationId && this.organizationRepository) {
-      const autoEnroll = new AutoEnrollOrganization(this.organizationRepository);
-      const result = await autoEnroll.execute(parsed.fromAddress, workspaceId);
-      organizationId = result.organizationId;
-    }
-    if (organizationId) {
+    // The ticket's organization: a rule's first, else the one of the sender's email domain. Only the
+    // domain makes the sender a member of it: a rule is about the ticket, not the person (a shared
+    // no-reply@ sending for many clients would otherwise join the first organization a rule names)
+    const ofDomain = this.organizationRepository
+      ? (await new AutoEnrollOrganization(this.organizationRepository).execute(parsed.fromAddress, workspaceId)).organizationId
+      : null;
+    const organizationId: string | null = ruleResult.organizationId ?? ofDomain;
+    if (ofDomain) {
       const member = await this.memberRepository.findByWorkspaceAndUser(workspaceId, user.getId());
       if (member && !member.organizationId) {
-        member.organizationId = organizationId;
+        member.organizationId = ofDomain;
         await this.memberRepository.update(member);
       }
     }
@@ -343,6 +344,7 @@ export class RouteInboundEmail {
       projectId: fromRules.projectId,
       customFields: fromRules.customFields,
       statusId: ruleResult.statusId ?? null,
+      statusCountsInMetrics: ruleResult.statusCountsInMetrics,
       // Written to a closed ticket after its window: a new one, linked to it
       followUpOfId,
       // Copied once: a later change of the mailbox leaves this ticket as it was born
@@ -372,6 +374,8 @@ export class RouteInboundEmail {
       mailboxId: mailbox.getId(),
       receivedAddress,
       ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
+      // Resolved by a rule on arrival: the team hears of it only when the rule says so
+      ...(ticket.status === TicketStatus.RESOLVED && ruleResult.statusNotifiesTeam !== true && { quietForTeam: true }),
     };
     if (this.ruleEffects && ruleResult.appliedRules.length > 0) {
       effects = await this.ruleEffects.after(ruleResult, ticket, { id: workspace.getId(), slug: workspace.slug }, effects, unassignedWork);
@@ -381,6 +385,32 @@ export class RouteInboundEmail {
     await this.uploadAttachments(parsed, ticket.getId(), null, user.getId());
 
     this.eventPublisher.emit('ticket.created', ticketEvent);
+
+    // The rules' automatic messages, after the ticket's own notices; never for a machine's email
+    // or one taken quietly, which the customer side is not written to
+    for (const auto of ruleResult.comments ?? []) {
+      const comment = await this.createComment.execute({
+        ticketId: ticket.getId(),
+        content: textToHtml(auto.text),
+        authorId: null,
+        automatedBy: { ruleId: auto.rule.id, ruleName: auto.rule.name },
+      });
+      if (parsed.automatic || parsed.withoutCustomerEmails) continue;
+      const automated: AutomatedCommentEvent = {
+        ticketId: ticket.getId(),
+        ticketName: ticket.name,
+        ticketNumber: ticketReferenceOf(ticket),
+        commentId: comment.getId(),
+        commentContent: comment.content,
+        assigneeId: ticket.assigneeId,
+        workspaceId: workspace.getId(),
+        workspaceName: workspace.name,
+        workspaceSlug: workspace.slug,
+        mailboxId: mailbox.getId(),
+        ruleName: auto.rule.name,
+      };
+      this.eventPublisher.emit('comment.automated', automated);
+    }
 
     return {
       action: 'ticket-created',

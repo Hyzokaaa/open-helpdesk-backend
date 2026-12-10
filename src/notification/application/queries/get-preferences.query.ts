@@ -32,6 +32,9 @@ export interface PreferencesResponse {
   matrixTicketUnassigned: boolean;
   matrixCommentCreated: boolean;
   matrixTransferRequest: boolean;
+  inAppOwnActions: boolean;
+  emailOwnActions: boolean;
+  matrixOwnActions: boolean;
   matrixUnattendedReply: boolean;
   matrixMentioned: boolean;
   bellUnreadOnly: boolean;
@@ -64,6 +67,9 @@ const DEFAULTS: PreferencesResponse = {
   matrixTicketUnassigned: true,
   matrixCommentCreated: true,
   matrixTransferRequest: true,
+  inAppOwnActions: true,
+  emailOwnActions: true,
+  matrixOwnActions: true,
   matrixUnattendedReply: true,
   matrixMentioned: true,
   bellUnreadOnly: false,
@@ -103,6 +109,9 @@ export class GetPreferencesQuery implements Query<Props, PreferencesResponse> {
       matrixTicketUnassigned: pref.matrixTicketUnassigned,
       matrixCommentCreated: pref.matrixCommentCreated,
       matrixTransferRequest: pref.matrixTransferRequest,
+      inAppOwnActions: pref.inAppOwnActions,
+      emailOwnActions: pref.emailOwnActions,
+      matrixOwnActions: pref.matrixOwnActions,
       matrixUnattendedReply: pref.matrixUnattendedReply,
       matrixMentioned: pref.matrixMentioned,
       bellUnreadOnly: pref.bellUnreadOnly,

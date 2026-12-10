@@ -6,7 +6,6 @@ import { EmailRuleReferences } from '../../../domain/repositories/email-rule-ref
 import { idList, parseNotifyTargets } from '../../../domain/email-rule-actions';
 import { ruleCustomFieldValue } from '../../../domain/email-rule-custom-field-value';
 import { TicketPriority } from '../../../../ticket/domain/enums/ticket-priority.enum';
-import { TicketStatus } from '../../../../ticket/domain/enums/ticket-status.enum';
 
 const TEAM_ROLES = ['admin', 'supervisor', 'agent'];
 
@@ -17,8 +16,8 @@ const TABLES: Partial<Record<EmailRuleActionType, { table: string; where: string
   [EmailRuleActionType.SET_CATEGORY]: { table: 'ticket_categories', where: 'TRUE', what: 'category' },
   [EmailRuleActionType.SET_PROJECT]: { table: 'projects', where: '"deletedAt" IS NULL', what: 'project' },
   [EmailRuleActionType.ADD_TAGS]: { table: 'tags', where: 'TRUE', what: 'tag' },
-  // A rule cannot resolve a ticket the moment it arrives: it would count as solved in no time
-  [EmailRuleActionType.SET_STATUS]: { table: 'ticket_statuses', where: `"isActive" AND behaviour <> '${TicketStatus.RESOLVED}'`, what: 'status (active, and not a resolved one)' },
+  // A resolved one too: the ticket is then left out of the reports unless the action says it counts
+  [EmailRuleActionType.SET_STATUS]: { table: 'ticket_statuses', where: '"isActive"', what: 'status (active)' },
 };
 
 @Injectable()

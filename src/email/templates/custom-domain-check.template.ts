@@ -3,7 +3,7 @@ import { t } from './i18n';
 import { escapeHtml } from '../../shared/domain/sanitize-html';
 import { singleLineText } from '../../shared/domain/sanitize-plain-text';
 
-export type CustomDomainCheckKind = 'failing' | 'distrusted';
+export type CustomDomainCheckKind = 'failing' | 'distrusted' | 'released';
 
 interface Data {
   kind: CustomDomainCheckKind;
@@ -30,8 +30,8 @@ export class CustomDomainCheckTemplate {
     };
     return emailLayout(data.lang, [
       headlineHtml(t(`customDomainCheck.${data.kind}.title`, data.lang, vars)),
-      noticeHtml(t(`customDomainCheck.${data.kind}.body`, data.lang, vars), { tone: data.kind === 'distrusted' ? 'danger' : 'warning' }),
-      paragraphsHtml(t('customDomainCheck.fix', data.lang, vars)),
+      noticeHtml(t(`customDomainCheck.${data.kind}.body`, data.lang, vars), { tone: data.kind === 'failing' ? 'warning' : 'danger' }),
+      paragraphsHtml(t(data.kind === 'released' ? 'customDomainCheck.released.fix' : 'customDomainCheck.fix', data.lang, vars)),
       actionButtonHtml(data.settingsUrl, t('customDomainCheck.button', data.lang)),
     ], { footer: [t('email.why.admin', data.lang, { workspaceName: escapeHtml(data.workspaceName) })] });
   }

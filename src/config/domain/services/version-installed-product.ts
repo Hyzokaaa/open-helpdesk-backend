@@ -3,13 +3,47 @@ export interface ProductRelease {
   components: { backend?: string | null; client?: string | null };
 }
 
+const VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Orders versions as semver does: a pre-release such as development work (1.43.0-dev.48+5116502)
+ * comes before the release it leads to (1.43.0), build metadata (+5116502) does not count, and
+ * pre-release parts compare as numbers when both are numeric (dev.9 before dev.48).
+ */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  const ma = a.trim().match(VERSION);
+  const mb = b.trim().match(VERSION);
+  if (!ma || !mb) return 0;
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(ma[i]) - Number(mb[i]);
+    if (diff !== 0) return diff;
+  }
+  return comparePreRelease(ma[4], mb[4]);
+}
+
+function comparePreRelease(a: string | undefined, b: string | undefined): number {
+  if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? 1 : -1;
+  const pa = a.split('.');
+  const pb = b.split('.');
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if (pa[i] === undefined) return -1;
+    if (pb[i] === undefined) return 1;
+    const na = /^\d+$/.test(pa[i]) ? Number(pa[i]) : null;
+    const nb = /^\d+$/.test(pb[i]) ? Number(pb[i]) : null;
+    if (na !== null && nb !== null) {
+      if (na !== nb) return na - nb;
+    } else if (na !== null || nb !== null) {
+      return na !== null ? -1 : 1;
+    } else if (pa[i] !== pb[i]) {
+      return pa[i] < pb[i] ? -1 : 1;
+    }
   }
   return 0;
+}
+
+/** Whether a version is development work (or any pre-release) rather than a release. */
+export function isPreRelease(version: string): boolean {
+  return VERSION.exec(version.trim())?.[4] !== undefined;
 }
 
 /**
@@ -35,8 +69,8 @@ export function findInstalledProduct(
   return matches.sort(compareVersions)[matches.length - 1];
 }
 
-/** The client version the browser reports, kept only when it is a plain X.Y.Z version. */
+/** The client version the browser reports, kept only when it is a well-formed version (a release or development work). */
 export function parseClientVersion(value: string | undefined | null): string | null {
   const version = value?.trim();
-  return version && /^\d+\.\d+\.\d+$/.test(version) ? version : null;
+  return version && VERSION.test(version) && !version.startsWith('v') ? version : null;
 }

@@ -14,7 +14,6 @@ import { MockWorkspaceMemberRepository } from '../../mocks/mock-workspace-member
 const kind = (key: string, audience: NoticeKind['audience'], overrides: Partial<NoticeKind> = {}): NoticeKind => ({
   key, audience,
   label: { en: key, es: key }, description: { en: '', es: '' }, headline: { en: '', es: '' }, action: { en: '', es: '' }, icon: '',
-  defaults: { inApp: true, email: true, matrix: false },
   ...overrides,
 });
 
@@ -59,12 +58,12 @@ describe('Choosing which notices that are not about a ticket to get', () => {
     expect(await find('cli')).toEqual([]);
   });
 
-  it('shows the defaults until the person chooses, and a mandatory channel as on and locked', async () => {
+  it('shows every channel on until the person chooses, and a mandatory channel as on and locked', async () => {
     const [joined, payment] = await find('ana');
     expect(joined.channels).toEqual({
       inApp: { enabled: true, mandatory: false },
       email: { enabled: true, mandatory: false },
-      matrix: { enabled: false, mandatory: false },
+      matrix: { enabled: true, mandatory: false },
     });
     expect(payment.channels.email).toEqual({ enabled: true, mandatory: true });
   });

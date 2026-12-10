@@ -1,4 +1,8 @@
 import { EmailOptOuts } from '../../../../email/domain/services/email-opt-outs';
+import { STORAGE_SERVICE } from '../../../../shared/shared.module';
+import { DescribeWorkspacePeople } from '../../../../workspace/domain/services/workspace-people-describe';
+import { StorageService } from '../../../../shared/domain/storage-service';
+import { SummarizeUsersWithPhoto } from '../../../../user/domain/services/user-summarize-with-photo';
 import { userAuditLabel } from '../../../../user/domain/user-audit-label';
 import {
   Body,
@@ -116,6 +120,7 @@ import { TypeOrmSystemLanguageSettingsRepository } from '../../../../user/infras
 @Controller('workspaces/:slug/tickets')
 export class TicketController {
   constructor(
+    @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
     @Inject() private readonly ticketRepository: TypeOrmTicketRepository,
     @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
     @Inject() private readonly portalAccessRepository: TypeOrmTicketPortalAccessRepository,
@@ -232,7 +237,10 @@ export class TicketController {
   ) {
     const workspace = await this.resolveWorkspace(slug);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    const query = new ListTicketsQuery(this.ticketRepository, ensurePermission, new TicketReferenceFormats(this.ticketReferenceRepository));
+    const query = new ListTicketsQuery(
+      this.ticketRepository, ensurePermission, new TicketReferenceFormats(this.ticketReferenceRepository), undefined,
+      new SummarizeUsersWithPhoto(this.userRepository, this.storage),
+    );
     return query.execute({
       workspaceId: workspace.getId(),
       userId: user.userId,
@@ -298,7 +306,7 @@ export class TicketController {
   ) {
     const workspace = await this.resolveWorkspace(slug);
     const ensureAccess = this.createEnsureTicketAccess();
-    const query = new GetTicketQuery(this.ticketRepository, ensureAccess, new SummarizeUsers(this.userRepository), this.auditLogRepository, this.emailQuoteRepository, this.commentRepository, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
+    const query = new GetTicketQuery(this.ticketRepository, ensureAccess, new SummarizeUsers(this.userRepository), this.auditLogRepository, this.emailQuoteRepository, this.commentRepository, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository), new DescribeWorkspacePeople(this.memberRepository, this.storage));
     return query.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 
@@ -629,7 +637,7 @@ export class TicketController {
     @CurrentUser() user: AuthUser,
   ) {
     const workspace = await this.resolveWorkspace(slug);
-    const query = new ListTicketParticipantsQuery(this.participantRepository, this.userRepository, this.createEnsureTicketAccess());
+    const query = new ListTicketParticipantsQuery(this.participantRepository, this.userRepository, this.createEnsureTicketAccess(), new DescribeWorkspacePeople(this.memberRepository, this.storage));
     return query.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 

@@ -1,12 +1,13 @@
 {
   "name": "open-helpdesk-core",
-  "version": "1.39.0",
+  "version": "1.43.0",
   "description": "Open Helpdesk - Multi-tenant ticket system",
   "license": "AGPL-3.0",
   "main": "dist/app.module.js",
   "types": "dist/app.module.d.ts",
   "scripts": {
     "build": "nest build",
+    "postbuild": "node scripts/build-version.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -14,6 +15,7 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
+    "ai-prices:update": "npx ts-node -P ./tsconfig.json ./scripts/update-ai-prices.ts",
     "seed": "npx ts-node -P ./tsconfig.json -r tsconfig-paths/register ./scripts/seed-dev.ts",
     "db:drop": "docker compose down -v && docker compose up -d postgres",
     "migration:generate:clean": "node ./scripts/generate-migration-clean.js",
@@ -29,6 +31,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@aws-sdk/client-s3": "^3.700.0",
     "@aws-sdk/s3-request-presigner": "^3.700.0",
     "@nestjs/common": "^10.4.0",

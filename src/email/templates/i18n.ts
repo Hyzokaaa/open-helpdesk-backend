@@ -292,6 +292,22 @@ const translations: Translations = {
     en: 'Since {date}, the DNS of {domain}, the custom domain of "{workspace}", does not point to this installation. To keep your team safe in case the domain is now someone else\'s, signing in on it always asks for the password until it points here again.',
     es: 'Desde el {date}, el DNS de {domain}, el dominio propio de "{workspace}", no apunta a esta instalación. Para proteger a tu equipo por si el dominio ya es de otra persona, al entrar en él siempre se pedirá la contraseña hasta que vuelva a apuntar aquí.',
   },
+  'customDomainCheck.released.subject': {
+    en: '{domain} is no longer the domain of your helpdesk',
+    es: '{domain} ya no es el dominio de tu helpdesk',
+  },
+  'customDomainCheck.released.title': {
+    en: '{domain} now belongs to another workspace',
+    es: '{domain} pertenece ahora a otro workspace',
+  },
+  'customDomainCheck.released.body': {
+    en: 'The DNS of {domain}, the custom domain of "{workspace}", stopped pointing to this installation, and another workspace has now proved it controls the domain. It is that workspace\'s now: "{workspace}" keeps working at the installation\'s own address.',
+    es: 'El DNS de {domain}, el dominio propio de "{workspace}", dejó de apuntar a esta instalación, y otro workspace ha demostrado ahora que controla el dominio. Ahora es de ese workspace: "{workspace}" sigue funcionando en la dirección de la instalación.',
+  },
+  'customDomainCheck.released.fix': {
+    en: 'If the domain is still yours, point its DNS here again and verify it in the workspace settings. Otherwise, set a new domain there.',
+    es: 'Si el dominio sigue siendo tuyo, vuelve a apuntar su DNS aquí y verifícalo en la configuración del workspace. Si no, pon un dominio nuevo allí.',
+  },
   'customDomainCheck.fix': {
     en: 'If you changed the DNS on purpose, remove or update the domain in the workspace settings. Otherwise, restore its CNAME record; once the check passes again, everything goes back to normal by itself.',
     es: 'Si cambiaste el DNS a propósito, quita o actualiza el dominio en la configuración del workspace. Si no, restaura su registro CNAME; en cuanto la comprobación vuelva a pasar, todo vuelve a la normalidad solo.',

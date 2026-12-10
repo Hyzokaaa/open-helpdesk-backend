@@ -28,6 +28,8 @@ import { NestEventPublisher } from '../../../../shared/infrastructure/nest-event
 import { BcryptPasswordHasher } from '../../../../shared/infrastructure/bcrypt-password-hasher';
 import { GetUserProfileQuery } from '../../../application/queries/get-user-profile.query';
 import { ListUsersQuery } from '../../../application/queries/list-users.query';
+import { LookupUsersQuery } from '../../../application/queries/lookup-users.query';
+import { UserDirectoryRequestDto, UserLookupRequestDto } from '../dto/user-directory.request';
 import { CreateUser } from '../../../domain/services/user-create';
 import { RegisterUserCommand } from '../../../application/commands/register-user.command';
 import { UpdateUserProfileCommand } from '../../../application/commands/update-user-profile.command';
@@ -61,7 +63,6 @@ import { UpdateUserDateFormatRequest } from '../dto/update-user-date-format.requ
 import { UpdateUserTimezoneRequest } from '../dto/update-user-timezone.request';
 import { UpdateUserTicketOpenModeRequest } from '../dto/update-user-ticket-open-mode.request';
 import { ChangePasswordRequest } from '../dto/change-password.request';
-import { SortDto } from '../../../../shared/nest/dto/sort.dto';
 import { imageUploadOptions } from '../../../../shared/infrastructure/nest/image-upload-options';
 import { normalizeUserName } from '../../../domain/user-name';
 import { TypeOrmSystemLanguageSettingsRepository } from '../../typeorm/repositories/typeorm-system-language-settings.repository';
@@ -331,10 +332,19 @@ export class UserController {
     return result;
   }
 
+  /** The installation's directory, searched and paged. System administrators only. */
   @Get()
-  list(@Query() sort: SortDto, @CurrentUser() user: AuthUser) {
-    const query = new ListUsersQuery(this.userRepository, this.storage);
-    return query.execute({ sort, requestingUserIsAdmin: user.isSystemAdmin });
+  list(@Query() query: UserDirectoryRequestDto, @CurrentUser() user: AuthUser) {
+    return new ListUsersQuery(this.userRepository, this.storage).execute({
+      request: { search: query.q, status: query.status, sortBy: query.sort, sortOrder: query.order, page: query.page, limit: query.limit },
+      requestingUserIsAdmin: user.isSystemAdmin,
+    });
+  }
+
+  /** People matching what was typed, for pickers. System administrators only. */
+  @Get('lookup')
+  lookup(@Query() query: UserLookupRequestDto, @CurrentUser() user: AuthUser) {
+    return new LookupUsersQuery(this.userRepository, this.storage).execute({ search: query.q, limit: query.limit, requestingUserIsAdmin: user.isSystemAdmin });
   }
 
   @Throttle({ default: { ttl: 60000, limit: 3 } })

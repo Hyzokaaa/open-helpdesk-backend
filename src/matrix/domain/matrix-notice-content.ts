@@ -17,10 +17,14 @@ export interface MatrixNotice {
 }
 
 /**
- * The m.notice for a notice: plain body plus HTML, answering in the ticket's thread when there is
- * one, and asking clients not to preview the link (it would show the login page in every notice).
+ * The message for a notice: plain body plus HTML, replying to the ticket's first notice when there
+ * is one, and asking clients not to preview the link (it would show the login page in every notice).
+ *
+ * It is an m.text, not an m.notice: the default push rule `.m.rule.suppress_notices` silences every
+ * m.notice, mentions included, so the person would never be notified. And it is a plain reply, not
+ * a thread answer: Element keeps thread answers out of the room's timeline, where they go unseen.
  */
-export function matrixNoticeContent(notice: MatrixNotice, threadRootEventId: string | null): MatrixMessageContent {
+export function matrixNoticeContent(notice: MatrixNotice, replyToEventId: string | null): MatrixMessageContent {
   const details = notice.details.filter(Boolean).join(' · ');
   const body = [
     `${notice.icon} ${notice.headline}${notice.subject ? ` · ${notice.subject}` : ''}`,
@@ -37,40 +41,33 @@ export function matrixNoticeContent(notice: MatrixNotice, threadRootEventId: str
   ].filter(Boolean).join('<br>');
 
   return {
-    msgtype: 'm.notice',
+    msgtype: 'm.text',
     body,
     format: 'org.matrix.custom.html',
     formatted_body: html,
     'com.beeper.linkpreviews': [],
-    ...inThread(threadRootEventId),
+    ...replyingTo(replyToEventId),
   };
 }
 
-/** A file already uploaded to the homeserver (mxc://…), as an image or a file message in the ticket's thread. */
-export function matrixFileContent(file: MatrixNoticeFile, contentUri: string, threadRootEventId: string | null): MatrixMessageContent {
+/** A file already uploaded to the homeserver (mxc://…), as an image or a file message replying to the ticket's first notice. */
+export function matrixFileContent(file: MatrixNoticeFile, contentUri: string, replyToEventId: string | null): MatrixMessageContent {
   return {
     msgtype: matrixFileKind(file.mimeType) === 'image' ? 'm.image' : 'm.file',
     body: file.name,
     filename: file.name,
     url: contentUri,
     info: { mimetype: file.mimeType, size: file.size },
-    ...inThread(threadRootEventId),
+    ...replyingTo(replyToEventId),
   };
 }
 
-/** A short plain notice in the ticket's thread (a file that could not be sent). */
-export function matrixThreadNoteContent(text: string, threadRootEventId: string | null): MatrixMessageContent {
-  return { msgtype: 'm.notice', body: text, ...inThread(threadRootEventId) };
+/** A short m.notice replying to the ticket's first notice (a file that could not be sent): seen, but it does not notify. */
+export function matrixReplyNoteContent(text: string, replyToEventId: string | null): MatrixMessageContent {
+  return { msgtype: 'm.notice', body: text, ...replyingTo(replyToEventId) };
 }
 
-function inThread(threadRootEventId: string | null): MatrixMessageContent {
-  if (!threadRootEventId) return {};
-  return {
-    'm.relates_to': {
-      rel_type: 'm.thread',
-      event_id: threadRootEventId,
-      is_falling_back: true,
-      'm.in_reply_to': { event_id: threadRootEventId },
-    },
-  };
+function replyingTo(eventId: string | null): MatrixMessageContent {
+  if (!eventId) return {};
+  return { 'm.relates_to': { 'm.in_reply_to': { event_id: eventId } } };
 }

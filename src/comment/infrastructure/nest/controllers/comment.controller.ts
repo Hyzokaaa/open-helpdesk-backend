@@ -24,6 +24,9 @@ import { TypeOrmCommentRepository } from "../../typeorm/repositories/typeorm-com
 import { TypeOrmCommentEditRepository } from "../../typeorm/repositories/typeorm-comment-edit.repository";
 import { TypeOrmTicketRepository } from "../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket.repository";
 import { TypeOrmWorkspaceRepository } from "../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository";
+import { STORAGE_SERVICE } from "../../../../shared/shared.module";
+import { StorageService } from "../../../../shared/domain/storage-service";
+import { DescribeWorkspacePeople } from "../../../../workspace/domain/services/workspace-people-describe";
 import { TypeOrmWorkspaceMemberRepository } from "../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository";
 import { EnsureWorkspacePermission } from "../../../../workspace/domain/services/workspace-ensure-permission";
 import { TypeOrmUserRepository } from "../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository";
@@ -65,6 +68,7 @@ export class CommentController {
     @Inject() private readonly commentEditRepository: TypeOrmCommentEditRepository,
     @Inject() private readonly attachmentRepository: TypeOrmAttachmentRepository,
     @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
+    @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
 
   @Post()
@@ -112,7 +116,7 @@ export class CommentController {
     @CurrentUser() user: AuthUser,
   ) {
     const workspace = await this.resolveWorkspace(slug);
-    const query = new ListTicketCommentsQuery(this.commentRepository, this.createEnsureTicketAccess(), new SummarizeUsers(this.userRepository), this.emailQuoteRepository);
+    const query = new ListTicketCommentsQuery(this.commentRepository, this.createEnsureTicketAccess(), new SummarizeUsers(this.userRepository), this.emailQuoteRepository, new DescribeWorkspacePeople(this.memberRepository, this.storage));
     return query.execute({
       ticketId,
       workspaceId: workspace.getId(),

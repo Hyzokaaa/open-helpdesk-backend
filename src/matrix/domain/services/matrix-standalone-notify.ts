@@ -34,7 +34,8 @@ export class NotifyMatrixStandalone {
     private readonly userRepository: UserRepository,
     private readonly auditLogRepository: AuditLogRepository,
     private readonly openRoom: OpenMatrixDirectRoom,
-    private readonly frontendUrl: (workspaceId: string | null) => Promise<string>,
+    /** The full address of a path: short on the workspace's own domain, the installation's otherwise. */
+    private readonly pageUrl: (workspaceId: string | null, path: string) => Promise<string>,
     private readonly throttle: MatrixNoticeThrottle,
     private readonly sleep: Sleep = realSleep,
   ) {}
@@ -51,7 +52,7 @@ export class NotifyMatrixStandalone {
     if (!bot || !token) return result;
 
     const users = new Map((await this.userRepository.findByIds(identities.map((i) => i.userId))).map((u) => [u.getId(), u]));
-    const url = `${await this.frontendUrl(event.workspaceId)}${event.path}`;
+    const url = await this.pageUrl(event.workspaceId, event.path);
     const reach = new ReachMatrixDirectRoom(this.idGenerator, this.client, this.cipher, this.directRoomRepository, this.auditLogRepository, this.openRoom, this.sleep);
     const occurrence = this.idGenerator.create();
     for (const identity of identities) {

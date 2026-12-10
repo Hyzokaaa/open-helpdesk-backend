@@ -18,7 +18,10 @@ describe('GET /workspaces/:slug (GetWorkspaceQuery)', () => {
     }));
     const members = new MockWorkspaceMemberRepository();
     members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-1', userId: 'member', role: WorkspaceRole.USER }));
-    query = new GetWorkspaceQuery(workspaces, new EnsureWorkspacePermission(members));
+    members.seed(new WorkspaceMember({ id: 'm-2', workspaceId: 'ws-1', userId: 'agent', role: WorkspaceRole.AGENT }));
+    members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-1', userId: 'admin', role: WorkspaceRole.ADMIN }));
+    members.seed(new WorkspaceMember({ id: 'm-4', workspaceId: 'ws-2', userId: 'elsewhere', role: WorkspaceRole.AGENT }));
+    query = new GetWorkspaceQuery(workspaces, new EnsureWorkspacePermission(members), undefined, undefined, undefined, members);
   });
 
   it('does not reveal a workspace\'s settings to an authenticated user who is not a member', async () => {
@@ -35,6 +38,16 @@ describe('GET /workspaces/:slug (GetWorkspaceQuery)', () => {
   it('answers a system admin who is not a member', async () => {
     const result = await query.execute({ slug: 'acme', userId: 'sys', isSystemAdmin: true });
     expect(result.id).toBe('ws-1');
+  });
+
+  it('counts the members in each role for whoever may see the members', async () => {
+    const result = await query.execute({ slug: 'acme', userId: 'agent', isSystemAdmin: false });
+    expect(result.memberCounts).toEqual({ admin: 1, supervisor: 0, agent: 1, user: 1 });
+  });
+
+  it('does not count them for a customer', async () => {
+    const result = await query.execute({ slug: 'acme', userId: 'member', isSystemAdmin: false });
+    expect(result.memberCounts).toBeNull();
   });
 
   it('still answers not-found for an unknown slug', async () => {

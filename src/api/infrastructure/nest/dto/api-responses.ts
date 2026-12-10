@@ -52,6 +52,9 @@ export class ApiTicketListItem {
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   createdAt!: string | null;
 
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'When a person last acted on the ticket: opened, answered, edited, moved, attached a file… Internal writes do not count.' })
+  lastActivityAt!: string | null;
+
   @ApiProperty({ type: [String] })
   tagIds!: string[];
 
@@ -292,6 +295,14 @@ export class ApiTicketStatus {
 }
 
 /** Mirrors CommentListItem (list-ticket-comments.query.ts) as the public API returns it, without author summaries. */
+export class ApiCommentAutomation {
+  @ApiProperty({ example: ULID })
+  ruleId!: string;
+
+  @ApiProperty({ example: '3CX notices', description: 'The rule\'s name when it added the message.' })
+  ruleName!: string;
+}
+
 export class ApiComment {
   @ApiProperty({ example: ULID })
   id!: string;
@@ -299,8 +310,11 @@ export class ApiComment {
   @ApiProperty({ description: 'HTML body of the comment.' })
   content!: string;
 
-  @ApiProperty()
-  authorId!: string;
+  @ApiProperty({ type: String, nullable: true, description: 'User who wrote the comment; null for an automatic message (see automatedBy).' })
+  authorId!: string | null;
+
+  @ApiProperty({ type: ApiCommentAutomation, nullable: true, description: 'The email rule that added an automatic message; null for a comment somebody wrote.' })
+  automatedBy!: ApiCommentAutomation | null;
 
   @ApiProperty({ type: [String] })
   mentionedUserIds!: string[];
@@ -360,6 +374,20 @@ export class ApiMember {
 
   @ApiProperty({ enum: WorkspaceRole, enumName: 'WorkspaceRole' })
   role!: WorkspaceRole;
+}
+
+export class ApiMemberPage {
+  @ApiProperty({ type: [ApiMember] })
+  items!: ApiMember[];
+
+  @ApiProperty({ example: 42, description: 'Total matching members across all pages.' })
+  total!: number;
+
+  @ApiProperty({ example: 1 })
+  page!: number;
+
+  @ApiProperty({ example: 20 })
+  limit!: number;
 }
 
 /** Mirrors OrganizationSummary (organization-summary.ts). */

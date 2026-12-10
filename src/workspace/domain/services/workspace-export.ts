@@ -259,8 +259,8 @@ export class ExportWorkspace {
           t."discardReason", t."firstResponseAt", t."resolvedAt",
           t."resolvedById", t."firstResponseBreached", t."resolutionBreached",
           t."organizationId", t."departmentId", t."projectId", t.source, t."registeredById", t."mailboxId",
-          t."originDate", t."descriptionEditedAt", t."firstResolvedAt", t."reopenCount", t."lastReopen", t."createdAt", t."updatedAt",
-          t."statusId", t."slaPausedAt", t."slaPausedSeconds", t."customerNotices", t."receivedAddress",
+          t."originDate", t."descriptionEditedAt", t."firstResolvedAt", t."reopenCount", t."lastReopen", t."createdAt", t."updatedAt", t."lastActivityAt",
+          t."statusId", t."slaPausedAt", t."slaPausedSeconds", t."excludedFromMetrics", t."customerNotices", t."receivedAddress",
           COALESCE(array_agg(tt."tagsId") FILTER (WHERE tt."tagsId" IS NOT NULL), '{}') as "tagIds"
         FROM tickets t
         LEFT JOIN ticket_categories tc ON tc.id = t."categoryId"
@@ -271,7 +271,7 @@ export class ExportWorkspace {
       `, [workspaceId]);
 
       const comments = await qr.query(`
-        SELECT c.id, c.content, c."ticketId", c."authorId", c."mentionedUserIds", c."createdAt"
+        SELECT c.id, c.content, c."ticketId", c."authorId", c."automatedBy", c."mentionedUserIds", c."createdAt"
         FROM comments c JOIN tickets t ON c."ticketId" = t.id
         WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL
       `, [workspaceId]);
@@ -541,10 +541,12 @@ export class ExportWorkspace {
           statusId: t.statusId,
           slaPausedAt: t.slaPausedAt?.toISOString() ?? null,
           slaPausedSeconds: t.slaPausedSeconds ?? 0,
+          excludedFromMetrics: t.excludedFromMetrics === true,
           customerNotices: cleanCustomerNotices(t.customerNotices),
           receivedAddress: t.receivedAddress ?? null,
           createdAt: t.createdAt?.toISOString() ?? null,
           updatedAt: t.updatedAt?.toISOString() ?? null,
+          lastActivityAt: t.lastActivityAt?.toISOString() ?? null,
         })),
         comments: comments.map((c: any) => ({
           id: c.id,
@@ -552,6 +554,7 @@ export class ExportWorkspace {
           content: c.content,
           ticketId: c.ticketId,
           authorEmail: emailFor(c.authorId),
+          automatedBy: c.automatedBy ?? null,
           mentionedUserIds: c.mentionedUserIds,
           createdAt: c.createdAt?.toISOString(),
         })),

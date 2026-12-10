@@ -70,6 +70,8 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
 
   @OnEvent('ticket.created')
   async onTicketCreated(event: TicketCreatedEvent): Promise<void> {
+    // Resolved by a rule that does not tell the team: nothing in its rooms either
+    if (event.quietForTeam) return;
     await this.notify({ event: MatrixNoticeEvent.TICKET_CREATED, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: 'created' });
   }
 
@@ -117,7 +119,7 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
         this.departmentRepository,
         this.workspaceRepository,
         this.memberRepository,
-        (workspaceId) => this.frontendResolver.resolve(workspaceId),
+        (workspaceId, slug) => this.frontendResolver.links(workspaceId, slug),
         this.throttle,
         this.deliver(),
         new AttachmentMatrixFileSource(this.attachmentRepository, this.storage),

@@ -1,6 +1,11 @@
 export interface TicketCreatedEvent {
   /** Came in while its workspace was suspended and the installation takes that mail quietly: the customer gets no confirmation. */
   withoutCustomerEmails?: boolean;
+  /**
+   * Born resolved by an email rule that does not tell the team (a notice that needs nothing, such as
+   * a backup report): no "new ticket" notice in the app, by email or in chat. It is still listed.
+   */
+  quietForTeam?: boolean;
   ticketId: string;
   ticketName: string;
   priority: string;
@@ -32,6 +37,24 @@ export interface TicketAssignedEvent {
   statusChange?: { oldStatus: string; newStatus: string; oldStatusId: string; newStatusId: string };
   /** Set when a status change caused this assignment: its own event already tells both. Not in webhook payloads. */
   followsStatusChange?: boolean;
+}
+
+/**
+ * An automatic message an email rule added to a new ticket: for the customer side only, as the
+ * workspace's reply (the team already hears of the ticket itself).
+ */
+export interface AutomatedCommentEvent {
+  ticketId: string;
+  ticketName: string;
+  ticketNumber?: string;
+  commentId: string;
+  commentContent: string;
+  assigneeId: string | null;
+  workspaceId: string;
+  workspaceName: string;
+  workspaceSlug: string;
+  mailboxId?: string | null;
+  ruleName: string;
 }
 
 export interface NewCommentEvent {

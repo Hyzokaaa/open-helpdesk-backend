@@ -37,7 +37,6 @@ const kind = (overrides: Partial<NoticeKind> = {}): NoticeKind => ({
   headline: { en: '{who} joined {workspace}', es: '{who} entró en {workspace}' },
   action: { en: 'See the team', es: 'Ver el equipo' },
   icon: '👋',
-  defaults: { inApp: true, email: true, matrix: true },
   ...overrides,
 });
 
@@ -64,7 +63,7 @@ describe('Sending a notice that is not about a ticket', () => {
     { send: async (params: SendEmailParams) => { emails.push(params); return { success: true }; } },
     audit,
     events,
-    async (workspaceId) => (workspaceId ? 'https://help.acme.test' : 'https://helpdesk.example.org'),
+    async (workspaceId, path) => (workspaceId ? 'https://help.acme.test' : 'https://helpdesk.example.org') + path,
   ).execute({
     kind: 'member-joined',
     workspace: { id: 'ws-1', slug: 'acme' },
@@ -100,7 +99,7 @@ describe('Sending a notice that is not about a ticket', () => {
     const sent = await new SendNotice(
       new NoticeCatalog([kind()]), new FakeIdGenerator(), { create: async (n: Notification) => { created.push(n); } } as never,
       general_, chosen, users, members, { send: async (params: SendEmailParams) => { emails.push(params); return { success: true }; } },
-      audit, events, async () => 'https://help.acme.test', null, { findById: async () => null },
+      audit, events, async (_id, path) => 'https://help.acme.test' + path, null, { findById: async () => null },
     ).execute({ kind: 'member-joined', workspace: { id: 'ws-1', slug: 'acme' }, data: { who: 'Leo', workspace: 'Acme' }, path: '/x' });
 
     expect(created).toHaveLength(0);
@@ -142,10 +141,10 @@ describe('Sending a notice that is not about a ticket', () => {
     expect(emailedTo()).toEqual(['eva@acme.test']);
   });
 
-  it('uses the kind\'s defaults for whoever has not chosen', async () => {
-    await send({}, [kind({ defaults: { inApp: true, email: false, matrix: false } })]);
-    expect(inApp()).toHaveLength(2);
-    expect(emails).toEqual([]);
+  it('sends by every channel set up to whoever has not chosen: a kind declares no defaults', async () => {
+    general_.seed(general('ana', { matrixEnabled: true }));
+    const sent = await send();
+    expect(sent).toEqual({ inApp: ['ana', 'eva'], email: ['ana', 'eva'], matrix: ['ana'] });
   });
 
   it('keeps within a channel someone turned off altogether', async () => {

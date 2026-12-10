@@ -208,7 +208,7 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
       id: comment.getId(),
       content: comment.content,
       ticketId: comment.ticketId,
-      authorId: comment.authorId,
+      authorId: props.authorId,
       ...(status && { status }),
       ...(statusError && { statusError }),
     };

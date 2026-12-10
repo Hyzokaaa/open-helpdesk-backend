@@ -14,6 +14,8 @@ import { StorageService } from '../../../../shared/domain/storage-service';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { ConfigService } from '@nestjs/config';
 import { sessionPolicyFromConfig } from '../../../../user/infrastructure/nest/session-policy';
+import { TypeOrmSystemAiSettingsRepository } from '../../../../ai/infrastructure/typeorm/repositories/typeorm-system-ai-settings.repository';
+import { ResolveAiConfig } from '../../../../ai/domain/services/ai-config-resolve';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -28,6 +30,7 @@ export class CoreConfigController {
     @Inject() private readonly systemAnalyticsSettingsRepo: TypeOrmSystemAnalyticsSettingsRepository,
     @Inject() private readonly systemLanguageSettingsRepo: TypeOrmSystemLanguageSettingsRepository,
     @Inject() private readonly systemInterfaceSettingsRepo: TypeOrmSystemInterfaceSettingsRepository,
+    @Inject() private readonly systemAiSettingsRepo: TypeOrmSystemAiSettingsRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
     private readonly config: ConfigService,
   ) {}
@@ -44,7 +47,8 @@ export class CoreConfigController {
     return {
       upgradeNotificationsEnabled: notificationSettings?.upgradeEnabled ?? true,
       saasMode: false,
-      aiEnabled: !!process.env.AI_API_KEY,
+      // A provider set in Administration that can be used (its key still readable)
+      aiEnabled: !!(await new ResolveAiConfig(this.systemAiSettingsRepo).resolve({})),
       emailConfigured: !!(dbSettings?.smtpHost) || !!(process.env.SMTP_HOST && process.env.SMTP_USER) || !!process.env.EMAIL_API_KEY,
       systemEmailFrom: emailFrom,
       brandingAppName: branding?.appName ?? null,

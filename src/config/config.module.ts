@@ -33,11 +33,12 @@ import { TypeOrmSystemNotificationSettingsRepository } from './infrastructure/ty
 import { TypeOrmSystemAnalyticsSettingsRepository } from './infrastructure/typeorm/repositories/typeorm-system-analytics-settings.repository';
 import { VersionCheckScheduler } from './infrastructure/nest/services/version-check.scheduler';
 import { NodeMailDnsLookup } from '../email/infrastructure/dns/node-mail-dns-lookup';
+import { AIModule } from '../ai/ai.module';
 
 @Module({
-  imports: [SharedModule, AuditLogModule, UserModule, NotificationModule, NoticeModule, WorkspaceModule, TypeOrmModule.forFeature([SystemEmailSettingsModel, SystemBrandingModel, SystemNotificationSettingsModel, SystemAnalyticsSettingsModel, SystemInterfaceSettingsModel, SystemEmailDeliverySettingsModel, SystemSafetySettingsModel])],
+  imports: [SharedModule, AuditLogModule, UserModule, NotificationModule, NoticeModule, WorkspaceModule, AIModule, TypeOrmModule.forFeature([SystemEmailSettingsModel, SystemBrandingModel, SystemNotificationSettingsModel, SystemAnalyticsSettingsModel, SystemInterfaceSettingsModel, SystemEmailDeliverySettingsModel, SystemSafetySettingsModel])],
   controllers: [CoreConfigController, SystemEmailSettingsController, SystemBrandingController, SystemNotificationSettingsController, SystemVersionController, SystemAnalyticsController, BrandIconController, SystemLanguageController, SystemInterfaceController, SystemEmailDeliveryController, SystemSafetyController],
   providers: [NodeMailDnsLookup, TypeOrmSystemEmailSettingsRepository, TypeOrmSystemBrandingRepository, TypeOrmSystemNotificationSettingsRepository, TypeOrmSystemAnalyticsSettingsRepository, TypeOrmSystemInterfaceSettingsRepository, TypeOrmSystemEmailDeliverySettingsRepository, TypeOrmSystemSafetySettingsRepository, VersionCheckScheduler],
-  exports: [TypeOrmSystemSafetySettingsRepository, TypeOrmSystemInterfaceSettingsRepository, TypeOrmSystemEmailDeliverySettingsRepository, TypeOrmSystemEmailSettingsRepository, TypeOrmSystemBrandingRepository, TypeOrmSystemNotificationSettingsRepository, TypeOrmSystemAnalyticsSettingsRepository],
+  exports: [AIModule, TypeOrmSystemSafetySettingsRepository, TypeOrmSystemInterfaceSettingsRepository, TypeOrmSystemEmailDeliverySettingsRepository, TypeOrmSystemEmailSettingsRepository, TypeOrmSystemBrandingRepository, TypeOrmSystemNotificationSettingsRepository, TypeOrmSystemAnalyticsSettingsRepository],
 })
 export class CoreConfigModule {}

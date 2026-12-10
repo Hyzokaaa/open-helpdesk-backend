@@ -32,7 +32,7 @@ export class CreateInvitation {
         existingUser.getId(),
       );
       if (existingMember) {
-        throw new ConflictError('User is already a member of this workspace');
+        throw new ConflictError('User is already a member of this workspace', 'already-member');
       }
     }
 
@@ -41,7 +41,7 @@ export class CreateInvitation {
       props.email,
     );
     if (pendingInvitation && !pendingInvitation.isExpired()) {
-      throw new ConflictError('A pending invitation already exists for this email');
+      throw new ConflictError('A pending invitation already exists for this email', 'already-invited');
     }
     // An expired invitation can no longer be accepted, so it gives way to the new one
     if (pendingInvitation) {

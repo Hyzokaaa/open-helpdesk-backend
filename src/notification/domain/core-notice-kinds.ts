@@ -17,7 +17,6 @@ export const MEMBER_JOINED_NOTICE: NoticeKind = {
   headline: { en: '{who} {joined} the {workspace} team', es: '{who} {joined} al equipo de {workspace}' },
   action: { en: 'See the team', es: 'Ver el equipo' },
   icon: '👋',
-  defaults: { inApp: true, email: true, matrix: true },
 };
 
 /**
@@ -36,7 +35,6 @@ export const UPGRADE_AVAILABLE_NOTICE: NoticeKind = {
   headline: { en: 'Open Helpdesk v{version} is available', es: 'Ya está disponible Open Helpdesk v{version}' },
   action: { en: 'See what\'s new', es: 'Ver las novedades' },
   icon: '🚀',
-  defaults: { inApp: true, email: true, matrix: true },
 };
 
 /** An email rule's "Notify" action named them (or a department of theirs) for a ticket that came in. */
@@ -56,7 +54,6 @@ export const EMAIL_RULE_NOTICE: NoticeKind = {
   headline: { en: '{rule}: {ticket}', es: '{rule}: {ticket}' },
   action: { en: 'Open the ticket', es: 'Abrir el ticket' },
   icon: '📨',
-  defaults: { inApp: true, email: true, matrix: false },
 };
 
 /**
@@ -77,7 +74,6 @@ export const EMAIL_RULE_UNASSIGNED_NOTICE: NoticeKind = {
   },
   action: { en: 'Assign it', es: 'Asignarlo' },
   icon: '⚠️',
-  defaults: { inApp: true, email: true, matrix: false },
 };
 
 /**
@@ -99,7 +95,6 @@ export const ABUSE_ALERT_NOTICE: NoticeKind = {
   },
   action: { en: 'Review workspaces', es: 'Revisar workspaces' },
   icon: '🚨',
-  defaults: { inApp: true, email: true, matrix: true },
   mandatory: ['inApp'],
 };
 

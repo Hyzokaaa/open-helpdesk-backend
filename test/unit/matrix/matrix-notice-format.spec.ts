@@ -11,9 +11,9 @@ describe('Matrix notice content', () => {
     link: { url: 'https://help.example.org/dashboard/workspaces/acme/tickets/01J?x="1"', label: 'Open ticket' },
   };
 
-  it('is an m.notice with a plain body and escaped HTML', () => {
+  it('is an m.text (an m.notice never notifies) with a plain body and escaped HTML', () => {
     const content = matrixNoticeContent(notice, null);
-    expect(content.msgtype).toBe('m.notice');
+    expect(content.msgtype).toBe('m.text');
     expect(content.body).toBe('🎫 New ticket TK-7 · Printer <b>on fire</b> & smoking\nPriority: high · Customer: Bob\nhttps://help.example.org/dashboard/workspaces/acme/tickets/01J?x="1"');
     expect(content.formatted_body).toContain('Printer &lt;b&gt;on fire&lt;/b&gt; &amp; smoking');
     expect(content.formatted_body).toContain('href="https://help.example.org/dashboard/workspaces/acme/tickets/01J?x=&quot;1&quot;"');
@@ -24,10 +24,10 @@ describe('Matrix notice content', () => {
     expect(matrixNoticeContent(notice, null)['com.beeper.linkpreviews']).toEqual([]);
   });
 
-  it('answers in the ticket\'s thread when it has one, and opens none otherwise', () => {
+  it('replies to the ticket\'s first notice when there is one, never in a thread', () => {
     expect(matrixNoticeContent(notice, null)['m.relates_to']).toBeUndefined();
     expect(matrixNoticeContent(notice, '$root')['m.relates_to']).toEqual({
-      rel_type: 'm.thread', event_id: '$root', is_falling_back: true, 'm.in_reply_to': { event_id: '$root' },
+      'm.in_reply_to': { event_id: '$root' },
     });
   });
 

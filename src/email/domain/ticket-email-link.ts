@@ -1,9 +1,10 @@
 import { WorkspaceRole } from '../../workspace/domain/enums/workspace-role.enum';
 import { EnsureTicketPortalAccess } from '../../ticket/domain/services/ticket-portal-access-ensure';
+import { WorkspaceLinks } from '../../shared/domain/workspace-links';
 
 interface Props {
-  frontendUrl: string;
-  workspaceSlug: string;
+  /** The workspace's links: its own domain's short ones, or the installation's with its slug. */
+  links: WorkspaceLinks;
   ticketId: string;
   /** The recipient, or null when the address is not a known user. */
   userId: string | null;
@@ -29,12 +30,12 @@ export class ResolveTicketEmailLink {
   constructor(private readonly ensurePortalAccess: EnsureTicketPortalAccess) {}
 
   async execute(props: Props): Promise<string | null> {
-    const dashboard = `${props.frontendUrl}/dashboard/workspaces/${props.workspaceSlug}/tickets/${props.ticketId}`;
+    const dashboard = props.links.team(`tickets/${props.ticketId}`);
     const isCustomer = !props.isSystemAdmin && props.role === WorkspaceRole.USER;
     if (!isCustomer || !props.userId) return dashboard;
 
     if (!props.portalEnabled) return props.autoCreated ? null : dashboard;
     const access = await this.ensurePortalAccess.execute({ ticketId: props.ticketId, userId: props.userId });
-    return `${props.frontendUrl}/portal/tickets/${access.token}`;
+    return props.links.portalTicket(access.token);
   }
 }

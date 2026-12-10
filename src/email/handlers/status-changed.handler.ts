@@ -1,3 +1,4 @@
+import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
@@ -134,10 +135,12 @@ export class StatusChangedHandler {
 
   private async notifyStakeholders(event: StatusChangedEvent, statuses: StatusNames): Promise<void> {
     const resolveStakeholders = new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository);
-    const users = await resolveStakeholders.execute({
+    const stakeholders = await resolveStakeholders.execute({
       ticketId: event.ticketId,
       excludeUserId: event.changedById,
     });
+    // Whoever changed it, when on the team, as their "my own actions" switches allow
+    const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: stakeholders, actorId: event.changedById, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
     const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
@@ -151,6 +154,7 @@ export class StatusChangedHandler {
       workspaceId: event.workspaceId,
       inAppPrefKey: 'inAppStatusChanged',
       emailPrefKey: 'emailStatusChanged',
+      actorId: event.changedById,
       matrix: { prefKey: 'matrixStatusChanged', notice: { kind: 'status-changed', oldStatus: event.oldStatus, newStatus: event.newStatus, ...statuses } },
     });
     const recorder = new RecordEmailSend(this.idGenerator, this.auditLogRepository);
@@ -160,7 +164,7 @@ export class StatusChangedHandler {
     if (emailRecipients.size === 0) return;
 
     const template = new StatusChangedTemplate();
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
     // The ticket's own mailbox, or one the workspace reads, so a reply by email reaches the ticket
@@ -181,8 +185,7 @@ export class StatusChangedHandler {
       const recipient = usersByEmail.get(emails[0].toLowerCase());
       const member = recipient ? await this.memberRepository.findByWorkspaceAndUser(event.workspaceId, recipient.getId()) : null;
       const ticketUrl = await resolveLink.execute({
-        frontendUrl,
-        workspaceSlug: event.workspaceSlug,
+        links,
         ticketId: event.ticketId,
         userId: recipient?.getId() ?? null,
         role: member?.role ?? null,

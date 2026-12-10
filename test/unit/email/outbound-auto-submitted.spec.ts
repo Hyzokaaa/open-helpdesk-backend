@@ -20,6 +20,7 @@ import { MockTicketPortalAccessRepository } from '../../mocks/mock-ticket-portal
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
 import { FakeEventPublisher } from '../../mocks/fake-event-publisher';
 import { makeTicket } from '../ticket/application/ticket-security-fixtures';
+import { WorkspaceLinks } from '../../../src/shared/domain/workspace-links';
 
 const WS = 'ws';
 
@@ -52,7 +53,7 @@ async function world() {
     senders: { findByWorkspaceId: async () => null } as any,
     audit: new MockAuditLogRepository() as any,
     members: members as any,
-    frontend: { resolve: async () => 'https://app.example' } as any,
+    frontend: { resolve: async () => 'https://app.example', links: async (_id: string, slug: string) => new WorkspaceLinks('https://app.example', slug, false) } as any,
     categories: { findById: async () => null } as any,
     // A live workspace: a suspended one (not found) sends nothing
     workspaces: { findById: async (id: string) => new Workspace({ id, name: 'Acme', slug: 'acme', description: '' }) } as any,

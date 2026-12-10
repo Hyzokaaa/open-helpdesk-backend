@@ -21,6 +21,7 @@ import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
 import { MockWorkspaceMemberRepository } from '../../mocks/mock-workspace-member.repository';
 import { MatrixApiError } from '../../../src/matrix/domain/matrix-client';
 import { FakeMatrixClient, FakeMatrixFileSource, FakeSecretCipher, MockMatrixBotRepository, MockMatrixRoomRepository, MockMatrixTicketThreadRepository } from '../../mocks/mock-matrix';
+import { WorkspaceLinks } from '../../../src/shared/domain/workspace-links';
 
 const user = (id: string, firstName: string) => new User({
   id, email: `${id}@acme.test`, password: 'hashed', firstName, lastName: 'Test',
@@ -77,7 +78,7 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     await departments.create(new Department({ id: 'dep-it', name: 'IT', description: null, workspaceId: 'ws-1' }));
 
     const deliver = new DeliverMatrixNotice(new FakeIdGenerator(), client, new FakeSecretCipher(), rooms, threads, new MockAuditLogRepository());
-    notify = new NotifyMatrixRooms(rooms, bots, tickets, users, departments, workspaces, members, async () => 'https://help.acme.test', throttle, deliver, files);
+    notify = new NotifyMatrixRooms(rooms, bots, tickets, users, departments, workspaces, members, async (_id: string, slug: string) => new WorkspaceLinks('https://help.acme.test', slug, false), throttle, deliver, files);
   });
 
   it('announces a new ticket with its reference, subject, priority, reporter and link', async () => {
@@ -134,10 +135,10 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(bodies()[1]).toContain('💬 Reply from Bob Test on TK-000007');
   });
 
-  it('threads later notices under the new ticket\'s one', async () => {
+  it('sends later notices as replies to the new ticket\'s one, never in a thread', async () => {
     await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_CREATED, occurrence: 'created' });
     await notify.execute({ ...base, event: MatrixNoticeEvent.SLA_BREACHED, target: 'resolution', occurrence: 'resolution' });
-    expect(client.sent[1].content['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-1' });
+    expect(client.sent[1].content['m.relates_to']).toMatchObject({ 'm.in_reply_to': { event_id: '$event-1' } });
     expect(bodies()[1]).toContain('⏰ TK-000007 missed its resolution target');
   });
 
@@ -190,7 +191,7 @@ describe('Notifying the Matrix rooms of a ticket', () => {
       expect(told()).toEqual(['!acme', '!acme']);
     });
 
-    it('opens a thread in a project\'s room with the first notice of a ticket that moved into the project', async () => {
+    it('makes the first notice in a project\'s room of a ticket that moved into the project the one later notices reply to', async () => {
       await notify.execute(created('c'));
       expect(told()).toEqual(['!acme']);
 
@@ -198,11 +199,11 @@ describe('Notifying the Matrix rooms of a ticket', () => {
       const missed = (target: 'first-response' | 'resolution') => ({ ...base, event: MatrixNoticeEvent.SLA_BREACHED as const, target, occurrence: target });
       await notify.execute(missed('first-response'));
       expect(told()).toEqual(['!acme', '!acme', '!web']);
-      expect(client.sent[1].content['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-1' });
+      expect(client.sent[1].content['m.relates_to']).toMatchObject({ 'm.in_reply_to': { event_id: '$event-1' } });
       expect(client.sent[2].content['m.relates_to']).toBeUndefined();
 
       await notify.execute(missed('resolution'));
-      expect(client.sent[4]).toMatchObject({ roomId: '!web', content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$event-3' } } });
+      expect(client.sent[4]).toMatchObject({ roomId: '!web', content: { 'm.relates_to': { 'm.in_reply_to': { event_id: '$event-3' } } } });
     });
   });
 
@@ -269,7 +270,7 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(client.uploads).toHaveLength(0);
   });
 
-  it('sends the images and documents in the new ticket\'s thread, never videos', async () => {
+  it('sends the images and documents as replies to the new ticket\'s notice, never videos', async () => {
     await rooms.save(room({ includeFiles: true }));
     files.add('ticket-1', null, { id: 'shot', name: 'screenshot.png', mimeType: 'image/png', size: 2048 });
     files.add('ticket-1', null, { id: 'clip', name: 'clip.mp4', mimeType: 'video/mp4' });
@@ -282,17 +283,18 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(image).toMatchObject({ msgtype: 'm.image', body: 'screenshot.png', url: 'mxc://example.org/1', info: { mimetype: 'image/png', size: 2048 } });
     expect(pdf).toMatchObject({ msgtype: 'm.file', body: 'invoice.pdf' });
     expect(sheet).toMatchObject({ msgtype: 'm.file' });
-    for (const file of [image, pdf, sheet]) expect(file['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-1' });
+    for (const file of [image, pdf, sheet]) expect(file['m.relates_to']).toMatchObject({ 'm.in_reply_to': { event_id: '$event-1' } });
     expect(client.sent[1].txnId).toBe('ohd-ticket-created-ticket-1-c-file-shot');
   });
 
-  it('sends a reply\'s own files, in the thread the ticket already has', async () => {
+  it('sends a reply\'s own files as replies to that reply\'s notice', async () => {
     await rooms.save(room({ events: [MatrixNoticeEvent.TICKET_CREATED, MatrixNoticeEvent.CUSTOMER_REPLY], includeFiles: true }));
     await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_CREATED, occurrence: 'c' });
     files.add('ticket-1', 'c-1', { id: 'photo', name: 'photo.jpg', mimeType: 'image/jpeg' });
     await notify.execute({ ...base, event: MatrixNoticeEvent.CUSTOMER_REPLY, authorId: 'bob', commentId: 'c-1', commentText: 'Look', occurrence: 'c-1' });
     expect(client.uploads.map((u) => u.fileName)).toEqual(['photo.jpg']);
-    expect(client.sent[2].content['m.relates_to']).toMatchObject({ event_id: '$event-1' });
+    expect(client.sent[1].content['m.relates_to']).toEqual({ 'm.in_reply_to': { event_id: '$event-1' } });
+    expect(client.sent[2].content['m.relates_to']).toEqual({ 'm.in_reply_to': { event_id: '$event-2' } });
   });
 
   it('sends at most four files, and tells of one too large or one that fails instead of sending it', async () => {

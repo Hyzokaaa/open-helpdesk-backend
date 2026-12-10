@@ -21,6 +21,8 @@ export interface BatchInvitationResult {
   email: string;
   status: 'sent' | 'error';
   error?: string;
+  /** Why it failed, for the client to say it in the user's language: already-member, already-invited. */
+  code?: string;
 }
 
 export class BatchInvitationCommand implements Command<Props, BatchInvitationResult[]> {
@@ -56,7 +58,7 @@ export class BatchInvitationCommand implements Command<Props, BatchInvitationRes
         });
         results.push({ email: entry.email, status: 'sent' });
       } catch (err: any) {
-        results.push({ email: entry.email, status: 'error', error: err.message });
+        results.push({ email: entry.email, status: 'error', error: err.message, ...(err?.code && { code: err.code }) });
       }
     }
 

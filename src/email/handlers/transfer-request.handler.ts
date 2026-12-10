@@ -71,8 +71,8 @@ export class TransferRequestHandler {
     if (emailRecipients.size === 0) return;
 
     const template = new TransferRequestTemplate();
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
-    const ticketUrl = `${frontendUrl}/dashboard/workspaces/${event.workspaceSlug}/tickets/${event.ticketId}`;
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
+    const ticketUrl = links.team(`tickets/${event.ticketId}`);
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
     const mailbox = ticket?.mailboxId
@@ -125,8 +125,8 @@ export class TransferRequestHandler {
     if (emailRecipients.size === 0) return;
 
     const template = new TransferRequestTemplate();
-    const frontendUrl = await this.frontendResolver.resolve(event.workspaceId);
-    const ticketUrl = `${frontendUrl}/dashboard/workspaces/${event.workspaceSlug}/tickets/${event.ticketId}`;
+    const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
+    const ticketUrl = links.team(`tickets/${event.ticketId}`);
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
     const mailbox = ticket?.mailboxId

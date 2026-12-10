@@ -1,6 +1,9 @@
 import { Workspace } from '../../src/workspace/domain/entities/workspace';
 import { WorkspaceListStats, WorkspaceRepository } from '../../src/workspace/domain/repositories/workspace.repository';
+import { PaginatedResult } from '../../src/shared/domain/paginated-result';
+import { WorkspaceDirectoryEntry, WorkspaceDirectoryFilter, WorkspaceDirectoryStatus } from '../../src/workspace/domain/workspace-directory';
 
+import { CustomDomainHolder } from '../../src/workspace/domain/services/workspace-custom-domain-trust';
 export class MockWorkspaceRepository implements WorkspaceRepository {
   private workspaces: Workspace[] = [];
   private stats = new Map<string, WorkspaceListStats>();
@@ -8,6 +11,29 @@ export class MockWorkspaceRepository implements WorkspaceRepository {
   /** What findListStats returns for a workspace; without it, zeros and no date. */
   setStats(id: string, stats: WorkspaceListStats): void {
     this.stats.set(id, stats);
+  }
+
+  /** In memory, by name; the SQL itself is checked against Postgres. */
+  async findDirectoryPage(filter: WorkspaceDirectoryFilter): Promise<PaginatedResult<WorkspaceDirectoryEntry>> {
+    const found = this.workspaces
+      .filter((w) => !filter.search || `${w.name} ${w.slug}`.toLowerCase().includes(filter.search.toLowerCase()))
+      .filter((w) => !filter.excludeIds?.includes(w.getId()))
+      .filter((w) => filter.status === WorkspaceDirectoryStatus.ALL || (filter.status === WorkspaceDirectoryStatus.SUSPENDED) === w.isSuspended())
+      .sort((a, b) => a.name.localeCompare(b.name) * (filter.sortOrder === 'asc' ? 1 : -1));
+    const stats = await this.findListStats(found.map((w) => w.getId()));
+    const start = (filter.page - 1) * filter.limit;
+    return {
+      items: found.slice(start, start + filter.limit).map((workspace) => ({
+        workspace,
+        ownerName: null,
+        memberCount: stats.get(workspace.getId())?.memberCount ?? 0,
+        ticketCount: stats.get(workspace.getId())?.ticketCount ?? 0,
+        createdAt: stats.get(workspace.getId())?.createdAt ?? null,
+      })),
+      total: found.length,
+      page: filter.page,
+      limit: filter.limit,
+    };
   }
 
   async findListStats(ids: string[]): Promise<Map<string, WorkspaceListStats>> {
@@ -38,6 +64,20 @@ export class MockWorkspaceRepository implements WorkspaceRepository {
 
   async findBySlug(slug: string): Promise<Workspace | null> {
     return this.live.find((w) => w.slug === slug) ?? null;
+  }
+
+  async findVerifiedCustomDomainHolder(domain: string): Promise<CustomDomainHolder | null> {
+    const w = this.workspaces.find((x) => x.customDomain === domain && x.customDomainVerified);
+    return w ? { id: w.getId(), name: w.name, slug: w.slug, deleted: !!w.deletedAt, checkFailures: w.customDomainCheckFailures } : null;
+  }
+
+  async releaseCustomDomain(workspaceId: string): Promise<void> {
+    const w = this.workspaces.find((x) => x.getId() === workspaceId);
+    if (w) w.customDomainVerified = false;
+  }
+
+  async findVerifiedCustomDomainOwnerId(domain: string): Promise<string | null> {
+    return this.workspaces.find((w) => w.customDomain === domain && w.customDomainVerified)?.getId() ?? null;
   }
 
   async findByCustomDomain(domain: string): Promise<Workspace[]> {
@@ -117,15 +157,45 @@ export class MockWorkspaceRepository implements WorkspaceRepository {
 
   async update(workspace: Workspace): Promise<void> {
     const index = this.workspaces.findIndex((w) => w.getId() === workspace.getId());
-    if (index >= 0) this.workspaces[index] = workspace;
+    // As the real one: the slug changes only through changeSlug
+    if (index >= 0) {
+      workspace.slug = this.workspaces[index].slug;
+      this.workspaces[index] = workspace;
+    }
   }
 
   async delete(id: string): Promise<void> {
     this.workspaces = this.workspaces.filter((w) => w.getId() !== id);
   }
 
+  /** Old addresses, as the aliases table keeps them. */
+  aliases: { slug: string; workspaceId: string; createdAt: Date }[] = [];
+
   async existsBySlug(slug: string): Promise<boolean> {
-    return this.workspaces.some((w) => w.slug === slug);
+    return (await this.findSlugOwnerId(slug)) !== null;
+  }
+
+  async findBySlugOrAlias(slug: string): Promise<Workspace | null> {
+    const current = await this.findBySlug(slug);
+    if (current) return current;
+    const alias = this.aliases.find((a) => a.slug === slug);
+    return alias ? this.findByIdIncludingSuspended(alias.workspaceId) : null;
+  }
+
+  async findSlugOwnerId(slug: string): Promise<string | null> {
+    return this.workspaces.find((w) => w.slug === slug)?.getId() ?? this.aliases.find((a) => a.slug === slug)?.workspaceId ?? null;
+  }
+
+  async findLastSlugChangeAt(workspaceId: string): Promise<Date | null> {
+    const own = this.aliases.filter((a) => a.workspaceId === workspaceId).map((a) => a.createdAt.getTime());
+    return own.length ? new Date(Math.max(...own)) : null;
+  }
+
+  async changeSlug(workspaceId: string, from: string, to: string, at = new Date()): Promise<void> {
+    this.aliases = this.aliases.filter((a) => !(a.slug === to && a.workspaceId === workspaceId));
+    this.aliases.push({ slug: from, workspaceId, createdAt: at });
+    const workspace = this.workspaces.find((w) => w.getId() === workspaceId);
+    if (workspace) workspace.slug = to;
   }
 
   async countByAccountId(accountId: string): Promise<number> {

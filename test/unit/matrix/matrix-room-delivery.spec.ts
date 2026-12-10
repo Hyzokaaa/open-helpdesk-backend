@@ -364,7 +364,7 @@ describe('Delivering a Matrix notice', () => {
 
   it('opens the ticket\'s thread with its first notice and answers in it afterwards', async () => {
     const first = await deliver().execute({ room: room(), bot: installationBot(), content, txnId: 't1', ticketId: 'ticket-1', opensThread: true });
-    expect(first).toEqual({ sent: true, eventId: '$event-1', threadRootEventId: '$event-1' });
+    expect(first).toEqual({ sent: true, eventId: '$event-1' });
     expect(threads.threads[0]).toMatchObject({ ticketId: 'ticket-1', roomId: '!abc', rootEventId: '$event-1' });
 
     await deliver().execute({ room: room(), bot: installationBot(), content, txnId: 't2', ticketId: 'ticket-1' });

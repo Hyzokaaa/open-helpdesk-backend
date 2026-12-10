@@ -23,6 +23,122 @@ export interface ChangelogVersion {
 
 export const coreChangelog: ChangelogVersion[] = [
   {
+    version: '1.43.0',
+    date: '2026-12-09',
+    categories: [
+      {
+        title: { en: 'AI', es: 'IA' },
+        features: [
+          { en: 'After updating, the AI stays off until it is chosen in Administration → Settings → AI: the AI_API_KEY, AI_BASE_URL and AI_MODEL variables are no longer read, so they can be removed', es: 'Tras actualizar, la IA queda apagada hasta elegirla en Administración → Ajustes → IA: las variables AI_API_KEY, AI_BASE_URL y AI_MODEL ya no se leen, así que se pueden quitar' },
+          { en: 'Choose the AI that improves and translates replies in Administration → Settings → AI: Anthropic (Claude), OpenAI, Google Gemini, Groq, Mistral, OpenRouter, Ollama or any other OpenAI-compatible server, with its model and key. It applies at once, with no restart', es: 'Elige la IA que mejora y traduce las respuestas en Administración → Ajustes → IA: Anthropic (Claude), OpenAI, Google Gemini, Groq, Mistral, OpenRouter, Ollama o cualquier otro servidor compatible con OpenAI, con su modelo y su clave. Se aplica al momento, sin reiniciar' },
+          { en: 'Test connection tries the provider before saving and says in plain words what is wrong: a rejected key, an unknown model, no credit left or an unreachable server', es: 'Probar conexión prueba el proveedor antes de guardar y dice con claridad qué falla: una clave rechazada, un modelo que no existe, sin saldo o un servidor al que no se llega' },
+          { en: 'The key is saved encrypted, never shown again, and only used with the provider and address it was saved for. Every change and test is in the audit log', es: 'La clave se guarda cifrada, no se vuelve a mostrar y solo se usa con el proveedor y la dirección para los que se guardó. Cada cambio y cada prueba quedan en el registro de auditoría' },
+          { en: 'Works with the newest Claude models, which refused the requests Improve and Translate used to send', es: 'Funciona con los modelos más recientes de Claude, que rechazaban las peticiones que enviaban Mejorar y Traducir' },
+          { en: 'Once the key is typed, the model field suggests the provider\x27s own models as you type, so there is no name to look up or mistype. Any other name can still be written', es: 'En cuanto escribes la clave, el campo del modelo sugiere los modelos del propio proveedor mientras escribes, así que no hay que buscar el nombre ni arriesgarse a una errata. Se puede seguir escribiendo cualquier otro nombre' },
+          { en: 'The result of Improve and Translate on a ticket\x27s description keeps its formatting, instead of showing HTML code', es: 'El resultado de Mejorar y Traducir en la descripción de un ticket conserva su formato, en lugar de mostrar código HTML' },
+          { en: 'Administration → AI usage and prices shows, month by month, how much each workspace and each person used the AI and what it cost, with search, sortable columns and filters by feature and model. Open a workspace to see its people', es: 'Administración → Consumo y precios de IA muestra, mes a mes, cuánto usó la IA cada workspace y cada persona y lo que costó, con buscador, columnas ordenables y filtros por función y modelo. Abre un workspace para ver a su gente' },
+          { en: 'The cost is estimated with each model\x27s published price, shown in the AI settings, where you can set your own (a negotiated rate, or zero for a model on your own server). Each call keeps the price it was made at. Prices come with each update, and can also be refreshed daily from the public list. Administration → AI usage and prices → Prices lists every model\x27s price and says where it comes from', es: 'El coste se estima con el precio publicado de cada modelo, que se ve en los ajustes de IA, donde puedes fijar el tuyo (una tarifa negociada, o cero para un modelo en tu propio servidor). Cada llamada conserva el precio con el que se hizo. Los precios llegan con cada actualización, y también se pueden actualizar a diario desde la lista pública. Administración → Consumo y precios de IA → Precios muestra el precio de cada modelo y de dónde sale' },
+          { en: 'Workspace settings → AI usage shows the workspace\x27s administrators how much each person used Improve and Translate each month', es: 'Ajustes del workspace → Consumo de IA muestra a sus administradores cuánto usó cada persona Mejorar y Traducir cada mes' },
+        ],
+      },
+      {
+        title: { en: 'Administration', es: 'Administración' },
+        features: [
+          { en: 'Administration → Users has a search by name or email, a filter for active, inactive or administrators, sortable columns and pages, so it opens quickly with thousands of people', es: 'Administración → Usuarios tiene un buscador por nombre o correo, un filtro de activos, inactivos o administradores, columnas ordenables y páginas, así que abre rápido aunque haya miles de personas' },
+          { en: 'Adding a member to a workspace finds the person as you type their name or email, instead of a list of everyone', es: 'Al añadir un miembro a un workspace, la persona se encuentra escribiendo su nombre o correo, en lugar de en una lista con todo el mundo' },
+          { en: 'Administration → Workspaces has a search by name, domain or owner, a filter for active or suspended, sortable members and tickets, and pages', es: 'Administración → Espacios tiene un buscador por nombre, dominio o dueño, un filtro de activos o suspendidos, miembros y tickets ordenables, y páginas' },
+          { en: 'System administrators see every workspace on the dashboard and in the workspace switcher: theirs first, then the others with a search, ready to open without joining', es: 'Los administradores del sistema ven todos los espacios en el dashboard y en el selector: primero los suyos y después los demás con un buscador, listos para abrir sin unirse' },
+          { en: 'Deleted items filters by workspace as you type its name, instead of a list of every workspace', es: 'Elementos eliminados filtra por espacio escribiendo su nombre, en lugar de en una lista con todos' },
+          { en: 'Long lists (logs, audit, tickets, deleted items, users, AI usage and prices) let you type the page to go to', es: 'Las listas largas (registros, auditoría, tickets, elementos borrados, usuarios, consumo y precios de IA) permiten escribir la página a la que ir' },
+          { en: 'Open Helpdesk, its backend and its client now share one version number: 1.43.0 is backend 1.43.0 and client 1.43.0. Until 1.42.0 the components had numbers of their own, lower than the product', es: 'Open Helpdesk, su backend y su client comparten ahora un solo número de versión: la 1.43.0 es backend 1.43.0 y client 1.43.0. Hasta la 1.42.0 los componentes tenían números propios, más bajos que el del producto' },
+          { en: 'An installation following the development branch shows what it runs as development work after the latest release, such as 1.44.0-dev.12, marked as experimental in Administration → Updates; the updater lists the new changes, with a link to read them in full', es: 'Una instalación que sigue la rama de desarrollo muestra lo que ejecuta como trabajo en desarrollo posterior a la última release, por ejemplo 1.44.0-dev.12, marcado como experimental en Administración → Actualizaciones; el actualizador lista los cambios nuevos, con un enlace para leerlos completos' },
+          { en: 'Self-hosted installations following the development branch can update themselves every few minutes with autoupdate.sh: each change is built aside first, the database is copied before changes to it, and if the update does not start the previous version comes back on its own', es: 'Las instalaciones propias que siguen la rama de desarrollo pueden actualizarse solas cada pocos minutos con autoupdate.sh: cada cambio se compila aparte primero, la base de datos se copia antes de cambiarla y, si la actualización no arranca, vuelve sola la versión anterior' },
+        ],
+      },
+      {
+        title: { en: 'Members and contacts', es: 'Miembros y contactos' },
+        features: [
+          { en: 'Members and Contacts have a search by name or email, filters (role and suspended on Members; organization, origin and stopped emails on Contacts), sortable columns and pages, so they open quickly with thousands of contacts', 'en-GB': 'Members and Contacts have a search by name or email, filters (role and suspended on Members; organisation, origin and stopped emails on Contacts), sortable columns and pages, so they open quickly with thousands of contacts', es: 'Miembros y Contactos tienen un buscador por nombre o correo, filtros (rol y suspendidos en Miembros; organización, origen y correos parados en Contactos), columnas ordenables y páginas, así que abren rápido aunque haya miles de contactos' },
+          { en: 'Every place where you choose people finds them as you type and suggests the first ones as it opens: assignee, followers and transfer, department agents, organization members, opening a ticket on behalf of a customer, email rules and reopening a ticket', 'en-GB': 'Every place where you choose people finds them as you type and suggests the first ones as it opens: assignee, followers and transfer, department agents, organisation members, opening a ticket on behalf of a customer, email rules and reopening a ticket', es: 'Todos los sitios donde eliges personas las encuentran mientras escribes y sugieren las primeras al abrirse: asignado, seguidores y traspaso, agentes de departamento, miembros de organizaciones, abrir un ticket en nombre de un cliente, reglas de correo y reabrir un ticket' },
+          { en: 'Suspended members are no longer offered to assign, to notify from an email rule or to mention', es: 'A los miembros suspendidos ya no se les ofrece para asignar, avisar desde una regla de correo ni mencionar' },
+          { en: 'An organization can include people of your team, such as a customer\x27s in-house technician; they show with their role', 'en-GB': 'An organisation can include people of your team, such as a customer\x27s in-house technician; they show with their role', es: 'Una organización puede incluir a gente de tu equipo, como el técnico interno de un cliente; aparecen con su rol' },
+          { en: 'Inviting someone who is already a member or already invited says so for each address when you send, and keeps only those addresses open, each with its reason', es: 'Al invitar a alguien que ya es miembro o ya está invitado se dice en cada dirección al enviar, y solo quedan abiertas esas direcciones, cada una con su motivo' },
+        ],
+      },
+      {
+        title: { en: 'Tickets', es: 'Tickets' },
+        features: [
+          { en: 'Typing @ suggests the ticket\x27s people first, and finds anyone in your team as you type the name; each person shows on one line with their email, so two people with the same name are easy to tell apart', es: 'Al escribir @ se sugiere primero a la gente del ticket, y se encuentra a cualquiera de tu equipo mientras escribes el nombre; cada persona sale en una línea con su correo, así se distingue a dos que se llamen igual' },
+          { en: 'Add follower can also add a contact, for instance a customer\x27s colleague, with a warning that they will be able to read the whole ticket', es: 'Añadir seguidor también permite añadir a un contacto, por ejemplo un compañero del cliente, con un aviso de que podrá leer el ticket entero' },
+          { en: 'Customers no longer see the email addresses of a ticket\x27s followers or of your team; only your team sees them', es: 'Los clientes ya no ven las direcciones de correo de los seguidores de un ticket ni las de tu equipo; solo las ve tu equipo' },
+          { en: 'New Last updated column in the ticket list, sortable: when a person last did something on the ticket (answered, edited, changed its status or assignee, attached a file), the same date the ticket shows as its last activity. The API returns it as lastActivityAt and can sort by it', es: 'Nueva columna Última actualización en la lista de tickets, ordenable: cuándo hizo algo una persona en el ticket por última vez (responder, editar, cambiar su estado o asignación, adjuntar un archivo), la misma fecha que el ticket muestra como su última actividad. La API la devuelve como lastActivityAt y puede ordenar por ella' },
+        ],
+      },
+      {
+        title: { en: 'Matrix', es: 'Matrix' },
+        features: [
+          { en: 'Matrix notices now notify like any other message, on the phone too: they were sent as bot notices, which Matrix apps keep silent, mentions included. This also covers the personal notices and the room test', es: 'Los avisos de Matrix notifican ahora como cualquier otro mensaje, también en el móvil: se enviaban como avisos de bot, que las apps de Matrix silencian, menciones incluidas. Vale también para los avisos personales y la prueba de la sala' },
+          { en: 'A ticket\'s later notices, and its attachments, arrive in the room as replies to its first notice instead of inside a thread, so they are seen without opening the thread', es: 'Los avisos siguientes de un ticket, y sus adjuntos, llegan a la sala como respuestas a su primer aviso en vez de dentro de un hilo, así que se ven sin abrir el hilo' },
+        ],
+      },
+      {
+        title: { en: 'Notifications', es: 'Notificaciones' },
+        features: [
+          { en: 'You now also hear about what you do yourself on a ticket (a status you change, a comment you write, a ticket you take or open), in the app, by email and on Matrix. A new "My own actions" row in your notification settings turns it off for each channel', es: 'Ahora también te enteras de lo que haces tú en un ticket (un estado que cambias, un comentario que escribes, un ticket que tomas o abres), en la app, por email y en Matrix. Una fila nueva, "Mis propias acciones", en tus ajustes de notificaciones lo apaga en cada canal' },
+          { en: 'Every channel you have set up is now on for every notice until you turn it off: the email rule notices (a rule that names you, a ticket left unassigned) also reach you on Matrix', es: 'Cada canal que tienes configurado está ahora encendido para todos los avisos hasta que lo apagues: los avisos de las reglas de correo (una regla que te nombra, un ticket que queda sin asignar) también te llegan por Matrix' },
+        ],
+      },
+      {
+        title: { en: 'Portal', es: 'Portal' },
+        features: [
+          { en: 'New look for the request page: language and Sign in at the top, a wider form with name and email side by side, department and custom fields above the subject, so the whole form fits on a laptop screen', es: 'Nuevo aspecto de la página de solicitudes: idioma e Iniciar sesión arriba, un formulario más ancho con nombre y correo en la misma fila, departamento y campos personalizados encima del asunto, para que el formulario entero quepa en la pantalla de un portátil' },
+        ],
+      },
+      {
+        title: { en: 'Workspace', es: 'Workspace' },
+        features: [
+          { en: 'On its own domain the addresses are short, with no workspace slug: the portal at the root (helpdesk.yourcompany.com, /kb) and the tickets and settings right after it (/tickets/123, /settings/general). Emails and chat notices link there, and older links keep working', es: 'En su dominio propio las direcciones son cortas, sin el slug del workspace: el portal en la raíz (helpdesk.tuempresa.com, /kb) y los tickets y ajustes justo detrás (/tickets/123, /settings/general). Los correos y los avisos de chat enlazan ahí, y los enlaces anteriores siguen funcionando' },
+          { en: 'New email rule action "Add comment": the new ticket gets an automatic message with the rule\x27s text, from the workspace and not from a person. The customer receives it as a reply, unless the rule stops the ticket\x27s emails', es: 'Nueva acción de las reglas de email "Añadir comentario": el ticket nuevo recibe un mensaje automático con el texto de la regla, del workspace y no de una persona. Al cliente le llega como respuesta, salvo que la regla pare los correos del ticket' },
+          { en: 'An email rule that sets the organization now sets it on the ticket only: the sender joins an organization only when their email is of its domain', 'en-GB': 'An email rule that sets the organisation now sets it on the ticket only: the sender joins an organisation only when their email is of its domain', es: 'Una regla de email que pone la organización ahora la pone solo en el ticket: el remitente entra en una organización solo si su correo es de su dominio' },
+          { en: 'Typing @ no longer shows anyone\x27s email: a customer shows their organization beside the name. After the ticket\x27s people come the contacts of its organization, then the rest of the team', 'en-GB': 'Typing @ no longer shows anyone\x27s email: a customer shows their organisation beside the name. After the ticket\x27s people come the contacts of its organisation, then the rest of the team', es: 'Al escribir @ ya no se muestra el correo de nadie: un cliente lleva su organización al lado del nombre. Tras la gente del ticket salen los contactos de su organización, y luego el resto del equipo' },
+          { en: 'While a custom domain stops pointing here, emails and notices link to the installation\x27s own address, and go back to the domain once it works again', es: 'Mientras un dominio propio deja de apuntar aquí, los correos y avisos enlazan a la dirección de la instalación, y vuelven al dominio en cuanto funciona de nuevo' },
+          { en: 'The customer portal and ticket pages show the workspace logo above its name, and "Powered by Open Helpdesk" links to the project\x27s site', es: 'El portal y la página del ticket del cliente muestran el logo del workspace encima de su nombre, y "Powered by Open Helpdesk" enlaza a la web del proyecto' },
+          { en: 'A custom domain belongs to one workspace only: the one that verifies it. If its DNS stops pointing here, or the workspace is deleted, the next one to prove it takes it over, and the first one\x27s admins are told', es: 'Un dominio propio pertenece a un solo workspace: el que lo verifica. Si su DNS deja de apuntar aquí, o el workspace se borra, el siguiente que lo demuestre se lo queda, y se avisa a los admins del primero' },
+          { en: 'Its admins can change the workspace name and its slug (the part of its links after /workspaces/) in Settings → General, once every 30 days. Old links (emails, the portal, the widget on your website) keep working and lead to the new one', es: 'Sus admins pueden cambiar el nombre del workspace y su slug (la parte de sus enlaces tras /workspaces/) en Ajustes → General, una vez cada 30 días. Los enlaces antiguos (correos, el portal, el widget de tu web) siguen funcionando y llevan al nuevo' },
+        ],
+      },
+      {
+        title: { en: 'Email rules', es: 'Reglas de correo' },
+        features: [
+          { en: 'Set Status can resolve the ticket as it arrives, for notices that need no action. You choose whether those tickets count in the reports and whether the team is told about them; if one is reopened, it counts from then on', es: 'Poner estado puede resolver el ticket al llegar, para avisos que no necesitan nada. Eliges si esos tickets cuentan en los informes y si se avisa al equipo; si se reabre alguno, cuenta desde entonces' },
+        ],
+      },
+      {
+        title: { en: 'Interface', es: 'Interfaz' },
+        features: [
+          { en: 'Arrange every table your way: drag a column\'s right border to make it wider or narrower (double-click it to fit the content), hide or show columns from the columns button at the end of the header, and drag headers to change the order. It is kept for your account, on any browser or device, and Reset columns puts the table back as it was', es: 'Organiza cada tabla a tu gusto: arrastra el borde derecho de una columna para ensancharla o estrecharla (doble clic para ajustarla al contenido), oculta o muestra columnas con el botón de columnas al final de la cabecera y arrastra las cabeceras para cambiar el orden. Se guarda en tu cuenta, en cualquier navegador o dispositivo, y Restablecer columnas deja la tabla como estaba' },
+          { en: 'The dashboard lists your workspaces newest first', es: 'El dashboard muestra tus workspaces del más nuevo al más antiguo' },
+          { en: 'When a page cannot load, it says why in plain words (no connection, the server out of reach, or a fault of the app) and what to do, with technical details to copy and send to support', es: 'Cuando una página no puede cargar, dice por qué con palabras claras (sin conexión, el servidor no responde o un fallo de la aplicación) y qué hacer, con detalles técnicos para copiar y enviar a soporte' },
+          { en: 'On the sign-in page the language selector sits above the box, so a wide logo keeps its room', es: 'En la página de inicio de sesión el selector de idioma va encima del recuadro, así un logo ancho conserva su espacio' },
+          { en: 'The organization form puts the name and its short reference side by side, with the explanation across the whole width', 'en-GB': 'The organisation form puts the name and its short reference side by side, with the explanation across the whole width', es: 'El formulario de organización pone el nombre y su referencia corta en la misma fila, con la explicación a todo el ancho' },
+          { en: 'Every table sorts the same way: click anywhere on a column header, with a pointer and an arrow showing the order, also from the keyboard', es: 'Todas las tablas se ordenan igual: clic en cualquier parte de la cabecera de una columna, con la mano y una flecha que indica el orden, también con el teclado' },
+        ],
+      },
+      {
+        title: { en: 'Audit log', es: 'Registro de auditoría' },
+        features: [
+          { en: 'The User filter finds anyone who did something in the workspace as you type, also people who have left it, marked as former members', es: 'El filtro Usuario encuentra mientras escribes a cualquiera que haya hecho algo en el workspace, también a quien ya no está, marcado como ex miembro' },
+        ],
+      },
+      {
+        title: { en: 'API', es: 'API' },
+        features: [
+          { en: 'GET /api/v1/members now returns pages ({ items, total, page, limit }), like organizations, with search by name or email and a role filter. The key\x27s owner must be able to see the members. Integrations that read it as a list need to change', 'en-GB': 'GET /api/v1/members now returns pages ({ items, total, page, limit }), like organisations, with search by name or email and a role filter. The key\x27s owner must be able to see the members. Integrations that read it as a list need to change', es: 'GET /api/v1/members ahora devuelve páginas ({ items, total, page, limit }), como las organizaciones, con búsqueda por nombre o correo y filtro por rol. El dueño de la clave tiene que poder ver los miembros. Las integraciones que lo leían como una lista tienen que cambiar' },
+        ],
+      },
+    ],
+  },
+  {
     version: '1.42.0',
     date: '2026-12-03',
     categories: [

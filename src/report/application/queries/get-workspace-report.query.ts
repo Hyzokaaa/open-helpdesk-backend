@@ -93,14 +93,14 @@ export class GetWorkspaceReportQuery {
   private async getOverview(props: Props) {
     const [openResult] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL`,
+       WHERE "workspaceId" = $1 AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId],
     );
 
     const rvDate = this.dateClause('"resolvedAt"', 2, props);
     const [resolvedResult] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1${rvDate.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${rvDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "resolvedAt" IS NOT NULL AND "discardReason" IS NULL`,
       [props.workspaceId, ...rvDate.params],
     );
@@ -109,7 +109,7 @@ export class GetWorkspaceReportQuery {
     const [avgResolution] = await this.dataSource.query(
       `SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600) as avg_hours
        FROM tickets
-       WHERE "workspaceId" = $1${arDate.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${arDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "discardReason" IS NULL`,
       [props.workspaceId, ...arDate.params],
     );
@@ -119,7 +119,7 @@ export class GetWorkspaceReportQuery {
     const [avgFirstResponse] = await this.dataSource.query(
       `SELECT AVG(EXTRACT(EPOCH FROM (t."firstResponseAt" - t."createdAt")) / 3600) as avg_hours
        FROM tickets t
-       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL AND t."firstResponseAt" IS NOT NULL`,
+       WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics" AND t."firstResponseAt" IS NOT NULL`,
       [props.workspaceId, ...frDate.params],
     );
 
@@ -136,7 +136,7 @@ export class GetWorkspaceReportQuery {
     const createdRows = await this.dataSource.query(
       `SELECT DATE("createdAt") as date, COUNT(*) as count
        FROM tickets
-       WHERE "workspaceId" = $1${crDate.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${crDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
        GROUP BY DATE("createdAt") ORDER BY date`,
       [props.workspaceId, ...crDate.params],
     );
@@ -145,7 +145,7 @@ export class GetWorkspaceReportQuery {
     const resolvedRows = await this.dataSource.query(
       `SELECT DATE("resolvedAt") as date, COUNT(*) as count
        FROM tickets
-       WHERE "workspaceId" = $1${rvDate.sql} AND "deletedAt" IS NULL AND "resolvedAt" IS NOT NULL
+       WHERE "workspaceId" = $1${rvDate.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics" AND "resolvedAt" IS NOT NULL
        GROUP BY DATE("resolvedAt") ORDER BY date`,
       [props.workspaceId, ...rvDate.params],
     );
@@ -174,7 +174,7 @@ export class GetWorkspaceReportQuery {
     const rows = await this.dataSource.query(
       `SELECT "${field}" as value, COUNT(*) as count
        FROM tickets
-       WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
        GROUP BY "${field}" ORDER BY count DESC`,
       [props.workspaceId, ...dc.params],
     );
@@ -185,7 +185,7 @@ export class GetWorkspaceReportQuery {
   /** One slice per workspace status, among the tickets created in the period. */
   private async getTicketsByStatus(props: Props) {
     const dc = this.dateClause('t."createdAt"', 2, props);
-    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL`, [props.workspaceId, ...dc.params]);
+    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`, [props.workspaceId, ...dc.params]);
   }
 
   private async getTicketsByCategory(props: Props) {
@@ -194,7 +194,7 @@ export class GetWorkspaceReportQuery {
       `SELECT c."name" as category, c.translations, COUNT(*) as count
        FROM tickets t
        LEFT JOIN ticket_categories c ON c."id" = t."categoryId"
-       WHERE t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL
+       WHERE t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"
        GROUP BY c."id", c."name", c.translations ORDER BY count DESC`,
       [props.workspaceId, ...dc.params],
     );
@@ -209,7 +209,7 @@ export class GetWorkspaceReportQuery {
        FROM tickets t
        INNER JOIN users u ON u.id = t."resolvedById"
        WHERE t."workspaceId" = $1${dc.sql}
-         AND t."deletedAt" IS NULL AND t."resolvedById" IS NOT NULL
+         AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics" AND t."resolvedById" IS NOT NULL
          AND t."discardReason" IS NULL
        GROUP BY t."resolvedById", u."firstName", u."lastName"
        ORDER BY resolved DESC LIMIT 10`,
@@ -229,7 +229,7 @@ export class GetWorkspaceReportQuery {
       `SELECT o.id as "organizationId", o.name, COUNT(*) as count
        FROM tickets t
        INNER JOIN organizations o ON o.id = t."organizationId" AND o."deletedAt" IS NULL
-       WHERE t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL
+       WHERE t."workspaceId" = $1${dc.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"
        GROUP BY o.id, o.name ORDER BY count DESC`,
       [props.workspaceId, ...dc.params],
     );
@@ -283,7 +283,7 @@ export class GetWorkspaceReportQuery {
         COUNT(*) FILTER (WHERE "firstResponseAt" IS NOT NULL) as total,
         COUNT(*) FILTER (WHERE "firstResponseAt" IS NOT NULL AND "firstResponseBreached" = false) as met
        FROM tickets
-       WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "discardReason" IS NULL`,
       [props.workspaceId, ...dc.params],
     );
@@ -294,7 +294,7 @@ export class GetWorkspaceReportQuery {
         COUNT(*) FILTER (WHERE "resolvedAt" IS NOT NULL) as total,
         COUNT(*) FILTER (WHERE "resolvedAt" IS NOT NULL AND "resolutionBreached" = false) as met
        FROM tickets
-       WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL
+       WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
          AND "discardReason" IS NULL`,
       [props.workspaceId, ...dc.params],
     );

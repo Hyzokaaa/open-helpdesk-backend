@@ -1,4 +1,4 @@
-import { AIService } from '../ai.service';
+import { AIService, ChatCompletionResult } from '../ai.service';
 
 interface TranslateTextProps {
   text: string;
@@ -8,7 +8,7 @@ interface TranslateTextProps {
 export class TranslateText {
   constructor(private readonly ai: AIService) {}
 
-  async execute(props: TranslateTextProps): Promise<string> {
+  async execute(props: TranslateTextProps): Promise<ChatCompletionResult> {
     const result = await this.ai.complete({
       messages: [
         {
@@ -17,10 +17,9 @@ export class TranslateText {
         },
         { role: 'user', content: props.text },
       ],
-      temperature: 0.3,
       maxTokens: 2000,
     });
 
-    return result.content;
+    return result;
   }
 }

@@ -9,10 +9,11 @@ interface Props {
   workspaceId: string;
   name?: string;
   description?: string;
+  slug?: string;
   isSystemAdmin: boolean;
   userId: string;
   /** The values before the change, read by the caller. */
-  previous?: { name: string; description: string };
+  previous?: { name: string; description: string; slug: string };
 }
 
 export interface UpdateWorkspaceResponse {
@@ -40,7 +41,7 @@ export class UpdateWorkspaceCommand implements Command<Props, UpdateWorkspaceRes
       metadata: {
         name: workspace.name,
         ...(props.previous ? { before: props.previous } : {}),
-        after: { name: workspace.name, description: workspace.description },
+        after: { name: workspace.name, description: workspace.description, slug: workspace.slug },
       },
       category: AuditCategory.WORKSPACE,
       level: AuditLevel.INFO,
