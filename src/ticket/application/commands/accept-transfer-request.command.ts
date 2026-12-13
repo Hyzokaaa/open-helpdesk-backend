@@ -3,7 +3,7 @@ import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { AcceptTransferRequest } from '../../domain/services/transfer-request-accept';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
-import { TransferRequestResolvedEvent } from '../../../email/domain/events';
+import { TicketAssignedEvent, TransferRequestResolvedEvent } from '../../../email/domain/events';
 import { CreateAuditLogEntry } from '../../../audit-log/domain/services/audit-log-create';
 import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
@@ -41,7 +41,7 @@ export class AcceptTransferRequestCommand implements Command<Props, AcceptTransf
       isSystemAdmin: props.isSystemAdmin,
     });
 
-    const { request, ticket } = await this.acceptTransferRequest.execute({
+    const { request, ticket, previousAssigneeId, previousStatus, previousStatusId } = await this.acceptTransferRequest.execute({
       requestId: props.requestId,
       ticketId: props.ticketId,
       workspaceId: props.workspaceId,
@@ -72,6 +72,21 @@ export class AcceptTransferRequestCommand implements Command<Props, AcceptTransf
       workspaceSlug: props.workspaceSlug,
     };
     this.eventPublisher.emit('transfer-request.resolved', event);
+
+    // An accepted transfer is an assignment: rooms, webhooks and open screens hear of it as of any other
+    const assigned: TicketAssignedEvent = {
+      ticketId: props.ticketId,
+      ticketName: ticket.name,
+      newAssigneeId: ticket.assigneeId,
+      previousAssigneeId,
+      assignedById: props.userId,
+      workspaceId: props.workspaceId,
+      workspaceName: props.workspaceName,
+      workspaceSlug: props.workspaceSlug,
+      fromTransfer: true,
+      ...(ticket.status !== previousStatus && { statusChange: { oldStatus: previousStatus, newStatus: ticket.status, oldStatusId: previousStatusId, newStatusId: ticket.statusId } }),
+    };
+    this.eventPublisher.emit('ticket.assigned', assigned);
 
     return { id: ticket.getId(), assigneeId: ticket.assigneeId, status: 'accepted' };
   }

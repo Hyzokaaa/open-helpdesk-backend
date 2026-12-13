@@ -1,3 +1,4 @@
+import { aiSourceHash } from '../../../../src/ticket/domain/ticket-ai-source';
 import { DataSource } from 'typeorm';
 import { Readable } from 'stream';
 import { ExportWorkspace } from '../../../../src/workspace/domain/services/workspace-export';
@@ -79,6 +80,7 @@ function emptyExport(overrides: Partial<WorkspaceExportData> = {}): WorkspaceExp
     attachments: [],
     participants: [],
     emailQuotes: [],
+    aiResults: [],
     cannedResponses: [],
     customFields: [],
     csatResponses: [],
@@ -275,7 +277,7 @@ describe('ExportWorkspace', () => {
     const [orgQuery] = qr.find(/FROM organizations WHERE/);
     expect(orgQuery.sql).toMatch(/"deletedAt" IS NULL/);
     expect(result.organizations).toEqual([
-      { id: 'org-1', originId: 'org-1', name: 'Globex', description: null, notes: 'vip', domains: ['globex.com'], reference: null, createdAt: '2026-01-01T00:00:00.000Z', logoFile: null },
+      { id: 'org-1', originId: 'org-1', name: 'Globex', description: null, notes: 'vip', domains: ['globex.com'], reference: null, createdAt: '2026-01-01T00:00:00.000Z', logoFile: null, iconFile: null },
     ]);
     expect(result.users[0].organizationId).toBe('org-1');
     expect(result.tickets[0].organizationId).toBe('org-1');
@@ -411,12 +413,12 @@ describe('ExportWorkspace', () => {
     expect(result.commentEdits[0]).toMatchObject({ id: 'ce-1', originId: 'ce-1' });
   });
 
-  it('carries what each ticket mutes for its customers and the address it was received on', async () => {
+  it('carries what each ticket mutes for its customers and its team, and the address it was received on', async () => {
     const setBy = { by: 'rule', label: 'Abuse', id: 'r-1', at: '2026-01-01T00:00:00.000Z' };
     const qr = new FakeQueryRunner((sql, params) => {
       if (/FROM tickets t/.test(sql)) {
         return [
-          { id: 't-1', name: 'Quiet', status: 'open', category: null, reporterId: 'u-1', tagIds: [], customerNotices: { muted: 'all', setBy }, receivedAddress: 'abuse@acme.com', createdAt, updatedAt: createdAt },
+          { id: 't-1', name: 'Quiet', status: 'open', category: null, reporterId: 'u-1', tagIds: [], customerNotices: { muted: 'all', setBy }, teamNotices: { muted: ['created'], mutedChannels: ['email'], setBy }, receivedAddress: 'abuse@acme.com', createdAt, updatedAt: createdAt },
           { id: 't-2', name: 'Plain', status: 'open', category: null, reporterId: 'u-1', tagIds: [], createdAt, updatedAt: createdAt },
         ];
       }
@@ -424,10 +426,10 @@ describe('ExportWorkspace', () => {
     });
     const result = await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1');
 
-    expect(qr.find(/FROM tickets t/)[0].sql).toMatch(/t."customerNotices", t."receivedAddress"/);
-    expect(result.tickets.map((t) => [t.customerNotices, t.receivedAddress])).toEqual([
-      [{ muted: 'all', setBy }, 'abuse@acme.com'],
-      [{ muted: [] }, null],
+    expect(qr.find(/FROM tickets t/)[0].sql).toMatch(/t."customerNotices", t."teamNotices", t."receivedAddress"/);
+    expect(result.tickets.map((t) => [t.customerNotices, t.teamNotices, t.receivedAddress])).toEqual([
+      [{ muted: 'all', setBy }, { muted: ['created'], mutedChannels: ['email'], setBy }, 'abuse@acme.com'],
+      [{ muted: [] }, { muted: [], mutedChannels: [] }, null],
     ]);
   });
 
@@ -1514,6 +1516,46 @@ describe('ImportWorkspace edit history', () => {
     ]);
   });
 
+  it('imports the AI results of new tickets, tied to the description as stored; a private one needs its owner', async () => {
+    const qr = new FakeQueryRunner((sql) => {
+      if (/FROM users WHERE email = ANY/.test(sql)) return [{ id: 'u-1', email: 'alice@example.com' }];
+      if (/MAX\("ticketNumber"\)/.test(sql)) return [{ max: 0 }];
+      if (/SELECT description FROM tickets WHERE id/.test(sql)) return [{ description: 'as stored' }];
+      return [];
+    });
+    const data = emptyExport({
+      users: [{ id: 'src-alice', email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin' }],
+      tickets: [ticket('t-new', null)],
+      aiResults: [
+        { ticketId: 't-new', userEmail: 'alice@example.com', kind: 'improve', language: null, result: 'better', shared: false, createdAt: at },
+        { ticketId: 't-new', userEmail: null, kind: 'translate', language: 'es', result: 'traducido', shared: true, createdAt: at },
+        { ticketId: 't-new', userEmail: 'gone@example.com', kind: 'improve', language: null, result: 'lost', shared: false, createdAt: at },
+        { ticketId: 't-unknown', userEmail: null, kind: 'improve', language: null, result: 'x', shared: true, createdAt: at },
+      ],
+    });
+
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    const [ticketInsert] = qr.find(/INSERT INTO tickets/);
+    expect(qr.find(/INSERT INTO ticket_ai_results/).map((q) => q.params.slice(1))).toEqual([
+      ['ws-target', ticketInsert.params[0], 'u-1', 'improve', null, aiSourceHash('as stored'), 'better', false, at],
+      ['ws-target', ticketInsert.params[0], null, 'translate', 'es', aiSourceHash('as stored'), 'traducido', true, at],
+    ]);
+    expect(result.aiResultsImported).toBe(2);
+  });
+
+  it('rejects an AI translation without a language code', async () => {
+    const qr = new FakeQueryRunner(() => []);
+    const data = emptyExport({ aiResults: [{ ticketId: 't', userEmail: null, kind: 'translate', language: 'Spanish', result: 'x', shared: true, createdAt: at }] });
+    await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data)).rejects.toThrow('aiResults[0].language');
+  });
+
+  it('upgrades a 1.22 file, which carries no AI results, to 1.23 with none', () => {
+    const legacy = emptyExport({ version: '1.22.0' }) as Partial<WorkspaceExportData>;
+    delete legacy.aiResults;
+    expect(applyTransforms(legacy as WorkspaceExportData).aiResults).toEqual([]);
+  });
+
   it('rejects quoted text of an unknown kind', async () => {
     const qr = new FakeQueryRunner(() => []);
     const data = emptyExport({ emailQuotes: [{ ticketId: 't', commentId: null, content: 'x', method: 'guess' } as never] });
@@ -2045,6 +2087,34 @@ describe('ImportWorkspace files', () => {
     expect(updates.map((q) => q.params)).toEqual([[orgIds[0], `organizations/${orgIds[0]}/logo.png`]]);
     expect(storage.read(`organizations/${orgIds[0]}/logo.png`)?.toString()).toBe('png');
     expect(storage.uploadedKeys).toHaveLength(1);
+  });
+
+  it('gives a new organization its carried logo and icon on the same id, under their own keys', async () => {
+    const qr = new FakeQueryRunner(answer);
+    const storage = new FakeS3Storage();
+    const data = withAttachments([], {
+      organizations: [
+        {
+          id: 'src-org', name: 'Globex', description: null, notes: null, domains: [], createdAt: at,
+          logoFile: { file: 'files/logo', fileName: 'logo.png', mimeType: 'image/png', size: 4 },
+          iconFile: { file: 'files/icon', fileName: 'icon.png', mimeType: 'image/png', size: 4 },
+        },
+        // Only an icon: the organization is created with the id the icon was stored under
+        { id: 'src-org-2', name: 'Initech', description: null, notes: null, domains: [], createdAt: at, iconFile: { file: 'files/icon2', fileName: 'i.png', mimeType: 'image/png', size: 5 } },
+      ],
+    });
+
+    await new ImportWorkspace(dataSourceOf(qr), secrets, storage)
+      .execute('ws-target', data, { files: archiveOf({ 'files/logo': Buffer.from('logo'), 'files/icon': Buffer.from('icon'), 'files/icon2': Buffer.from('icon2') }) });
+
+    const [globex, initech] = qr.find(/INSERT INTO organizations/).map((q) => q.params[0]);
+    expect(qr.find(/UPDATE organizations SET logo/).map((q) => q.params)).toEqual([[globex, `organizations/${globex}/logo.png`]]);
+    expect(qr.find(/UPDATE organizations SET icon/).map((q) => q.params)).toEqual([
+      [globex, `organizations/${globex}/icon.png`],
+      [initech, `organizations/${initech}/icon.png`],
+    ]);
+    expect(storage.read(`organizations/${globex}/icon.png`)?.toString()).toBe('icon');
+    expect(storage.read(`organizations/${initech}/icon.png`)?.toString()).toBe('icon2');
   });
 
   it('applies the workspace logo and icon only when branding is overwritten, under keys of their own', async () => {
@@ -3174,7 +3244,7 @@ describe('workspace analytics in exports', () => {
     delete legacy.analytics;
     const upgraded = applyTransforms(legacy as WorkspaceExportData);
     expect(upgraded.version).toBe(CURRENT_VERSION);
-    expect(CURRENT_VERSION).toBe('1.22.0');
+    expect(CURRENT_VERSION).toBe('1.23.0');
     expect(upgraded.analytics).toBeNull();
   });
 

@@ -96,6 +96,7 @@ export class CommentController {
       },
       this.createSendAs(auditLog),
       this.createRecordReply(auditLog),
+      new IsWorkspaceTeamMember(this.memberRepository, this.userRepository),
     );
     return command.execute({
       content: body.content,
@@ -105,6 +106,8 @@ export class CommentController {
       isSystemAdmin: user.isSystemAdmin,
       uploadTokens: body.uploadTokens,
       statusId: body.statusId,
+      discardReason: body.discardReason,
+      internal: body.internal,
     });
   }
 
@@ -158,7 +161,7 @@ export class CommentController {
     @CurrentUser() user: AuthUser,
   ) {
     const workspace = await this.resolveWorkspace(slug);
-    const query = new GetEmailQuoteQuery(this.createEnsureTicketAccess(), this.emailQuoteRepository);
+    const query = new GetEmailQuoteQuery(this.createEnsureTicketAccess(), this.emailQuoteRepository, this.commentRepository);
     return query.execute({ ticketId, commentId, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 

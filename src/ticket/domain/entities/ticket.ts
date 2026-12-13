@@ -5,6 +5,7 @@ import { TicketSource } from '../enums/ticket-source.enum';
 import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketReopen } from '../ticket-reopen';
 import { CustomerNotices, noCustomerNoticesMuted } from '../customer-notices';
+import { TeamNotices, noTeamNoticesMuted } from '../team-notices';
 
 interface Props {
   id: string;
@@ -30,12 +31,12 @@ interface Props {
   customFields: Record<string, unknown>;
   discardReason: TicketDiscardReason | null;
   customerNotices?: CustomerNotices;
+  teamNotices?: TeamNotices;
   firstResponseBreached?: boolean;
   resolutionBreached?: boolean;
   slaPausedAt?: Date | null;
   slaPausedSeconds?: number;
   excludedFromMetrics?: boolean;
-  aiCache?: Record<string, { source: string; result: string }>;
   source?: TicketSource;
   departmentId?: string | null;
   organizationId?: string | null;
@@ -81,6 +82,11 @@ export class Ticket {
    * when it was created, changeable on the ticket. The team's notices go on.
    */
   customerNotices: CustomerNotices;
+  /**
+   * What the team does not hear of it: set by an email rule when it was created (a machine's alert,
+   * say), changeable on the ticket. Its customer emails are apart, in customerNotices.
+   */
+  teamNotices: TeamNotices;
   firstResponseBreached: boolean;
   resolutionBreached: boolean;
   /** Since when the SLA clock is stopped (the ticket is waiting); null while it runs. */
@@ -92,7 +98,6 @@ export class Ticket {
    * and was told it does not count. Reopening it makes it real work again.
    */
   excludedFromMetrics: boolean;
-  aiCache: Record<string, { source: string; result: string }>;
   departmentId: string | null;
   organizationId: string | null;
   projectId: string | null;
@@ -132,13 +137,13 @@ export class Ticket {
     this.tagIds = props.tagIds;
     this.customFields = props.customFields ?? {};
     this.customerNotices = props.customerNotices ?? noCustomerNoticesMuted();
+    this.teamNotices = props.teamNotices ?? noTeamNoticesMuted();
     this.discardReason = props.discardReason ?? null;
     this.firstResponseBreached = props.firstResponseBreached ?? false;
     this.resolutionBreached = props.resolutionBreached ?? false;
     this.slaPausedAt = props.slaPausedAt ?? null;
     this.slaPausedSeconds = props.slaPausedSeconds ?? 0;
     this.excludedFromMetrics = props.excludedFromMetrics ?? false;
-    this.aiCache = props.aiCache ?? {};
     this.departmentId = props.departmentId ?? null;
     this.organizationId = props.organizationId ?? null;
     this.projectId = props.projectId ?? null;

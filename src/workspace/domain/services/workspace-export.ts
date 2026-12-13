@@ -1,3 +1,4 @@
+import { aiSourceHash } from '../../../ticket/domain/ticket-ai-source';
 import { DataSource } from 'typeorm';
 import { ulid } from 'ulid';
 import { WorkspaceExportEmailTemplates, WorkspaceExportData, WorkspaceExportEmailSender, WorkspaceExportFile, WorkspaceExportMissingFile } from '../workspace-export';
@@ -10,6 +11,7 @@ import { SecretCipher } from '../../../shared/domain/secret-cipher';
 import { readStoredSecret } from '../../../shared/domain/stored-secret';
 import { IMPORT_LINK_TYPES as LINK, ImportLinkType } from '../workspace-import-link';
 import { cleanCustomerNotices } from '../../../ticket/domain/customer-notices';
+import { cleanTeamNotices } from '../../../ticket/domain/team-notices';
 
 const extractMentions = new ExtractMentions();
 
@@ -219,7 +221,7 @@ export class ExportWorkspace {
       `, [workspaceId]);
 
       const organizations = await qr.query(`
-        SELECT id, name, description, notes, domains, reference, logo, "createdAt"
+        SELECT id, name, description, notes, domains, reference, logo, icon, "createdAt"
         FROM organizations WHERE "workspaceId" = $1 AND "deletedAt" IS NULL
       `, [workspaceId]);
 
@@ -260,7 +262,7 @@ export class ExportWorkspace {
           t."resolvedById", t."firstResponseBreached", t."resolutionBreached",
           t."organizationId", t."departmentId", t."projectId", t.source, t."registeredById", t."mailboxId",
           t."originDate", t."descriptionEditedAt", t."firstResolvedAt", t."reopenCount", t."lastReopen", t."createdAt", t."updatedAt", t."lastActivityAt",
-          t."statusId", t."slaPausedAt", t."slaPausedSeconds", t."excludedFromMetrics", t."customerNotices", t."receivedAddress",
+          t."statusId", t."slaPausedAt", t."slaPausedSeconds", t."excludedFromMetrics", t."customerNotices", t."teamNotices", t."receivedAddress",
           COALESCE(array_agg(tt."tagsId") FILTER (WHERE tt."tagsId" IS NOT NULL), '{}') as "tagIds"
         FROM tickets t
         LEFT JOIN ticket_categories tc ON tc.id = t."categoryId"
@@ -271,7 +273,7 @@ export class ExportWorkspace {
       `, [workspaceId]);
 
       const comments = await qr.query(`
-        SELECT c.id, c.content, c."ticketId", c."authorId", c."automatedBy", c."mentionedUserIds", c."createdAt"
+        SELECT c.id, c.content, c."ticketId", c."authorId", c."automatedBy", c."mentionedUserIds", c.internal, c."createdAt"
         FROM comments c JOIN tickets t ON c."ticketId" = t.id
         WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL
       `, [workspaceId]);
@@ -310,6 +312,14 @@ export class ExportWorkspace {
         FROM email_quotes q JOIN tickets t ON q."ticketId" = t.id
         WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL
       `, [workspaceId]);
+
+      // Only the results of the descriptions as they are now: the others are never shown again
+      const aiResults = (await qr.query(`
+        SELECT r."ticketId", r."userId", r.kind, r.language, r.result, r.shared, r."sourceHash", r."createdAt", t.description
+        FROM ticket_ai_results r JOIN tickets t ON r."ticketId" = t.id
+        WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL AND r."commentId" IS NULL
+        ORDER BY r."createdAt"
+      `, [workspaceId])).filter((r: any) => r.sourceHash === aiSourceHash(r.description));
 
       const cannedResponses = await qr.query(
         `SELECT id, title, content, "createdAt" FROM canned_responses WHERE "workspaceId" = $1`, [workspaceId],
@@ -417,6 +427,7 @@ export class ExportWorkspace {
       for (const dm of departmentMembers) refer(dm.userId);
       for (const e of [...descriptionEdits, ...commentEdits]) refer(e.editedById);
       for (const p of participants) refer(p.userId);
+      for (const r of aiResults) refer(r.userId);
       for (const a of auditLog) refer(a.userId);
       for (const a of kbArticles) refer(a.createdById);
       if (referenced.size) {
@@ -471,6 +482,7 @@ export class ExportWorkspace {
           reference: o.reference ?? null,
           createdAt: o.createdAt?.toISOString(),
           logoFile: o.logo ? imageFile(o.logo, { kind: 'organization-logo', id: o.id }) : null,
+          iconFile: o.icon ? imageFile(o.icon, { kind: 'organization-icon', id: o.id }) : null,
         })),
         tags: tags.map((t: any) => ({
           id: t.id,
@@ -543,6 +555,7 @@ export class ExportWorkspace {
           slaPausedSeconds: t.slaPausedSeconds ?? 0,
           excludedFromMetrics: t.excludedFromMetrics === true,
           customerNotices: cleanCustomerNotices(t.customerNotices),
+          teamNotices: cleanTeamNotices(t.teamNotices),
           receivedAddress: t.receivedAddress ?? null,
           createdAt: t.createdAt?.toISOString() ?? null,
           updatedAt: t.updatedAt?.toISOString() ?? null,
@@ -555,6 +568,7 @@ export class ExportWorkspace {
           ticketId: c.ticketId,
           authorEmail: emailFor(c.authorId),
           automatedBy: c.automatedBy ?? null,
+          internal: c.internal === true,
           mentionedUserIds: c.mentionedUserIds,
           createdAt: c.createdAt?.toISOString(),
         })),
@@ -606,6 +620,15 @@ export class ExportWorkspace {
           commentId: q.commentId,
           content: q.content,
           method: q.method,
+        })),
+        aiResults: aiResults.map((r: any) => ({
+          ticketId: r.ticketId,
+          userEmail: emailFor(r.userId),
+          kind: r.kind,
+          language: r.language,
+          result: r.result,
+          shared: r.shared,
+          createdAt: r.createdAt?.toISOString(),
         })),
         cannedResponses: cannedResponses.map((cr: any) => ({
           id: cr.id,

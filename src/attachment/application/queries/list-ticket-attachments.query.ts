@@ -1,3 +1,4 @@
+import { CommentRepository } from '../../../comment/domain/repositories/comment.repository';
 import { Query } from '../../../shared/domain/query';
 import { StorageService } from '../../../shared/domain/storage-service';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
@@ -34,10 +35,12 @@ export class ListTicketAttachmentsQuery implements Query<Props, AttachmentListIt
     private readonly ensureTicketAccess: EnsureTicketAccess,
     private readonly ensurePermission: EnsureWorkspacePermission,
     private readonly summarizeUsers: SummarizeUsers,
+    /** Says which comments are internal notes, whose files the customer side does not get. */
+    private readonly comments?: CommentRepository,
   ) {}
 
   async execute(props: Props): Promise<AttachmentListItem[]> {
-    await this.ensureTicketAccess.execute(props);
+    const { isTeam } = await this.ensureTicketAccess.viewer(props);
     const ctx = props.isSystemAdmin
       ? null
       : await this.ensurePermission.execute({ workspaceId: props.workspaceId, userId: props.userId });
@@ -47,7 +50,8 @@ export class ListTicketAttachmentsQuery implements Query<Props, AttachmentListIt
       role: ctx?.role ?? null,
     };
 
-    const attachments = await this.repository.findByTicketId(props.ticketId);
+    const hidden = !isTeam && this.comments ? new Set(await this.comments.findInternalIds(props.ticketId)) : new Set<string>();
+    const attachments = (await this.repository.findByTicketId(props.ticketId)).filter((a) => !a.commentId || !hidden.has(a.commentId));
     const uploaders = await this.summarizeUsers.execute(attachments.map((a) => a.uploadedById));
     return Promise.all(
       attachments.map(async (a) => ({

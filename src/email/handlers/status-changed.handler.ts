@@ -1,3 +1,5 @@
+import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
+import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
 import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
@@ -120,10 +122,11 @@ export class StatusChangedHandler {
     if (users.length === 0) return;
 
     // In-app only: it is a call to action inside the app.
-    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
+    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository), new TicketNoticeSilence(this.ticketRepository, this.memberRepository));
     await dispatch.execute({
       users,
       type: NotificationType.TICKET_UNASSIGNED,
+      teamNotice: TicketTeamNotice.ASSIGNMENT,
       title: (user: User) => `${event.ticketName}: ${statusText(event.newStatus, statuses.newStatusName, user.language)}`,
       ticketId: event.ticketId,
       workspaceSlug: event.workspaceSlug,
@@ -143,11 +146,12 @@ export class StatusChangedHandler {
     const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: stakeholders, actorId: event.changedById, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
-    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
+    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository), new TicketNoticeSilence(this.ticketRepository, this.memberRepository));
     const { emailRecipients, optedOut, muted, mutedNotice } = await dispatch.execute({
       users,
       type: NotificationType.STATUS_CHANGED,
       customerNotice: TicketCustomerNotice.STATUS_CHANGED,
+      teamNotice: TicketTeamNotice.STATUS_CHANGED,
       title: (user: User) => `${event.ticketName}: ${statusText(event.oldStatus, statuses.oldStatusName, user.language)} → ${statusText(event.newStatus, statuses.newStatusName, user.language)}`,
       ticketId: event.ticketId,
       workspaceSlug: event.workspaceSlug,

@@ -17,7 +17,7 @@ function emptyResult(overrides: Partial<ImportResult> = {}): ImportResult {
   return {
     usersCreated: 0, membersAdded: 0, organizationsImported: 0, departmentsImported: 0, tagsImported: 0, ticketStatusesImported: 0, ticketStatusesSkipped: 0, categoriesImported: 0,
     projectsImported: 0, ticketsImported: 0, ticketsAlreadyPresent: 0, ticketsCompleted: 0, commentsImported: 0, commentsSkipped: 0,
-    descriptionEditsImported: 0, commentEditsImported: 0, attachmentsImported: 0, attachmentsSkipped: 0, attachmentsOfExistingTickets: 0,
+    descriptionEditsImported: 0, aiResultsImported: 0, commentEditsImported: 0, attachmentsImported: 0, attachmentsSkipped: 0, attachmentsOfExistingTickets: 0,
     participantsImported: 0, cannedResponsesImported: 0, customFieldsImported: 0, csatResponsesImported: 0, kbCategoriesImported: 0,
     kbArticlesImported: 0, auditLogImported: 0, mailboxesImported: 0, emailRulesImported: 0, webhooksImported: 0,
     customDomainSkipped: null, credentialsIncluded: false, settingsApplied: [],

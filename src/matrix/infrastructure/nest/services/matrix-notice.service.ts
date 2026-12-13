@@ -70,8 +70,7 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
 
   @OnEvent('ticket.created')
   async onTicketCreated(event: TicketCreatedEvent): Promise<void> {
-    // Resolved by a rule that does not tell the team: nothing in its rooms either
-    if (event.quietForTeam) return;
+    // What the ticket keeps from its team (an email rule's silence) NotifyMatrixRooms leaves out
     await this.notify({ event: MatrixNoticeEvent.TICKET_CREATED, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: 'created' });
   }
 

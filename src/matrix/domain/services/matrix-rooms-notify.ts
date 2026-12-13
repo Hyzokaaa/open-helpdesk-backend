@@ -1,4 +1,4 @@
-import { htmlToPlainText } from '../../../shared/domain/sanitize-plain-text';
+import { commentPreview } from '../../../comment/domain/comment-preview';
 import { LocalizedName, nameIn } from '../../../shared/domain/localized-name';
 import { TicketRepository } from '../../../ticket/domain/repositories/ticket.repository';
 import { Ticket } from '../../../ticket/domain/entities/ticket';
@@ -23,6 +23,8 @@ import { ResolveMatrixBot } from './matrix-bot-resolve';
 import { DeliverMatrixNotice } from './matrix-notice-deliver';
 
 import { WorkspaceLinks } from '../../../shared/domain/workspace-links';
+import { TeamNoticeChannel, TicketTeamNotice } from '../../../ticket/domain/enums/ticket-team-notice.enum';
+import { isTeamNoticeMuted } from '../../../ticket/domain/team-notices';
 /** How much of a ticket's or reply's text a notice carries, when its room includes text. */
 export const MATRIX_EXCERPT_LENGTH = 300;
 /** A new ticket from an older email (a mailbox read for the first time) is not news to announce. */
@@ -88,6 +90,9 @@ export class NotifyMatrixRooms {
     const ticket = await this.ticketRepository.findById(given.ticketId);
     if (!ticket || ticket.workspaceId !== given.workspaceId || ticket.deletedAt) return 0;
     const props = await this.classify(given);
+    // What the ticket turns off for its team stays out of the rooms too
+    const kind = this.teamNoticeOf(props);
+    if (kind && isTeamNoticeMuted(ticket.teamNotices, TeamNoticeChannel.ROOMS, kind)) return 0;
     const targets = matrixRoomsToTell(rooms.filter((r) => matrixRoomCovers(r, ticket) && hears(r, props, ticket)));
     if (targets.length === 0 || !isNews(props, ticket)) return 0;
 
@@ -117,6 +122,19 @@ export class NotifyMatrixRooms {
       if (room.includeFiles) await this.sendFiles(room, bot, result.eventId, files, txnId, lang);
     }
     return sent;
+  }
+
+  /** What the change is for the ticket's team notices. */
+  private teamNoticeOf(props: Change): TicketTeamNotice | null {
+    switch (props.event) {
+      case MatrixNoticeEvent.TICKET_CREATED: return TicketTeamNotice.CREATED;
+      case MatrixNoticeEvent.TICKET_ASSIGNED: return TicketTeamNotice.ASSIGNMENT;
+      case MatrixNoticeEvent.CUSTOMER_REPLY: return TicketTeamNotice.CUSTOMER_REPLY;
+      case MatrixNoticeEvent.TEAM_COMMENT: return TicketTeamNotice.TEAM_COMMENT;
+      case MatrixNoticeEvent.SLA_BREACHED: return TicketTeamNotice.SLA_BREACHED;
+      case MatrixNoticeEvent.STATUS_CHANGED: return props.reopened ? TicketTeamNotice.REOPENED : TicketTeamNotice.STATUS_CHANGED;
+      default: return null;
+    }
   }
 
   /** A comment is a customer reply unless the team wrote it. */
@@ -158,7 +176,8 @@ export class NotifyMatrixRooms {
       department ? matrixText(lang, 'department', { value: department.name }) : '',
     ];
     const base = { subject: ticket.name, details, link: { url, label: matrixText(lang, 'open') } };
-    const excerpt = (text: string) => (room.includeText ? htmlToPlainText(text, MATRIX_EXCERPT_LENGTH) || null : null);
+    // Mentions read as @Name, as in emails and the audit log
+    const excerpt = (text: string) => (room.includeText ? commentPreview(text, MATRIX_EXCERPT_LENGTH) || null : null);
 
     switch (props.event) {
       case MatrixNoticeEvent.TICKET_CREATED:

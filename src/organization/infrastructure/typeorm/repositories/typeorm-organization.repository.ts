@@ -91,6 +91,7 @@ export class TypeOrmOrganizationRepository implements OrganizationRepository {
       description: model.description,
       notes: model.notes,
       logo: model.logo,
+      icon: model.icon ?? null,
       domains: model.domains,
       reference: model.reference ?? null,
       workspaceId: model.workspaceId,
@@ -104,6 +105,7 @@ export class TypeOrmOrganizationRepository implements OrganizationRepository {
     model.description = org.description;
     model.notes = org.notes;
     model.logo = org.logo;
+    model.icon = org.icon;
     model.domains = org.domains;
     model.reference = org.reference;
     model.workspaceId = org.workspaceId;

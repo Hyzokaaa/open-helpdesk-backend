@@ -40,7 +40,7 @@ export class UploadAttachmentCommand implements Command<Props, UploadAttachmentR
   ) {}
 
   async execute(props: Props): Promise<UploadAttachmentResponse> {
-    await this.ensureTicketAccess.ensureCanContribute({
+    const { isTeam } = await this.ensureTicketAccess.viewer({
       ticketId: props.ticketId,
       userId: props.userId,
       workspaceId: props.workspaceId,
@@ -55,7 +55,8 @@ export class UploadAttachmentCommand implements Command<Props, UploadAttachmentR
 
     if (props.commentId) {
       const comment = await this.commentRepository.findById(props.commentId);
-      if (!comment || comment.ticketId !== props.ticketId) {
+      // An internal note does not exist for a customer: they cannot add files to it either
+      if (!comment || comment.ticketId !== props.ticketId || (comment.internal && !isTeam)) {
         throw new EntityNotFoundError('Comment not found');
       }
     }

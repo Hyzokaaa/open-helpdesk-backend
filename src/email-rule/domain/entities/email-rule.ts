@@ -1,3 +1,6 @@
+import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
+import { TeamNoticeChannel, TicketTeamNotice } from '../../../ticket/domain/enums/ticket-team-notice.enum';
+import { CustomerNoticeChannel } from '../../../ticket/domain/customer-notices';
 import { Id } from '../../../shared/domain/id';
 import { EmailRuleActionType } from '../enums/email-rule-action-type.enum';
 import { RuleConditionSet } from '../email-rule-conditions';
@@ -13,6 +16,14 @@ export interface RuleAction {
   countInMetrics?: boolean;
   /** A set-status action to a resolved status: the team is told of the new ticket. Absent, it is not. */
   notifyTeam?: boolean;
+  /** A notifications action: what the customer side of the ticket is not told of (`'all'`: nothing at all). */
+  customerMuted?: TicketCustomerNotice[] | 'all';
+  /** A notifications action: the ways the customer side is not told by, whatever it is about. */
+  customerChannels?: CustomerNoticeChannel[];
+  /** A notifications action: what the team is not told of (`'all'`: nothing at all). */
+  teamMuted?: TicketTeamNotice[] | 'all';
+  /** A notifications action: the ways the team is not told by, whatever it is about. */
+  teamChannels?: TeamNoticeChannel[];
 }
 
 interface Props {

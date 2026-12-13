@@ -11,8 +11,8 @@ import { OpenMatrixDirectRoom } from './matrix-direct-room-open';
 const APP_NAME = process.env.APP_NAME || 'Open Helpdesk';
 
 /**
- * Resumes a bot's notices after the user left or rejected its chat: the bot invites them to a new
- * one. Their account is still verified, so no code is needed; only a bot that writes for them.
+ * Resumes a bot's notices after the user left or rejected its chat, or never accepted its invitation:
+ * the bot invites them to a new one, which rings again. Their account is still verified, so no code is needed; only a bot that writes for them.
  */
 export class ReconnectMatrixDirectChat {
   constructor(
@@ -36,7 +36,7 @@ export class ReconnectMatrixDirectChat {
     try {
       const room = await this.openRoom.reopen({ bot: chat.bot, userId: props.userId, matrixUserId: identity.matrixUserId, lang: props.lang });
       const body = matrixText(props.lang, 'dmResumed', { app: APP_NAME });
-      await withMatrixRetries(() => this.client.sendMessage(chat.bot.homeserverUrl, token, room.roomId, `ohd-dm-resumed-${room.getId()}`, { msgtype: 'm.notice', body }));
+      await withMatrixRetries(() => this.client.sendMessage(chat.bot.homeserverUrl, token, room.roomId, `ohd-dm-resumed-${room.getId()}`, { msgtype: 'm.text', body }));
     } catch (error) {
       if (!(error instanceof MatrixApiError)) throw error;
       throw new DomainValidationError(`The bot could not write to ${identity.matrixUserId}: ${error.message}`, 'matrix-unreachable');

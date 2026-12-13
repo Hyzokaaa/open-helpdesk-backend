@@ -12,6 +12,7 @@ import { TicketStatusCatalog } from '../../../ticket-status/domain/ticket-status
 import { WorkspaceTicketStatus } from '../../../ticket-status/domain/entities/workspace-ticket-status';
 import { applyStatus } from '../ticket-status-apply';
 import { CustomerNotices, noCustomerNoticesMuted } from '../customer-notices';
+import { TeamNotices, noTeamNoticesMuted } from '../team-notices';
 import { isDiscardedStatus, isDoneStatus, isQueueStatus, isWorkStatus } from '../ticket-status-behaviour';
 
 interface CreateTicketProps {
@@ -46,6 +47,8 @@ interface CreateTicketProps {
   statusCountsInMetrics?: boolean;
   /** The emails its customer side does not get, taken from its mailbox or an email rule (see ResolveTicketCustomerNotices). */
   customerNotices?: CustomerNotices;
+  /** What the team does not hear of it, when an email rule said so. */
+  teamNotices?: TeamNotices;
   /** Why it was discarded, when it is born in a discarded status. */
   discardReason?: TicketDiscardReason | null;
 }
@@ -92,6 +95,7 @@ export class CreateTicket {
       organizationId: props.organizationId ?? null,
       projectId: props.projectId ?? null,
       customerNotices: props.customerNotices ?? noCustomerNoticesMuted(),
+      teamNotices: props.teamNotices ?? noTeamNoticesMuted(),
       source: props.source,
       registeredById: props.registeredById ?? null,
       mailboxId: props.mailboxId ?? null,

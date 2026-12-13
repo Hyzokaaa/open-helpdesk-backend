@@ -18,13 +18,17 @@ export class MockCommentRepository implements CommentRepository {
     if (index !== -1) this.comments[index] = comment;
   }
 
-  async findByTicketId(ticketId: string, page: number, limit: number): Promise<PaginatedResult<Comment>> {
-    const items = this.comments.filter((c) => c.ticketId === ticketId);
+  async findByTicketId(ticketId: string, page: number, limit: number, options: { includeInternal?: boolean } = {}): Promise<PaginatedResult<Comment>> {
+    const items = this.comments.filter((c) => c.ticketId === ticketId && (options.includeInternal || !c.internal));
     return { items: items.slice((page - 1) * limit, page * limit), total: items.length, page, limit };
   }
 
+  async findInternalIds(ticketId: string): Promise<string[]> {
+    return this.comments.filter((c) => c.ticketId === ticketId && c.internal).map((c) => c.getId());
+  }
+
   async hasCommentBy(ticketId: string, authorId: string, from: Date, to: Date): Promise<boolean> {
-    return this.comments.some((c) => c.ticketId === ticketId && c.authorId === authorId && !!c.createdAt && c.createdAt >= from && c.createdAt <= to);
+    return this.comments.some((c) => c.ticketId === ticketId && c.authorId === authorId && !c.internal && !!c.createdAt && c.createdAt >= from && c.createdAt <= to);
   }
 
   getAll(): Comment[] {

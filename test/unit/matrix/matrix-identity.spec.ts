@@ -13,6 +13,7 @@ import { GetMyMatrixQuery } from '../../../src/matrix/application/queries/get-my
 import { FindMatrixSetup } from '../../../src/matrix/domain/services/matrix-setup-find';
 import { ListMatrixDirectChats } from '../../../src/matrix/domain/services/matrix-direct-chats-list';
 import { ReconnectMatrixDirectChat } from '../../../src/matrix/domain/services/matrix-direct-chat-reconnect';
+import { ReadMatrixDirectChatState } from '../../../src/matrix/domain/services/matrix-direct-chat-state-read';
 import { MatrixDirectRoom } from '../../../src/matrix/domain/entities/matrix-direct-room';
 import { Workspace } from '../../../src/workspace/domain/entities/workspace';
 import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
@@ -31,6 +32,10 @@ import {
   MockMatrixDirectRoomRepository,
   MockMatrixIdentityRepository,
 } from '../../mocks/mock-matrix';
+import { FindMatrixWorkspacesWithoutBot } from '../../../src/matrix/domain/services/matrix-workspaces-without-bot-find';
+import { ReachMatrixDirectRoom } from '../../../src/matrix/domain/services/matrix-direct-room-reach';
+import { SendMatrixDirectTest } from '../../../src/matrix/domain/services/matrix-direct-test-send';
+import { SendMatrixDirectTestCommand } from '../../../src/matrix/application/commands/send-matrix-direct-test.command';
 
 const user = (id: string, isSystemAdmin = false) => new User({
   id, email: `${id}@acme.test`, password: 'hashed', firstName: id, lastName: 'Test',
@@ -64,7 +69,7 @@ describe('Connecting a user\'s Matrix account', () => {
   let now: Date;
 
   const listChats = () => new ListMatrixDirectChats(bots, directRooms, members, workspaces, users);
-  const myMatrix = (userId = 'ana', isSystemAdmin = false) => new GetMyMatrixQuery(identities, findBot(), listChats(), new FindMatrixSetup(members, workspaces, users), bots).execute({ userId, isSystemAdmin });
+  const myMatrix = (userId = 'ana', isSystemAdmin = false) => new GetMyMatrixQuery(identities, findBot(), listChats(), new FindMatrixSetup(members, workspaces, users), bots, new ReadMatrixDirectChatState(client, new FakeSecretCipher(), directRooms), new FindMatrixWorkspacesWithoutBot(bots, members, workspaces)).execute({ userId, isSystemAdmin });
   const openRoom = () => new OpenMatrixDirectRoom(new FakeIdGenerator(), client, new FakeSecretCipher(), directRooms);
   const disconnect = () => new DisconnectMatrixIdentity(new FakeIdGenerator(), identities, closeRooms(), audit).execute('ana');
   const findBot = () => new FindMatrixDirectBot(bots, members, users);
@@ -238,7 +243,7 @@ describe('Connecting a user\'s Matrix account', () => {
 
   it('is not offered to customers, nor where no bot can write', async () => {
     await expect(start('@bob:example.org', 'bob')).rejects.toThrow('Matrix notices are not set up');
-    expect(await myMatrix('bob')).toEqual({ available: false, botUserId: null, identity: null, chats: [], setup: null, installationBot: false });
+    expect(await myMatrix('bob')).toEqual({ available: false, botUserId: null, identity: null, chats: [], setup: null, installationBot: false, withoutBot: [] });
 
     await bots.delete('helpdesk');
     await expect(start()).rejects.toThrow('Matrix notices are not set up');
@@ -262,9 +267,10 @@ describe('Connecting a user\'s Matrix account', () => {
       available: true,
       botUserId: '@helpdesk:example.org',
       identity: { matrixUserId: '@ana:example.org', status: 'pending', codeExpiresAt: '2026-11-15T10:10:00.000Z', pendingMatrixUserId: null },
-      chats: [{ botId: 'helpdesk', botUserId: '@helpdesk:example.org', workspaces: ['Acme'], paused: false }],
+      chats: [{ botId: 'helpdesk', botUserId: '@helpdesk:example.org', workspaces: ['Acme'], paused: false, state: null }],
       setup: null,
       installationBot: false,
+      withoutBot: [],
     });
   });
 
@@ -360,14 +366,99 @@ describe('Connecting a user\'s Matrix account', () => {
     room.lostAt = now;
     await directRooms.save(room);
     expect((await myMatrix()).chats[0].paused).toBe(true);
+    expect((await myMatrix()).chats[0].state).toBe('left');
 
     await new ReconnectMatrixDirectChat(client, new FakeSecretCipher(), identities, listChats(), openRoom()).execute({ userId: 'ana', botId: 'helpdesk', lang: 'es' });
 
     expect((await myMatrix()).chats[0].paused).toBe(false);
+    expect((await myMatrix()).chats[0].state).toBe('invited');
+    expect(client.sent.at(-1)?.content.msgtype).toBe('m.text');
     expect(client.directRooms.map((r) => r.roomId)).toEqual(['!direct-1:example.org', '!direct-2:example.org']);
     expect(String(client.sent.at(-1)?.content.body)).toBe('Tus avisos de Open Helpdesk de este bot siguen en este chat.');
     await expect(new ReconnectMatrixDirectChat(client, new FakeSecretCipher(), identities, listChats(), openRoom()).execute({ userId: 'ana', botId: 'someone-else', lang: 'es' }))
       .rejects.toThrow('That bot does not write to you');
+  });
+  it('tells where the user stands in each bot\'s chat, as Matrix says now', async () => {
+    await start();
+    await verify(sentCode());
+    const roomId = (await directRooms.find('helpdesk', 'ana'))!.roomId;
+    const state = async () => (await myMatrix()).chats[0].state;
+
+    // The code's chat: an invitation never accepted does not ring
+    expect(await state()).toBe('invited');
+    client.memberships[roomId] = { '@ana:example.org': 'join' };
+    expect(await state()).toBe('joined');
+    client.memberships[roomId] = { '@ana:example.org': 'leave' };
+    expect(await state()).toBe('left');
+    client.membershipFailures[roomId] = new MatrixApiError(403, 'M_FORBIDDEN', 'not in room');
+    expect(await state()).toBe('not-opened');
+    client.membershipFailures[roomId] = new MatrixApiError(502, null, 'bad gateway');
+    expect(await state()).toBe('unknown');
+  });
+
+  it('reinvites a user who never accepted a bot\'s chat, with a message that rings', async () => {
+    await start();
+    await verify(sentCode());
+    expect((await myMatrix()).chats[0].state).toBe('invited');
+
+    await new ReconnectMatrixDirectChat(client, new FakeSecretCipher(), identities, listChats(), openRoom()).execute({ userId: 'ana', botId: 'helpdesk', lang: 'es' });
+
+    expect(client.left).toContain('!direct-1:example.org');
+    expect((await directRooms.find('helpdesk', 'ana'))!.roomId).toBe('!direct-2:example.org');
+    expect(client.sent.at(-1)).toMatchObject({ roomId: '!direct-2:example.org', content: { msgtype: 'm.text' } });
+  });
+
+  describe('sending a test notice to a bot\'s chat', () => {
+    const sendTest = (botId = 'helpdesk') => {
+      const reach = new ReachMatrixDirectRoom(new FakeIdGenerator(), client, new FakeSecretCipher(), directRooms, audit, openRoom(), async () => undefined);
+      const service = new SendMatrixDirectTest(new FakeSecretCipher(), client, identities, listChats(), reach);
+      return new SendMatrixDirectTestCommand(service, new FakeIdGenerator(), audit).execute({ userId: 'ana', botId, lang: 'es' });
+    };
+    const lastEntry = async () => audit.entries.at(-1);
+
+    it('writes in the user\'s chat with that bot as a notice that rings, and logs it', async () => {
+      await start();
+      await verify(sentCode());
+
+      expect(await sendTest()).toEqual({ success: true });
+      expect(client.sent.at(-1)).toMatchObject({ roomId: '!direct-1:example.org', content: { msgtype: 'm.text' } });
+      expect(String(client.sent.at(-1)?.content.body)).toBe('Aviso de prueba de Open Helpdesk: tus avisos personales de este bot llegan a este chat.');
+      expect(await lastEntry()).toMatchObject({ action: 'matrix-test-notice', entityType: 'matrix-direct-room', userId: 'ana', level: 'info', metadata: { success: true } });
+    });
+
+    it('leaves a paused chat paused and says so', async () => {
+      await start();
+      await verify(sentCode());
+      const room = (await directRooms.find('helpdesk', 'ana'))!;
+      room.lostAt = now;
+      await directRooms.save(room);
+      const sentBefore = client.sent.length;
+
+      expect(await sendTest()).toEqual({ success: false, reason: 'paused', error: null });
+      expect(client.sent).toHaveLength(sentBefore);
+      expect((await directRooms.find('helpdesk', 'ana'))!.lostAt).not.toBeNull();
+    });
+
+    it('gives back what Matrix answered when the notice does not go out', async () => {
+      await start();
+      await verify(sentCode());
+      client.sendFailures.push(new MatrixApiError(403, 'M_FORBIDDEN', 'You are not allowed to send here'));
+
+      expect(await sendTest()).toEqual({ success: false, reason: 'matrix-error', error: 'You are not allowed to send here' });
+      expect(await lastEntry()).toMatchObject({ level: 'warning', metadata: { success: false, reason: 'matrix-error' } });
+    });
+
+    it('needs a verified account and a bot that writes to the user', async () => {
+      await expect(sendTest()).rejects.toMatchObject({ code: 'matrix-not-connected' });
+      await start();
+      await verify(sentCode());
+      await expect(sendTest('someone-else')).rejects.toThrow('That bot does not write to you');
+    });
+  });
+
+  it('says nothing of the chats before the account is verified', async () => {
+    await start();
+    expect((await myMatrix()).chats[0].state).toBeNull();
   });
 });
 
@@ -435,3 +526,32 @@ describe('Choosing the bot that verifies a user\'s account', () => {
     expect(await find('ana')).toBeNull();
   });
 });
+
+// Ana is an agent of Acme (own bot) and an admin of Globex and Initech (no bot); the installation has none.
+describe('The workspaces no bot writes for', () => {
+  it('lists the user\'s team workspaces without a bot, saying where they can connect one', async () => {
+    const bots = new MockMatrixBotRepository();
+    const members = new MockWorkspaceMemberRepository();
+    const workspaces = new MockWorkspaceRepository();
+    for (const [id, name] of [['ws-1', 'Acme'], ['ws-2', 'Initech'], ['ws-3', 'Globex'], ['ws-4', 'Umbrella']]) {
+      await workspaces.create(new Workspace({ id, name, slug: name.toLowerCase(), description: '' }));
+    }
+    await bots.save(bot('acme-bot', 'ws-1'));
+    members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-1', userId: 'ana', role: WorkspaceRole.AGENT }));
+    members.seed(new WorkspaceMember({ id: 'm-2', workspaceId: 'ws-2', userId: 'ana', role: WorkspaceRole.AGENT }));
+    members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-3', userId: 'ana', role: WorkspaceRole.ADMIN }));
+    // A customer there: Matrix notices are not for them
+    members.seed(new WorkspaceMember({ id: 'm-4', workspaceId: 'ws-4', userId: 'ana', role: WorkspaceRole.USER }));
+
+    const find = () => new FindMatrixWorkspacesWithoutBot(bots, members, workspaces).execute('ana');
+    expect(await find()).toEqual([
+      { slug: 'globex', name: 'Globex', canSetUp: true },
+      { slug: 'initech', name: 'Initech', canSetUp: false },
+    ]);
+
+    // The installation's bot writes for every workspace without its own
+    await bots.save(bot('helpdesk', null));
+    expect(await find()).toEqual([]);
+  });
+});
+

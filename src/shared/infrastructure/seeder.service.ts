@@ -6,6 +6,7 @@ import { UserModel } from '../../user/infrastructure/typeorm/models/user.model';
 import { AccountModel } from '../../account/infrastructure/typeorm/models/account.model';
 import { BcryptPasswordHasher } from './bcrypt-password-hasher';
 import { UlidGenerator } from './ulid-generator';
+import { firstAdminCredentialsProblem } from '../../user/domain/services/user-first-admin-credentials';
 
 @Injectable()
 export class SeederService implements OnModuleInit {
@@ -25,27 +26,31 @@ export class SeederService implements OnModuleInit {
     await this.seedAdmin();
   }
 
+  /**
+   * Creates the first system administrator from ADMIN_EMAIL and ADMIN_PASSWORD, only while the
+   * installation has none: after that they are not read, so the administrator can change their
+   * email and password in the app without a second one appearing on the next start. On a new
+   * installation (no people yet), missing credentials stop the start, instead of falling back to a
+   * default anyone could try.
+   */
   private async seedAdmin() {
-    const email = this.config.get<string>('ADMIN_EMAIL');
+    const email = this.config.get<string>('ADMIN_EMAIL')?.trim();
     const password = this.config.get<string>('ADMIN_PASSWORD');
 
-    if (!email || !password) {
-      this.logger.log('ADMIN_EMAIL/ADMIN_PASSWORD not set, skipping admin seed');
+    if (await this.userRepository.countBy({ isSystemAdmin: true })) {
+      if (email) await this.ensureAdminAccount(email);
       return;
     }
 
-    const existing = await this.userRepository.findOneBy({ email });
-    if (existing) {
-      const hasAccount = await this.accountRepository.findOneBy({ ownerId: existing.id });
-      if (!hasAccount) {
-        const account = new AccountModel();
-        account.id = this.idGenerator.create();
-        account.ownerId = existing.id;
-        account.name = `${existing.firstName}'s Account`;
-        await this.accountRepository.save(account);
-        this.logger.log(`Account created for existing admin: ${email}`);
-      }
-      this.logger.log(`Admin user already exists: ${email}`);
+    const problem = firstAdminCredentialsProblem(email, password)
+      ?? (email && (await this.userRepository.findOneBy({ email }))
+        ? `ADMIN_EMAIL ${email} belongs to an account that is not a system administrator: choose another one`
+        : null);
+    if (problem || !email || !password) {
+      // A new installation does not start without its administrator. One that already has people
+      // keeps running after an update, and creates the administrator once the variables are set
+      if (!(await this.userRepository.count())) throw new Error(problem ?? 'ADMIN_EMAIL and ADMIN_PASSWORD are needed');
+      this.logger.error(`No system administrator: ${problem}`);
       return;
     }
 
@@ -71,5 +76,19 @@ export class SeederService implements OnModuleInit {
     await this.accountRepository.save(account);
 
     this.logger.log(`Admin user created: ${email}`);
+  }
+
+  /** An administrator seeded before accounts existed gets one. */
+  private async ensureAdminAccount(email: string) {
+    const existing = await this.userRepository.findOneBy({ email });
+    if (!existing) return;
+    const hasAccount = await this.accountRepository.findOneBy({ ownerId: existing.id });
+    if (hasAccount) return;
+    const account = new AccountModel();
+    account.id = this.idGenerator.create();
+    account.ownerId = existing.id;
+    account.name = `${existing.firstName}'s Account`;
+    await this.accountRepository.save(account);
+    this.logger.log(`Account created for existing admin: ${email}`);
   }
 }

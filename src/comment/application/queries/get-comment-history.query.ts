@@ -27,7 +27,7 @@ export class GetCommentHistoryQuery implements Query<Props, CommentEditItem[]> {
   ) {}
 
   async execute(props: Props): Promise<CommentEditItem[]> {
-    await this.ensureTicketAccess.execute({
+    const { isTeam } = await this.ensureTicketAccess.viewer({
       ticketId: props.ticketId,
       userId: props.userId,
       workspaceId: props.workspaceId,
@@ -35,7 +35,8 @@ export class GetCommentHistoryQuery implements Query<Props, CommentEditItem[]> {
     });
 
     const comment = await this.commentRepository.findById(props.commentId);
-    if (!comment || comment.ticketId !== props.ticketId) {
+    // An internal note does not exist for a customer: not even its earlier versions
+    if (!comment || comment.ticketId !== props.ticketId || (comment.internal && !isTeam)) {
       throw new EntityNotFoundError('Comment not found');
     }
 

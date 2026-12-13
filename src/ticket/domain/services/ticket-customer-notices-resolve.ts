@@ -1,10 +1,14 @@
-import { CustomerNotices, cleanCustomerNotices, hasNoMutedNotices, noCustomerNoticesMuted } from '../customer-notices';
+import { CustomerNoticeChannel, CustomerNotices, cleanCustomerNotices, hasNoMutedNotices, noCustomerNoticesMuted, parseMutedNotices } from '../customer-notices';
+import { TicketCustomerNotice } from '../enums/ticket-customer-notice.enum';
 
 interface Props {
   /** The mailbox the ticket comes in through; none for the portal, the dashboard and the API. */
   mailbox?: { id: string; address: string; customerNotices: CustomerNotices } | null;
-  /** The email rule that said "do not email" for this ticket. */
-  rule?: { id: string; name: string } | null;
+  /**
+   * The email rule that held back the customer side's emails for this ticket: all of them (do not
+   * email), or some kinds (the confirmation, say), which add to what the mailbox holds back.
+   */
+  rule?: { id: string; name: string; muted?: TicketCustomerNotice[] | 'all'; mutedChannels?: CustomerNoticeChannel[] } | null;
   /**
    * Why the email that opens the ticket was written by a machine (AutomaticEmailReason), when it
    * was: the customer side then gets nothing at all.
@@ -28,14 +32,19 @@ interface Props {
 export class ResolveTicketCustomerNotices {
   execute(props: Props): CustomerNotices {
     const at = (props.now ?? new Date()).toISOString();
-    if (props.rule) {
-      return { muted: 'all', setBy: { by: 'rule', label: props.rule.name, id: props.rule.id, at } };
-    }
+    const ruleMark = props.rule && { by: 'rule' as const, label: props.rule.name, id: props.rule.id, at };
+    // The rule's ways come along: with them, what is muted is muted in the app too
+    const ways = props.rule?.mutedChannels && { mutedChannels: [...props.rule.mutedChannels] };
+    if (ruleMark && (props.rule?.muted ?? 'all') === 'all') return { muted: 'all', ...ways, setBy: ruleMark };
     if (props.automaticSender) {
       return { muted: 'all', setBy: { by: 'automatic-sender', label: props.automaticSender, at } };
     }
+    const template = props.mailbox ? cleanCustomerNotices(props.mailbox.customerNotices) : noCustomerNoticesMuted();
+    if (ruleMark) {
+      const muted = template.muted === 'all' ? 'all' : parseMutedNotices([...template.muted, ...(props.rule?.muted as TicketCustomerNotice[])]);
+      return { muted, ...ways, setBy: ruleMark };
+    }
     if (!props.mailbox) return noCustomerNoticesMuted();
-    const template = cleanCustomerNotices(props.mailbox.customerNotices);
     if (hasNoMutedNotices(template)) return noCustomerNoticesMuted();
     return {
       muted: template.muted === 'all' ? 'all' : [...template.muted],

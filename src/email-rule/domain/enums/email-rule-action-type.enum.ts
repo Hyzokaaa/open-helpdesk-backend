@@ -15,10 +15,13 @@ export enum EmailRuleActionType {
   /** Tells team members: a comma list of "user:<id>" and "department:<id>". */
   NOTIFY = 'notify',
   /**
-   * No email goes to the customer side: value "ticket" (only this ticket, the default) or "sender"
-   * (their contact is flagged: none of their tickets get emails from the workspace).
+   * The sender gets no emails at all: value "sender" (their contact is flagged: none of their tickets
+   * get emails from the workspace). Before 1.44 it also had "ticket", only this ticket: that is now
+   * "notifications" with "team-only", and older rules read as such.
    */
   DO_NOT_EMAIL = 'do-not-email',
+  /** Who hears of the new ticket (EmailRuleNotifications): the customer side, the team, both or nobody. */
+  NOTIFICATIONS = 'notifications',
   /**
    * An automatic message on the new ticket, with the rule's text (value): the workspace speaks, no
    * person. The customer gets it as a reply unless emails are off for the ticket.

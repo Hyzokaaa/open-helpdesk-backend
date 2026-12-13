@@ -204,6 +204,15 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
     expect(client.sent).toEqual([]);
   });
 
+  it('says in the logs when nothing can write to them, so the silence can be found', async () => {
+    await bots.delete('bot');
+    await notify.execute(event());
+
+    const entry = audit.entries.find((e) => e.action === 'matrix-notice-not-sent');
+    expect(entry).toMatchObject({ entityType: 'ticket', workspaceId: 'ws-1', level: 'warning' });
+    expect(entry?.metadata).toMatchObject({ reason: 'no-bot' });
+  });
+
   it('caps the notices a user gets per minute and bot, and sums up the rest in that chat', async () => {
     for (let i = 0; i < 25; i++) await notify.execute(event());
     expect(client.sent).toHaveLength(20);

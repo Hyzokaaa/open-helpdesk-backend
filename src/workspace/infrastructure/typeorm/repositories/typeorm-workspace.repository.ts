@@ -3,7 +3,7 @@ import { PaginatedResult } from '../../../../shared/domain/paginated-result';
 import { containsPattern, LIKE_ESCAPE } from '../../../../shared/infrastructure/typeorm/like-pattern';
 import { WorkspaceDirectoryEntry, WorkspaceDirectoryFilter, WorkspaceDirectorySortField, WorkspaceDirectoryStatus } from '../../../domain/workspace-directory';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
+import { In, IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
 import { SortOptions } from '../../../../shared/domain/sort-options';
 import { Workspace } from '../../../domain/entities/workspace';
 import { WorkspaceListStats, WorkspaceRepository } from '../../../domain/repositories/workspace.repository';
@@ -37,6 +37,13 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
   async findByIdIncludingSuspended(id: string): Promise<Workspace | null> {
     const model = await this.repository.findOneBy({ id });
     return model ? this.toDomain(model) : null;
+  }
+
+  /** The slug of each workspace by id, suspended and deleted ones included: system logs link to them. */
+  async findSlugsByIds(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const models = await this.repository.find({ where: { id: In(ids) }, select: { id: true, slug: true }, withDeleted: true });
+    return new Map(models.map((m) => [m.id, m.slug]));
   }
 
   async findBySlug(slug: string): Promise<Workspace | null> {

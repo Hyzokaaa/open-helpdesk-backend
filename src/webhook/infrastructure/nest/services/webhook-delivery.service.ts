@@ -65,9 +65,9 @@ export class WebhookDeliveryService {
   }
 
   @OnEvent('ticket.assigned')
-  async onTicketAssigned(event: BaseEvent & { statusChange?: unknown; followsStatusChange?: boolean }): Promise<void> {
-    // Both only steer our own notifications; they are not part of the webhook payload
-    const { statusChange: _statusChange, followsStatusChange: _follows, ...data } = event;
+  async onTicketAssigned(event: BaseEvent & { statusChange?: unknown; followsStatusChange?: boolean; fromTransfer?: boolean }): Promise<void> {
+    // These only steer our own notifications; they are not part of the webhook payload
+    const { statusChange: _statusChange, followsStatusChange: _follows, fromTransfer: _fromTransfer, ...data } = event;
     await this.deliver('ticket.assigned', data);
   }
 
@@ -82,7 +82,9 @@ export class WebhookDeliveryService {
   }
 
   @OnEvent('comment.created')
-  async onCommentCreated(event: BaseEvent): Promise<void> {
+  async onCommentCreated(event: BaseEvent & { internal?: boolean }): Promise<void> {
+    // An internal note never leaves for an integration: one mirroring comments to customers would publish it
+    if (event.internal) return;
     await this.deliver('comment.created', event);
   }
 

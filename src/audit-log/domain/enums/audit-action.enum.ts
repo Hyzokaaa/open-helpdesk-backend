@@ -14,6 +14,11 @@ export enum AuditAction {
   TICKET_RESTORED = 'ticket-restored',
   /** An agent changed which emails the customer side of a ticket gets, with before and after. */
   TICKET_CUSTOMER_NOTICES_CHANGED = 'ticket-customer-notices-changed',
+  /**
+   * What the team hears of a ticket changed: an agent set it by hand, or the ticket stopped being
+   * kept quiet because somebody on the team worked on it. With before and after.
+   */
+  TICKET_TEAM_NOTICES_CHANGED = 'ticket-team-notices-changed',
 
   // Transfer requests
   TRANSFER_REQUEST_CREATED = 'transfer-request-created',
@@ -232,6 +237,8 @@ export enum AuditAction {
   MEMBER_EMAILS_CHANGED = 'member-emails-changed',
   ORGANIZATION_LOGO_UPDATED = 'organization-logo-updated',
   ORGANIZATION_LOGO_REMOVED = 'organization-logo-removed',
+  ORGANIZATION_ICON_UPDATED = 'organization-icon-updated',
+  ORGANIZATION_ICON_REMOVED = 'organization-icon-removed',
 
   // Projects
   PROJECT_CREATED = 'project-created',
@@ -282,6 +289,8 @@ export enum AuditAction {
   MATRIX_ACCOUNT_DISCONNECTED = 'matrix-account-disconnected',
   /** The user left or blocked a bot's direct chat: their Matrix notices stopped. */
   MATRIX_ACCOUNT_LOST = 'matrix-account-lost',
+  /** A personal Matrix notice could not go out: the ticket's workspace has no bot, nor the installation. */
+  MATRIX_NOTICE_NOT_SENT = 'matrix-notice-not-sent',
 
   // API keys
   API_KEY_CREATED = 'api-key-created',
@@ -302,6 +311,11 @@ export enum AuditAction {
   SYSTEM_EMAIL_SETTINGS_DELETED = 'system-email-settings-deleted',
   SYSTEM_EMAIL_TEST_CONNECTION = 'system-email-test-connection',
   /** The installation's AI provider, model or key was set or changed (never the key itself). */
+  // Updates of the installation: as the update scripts tell them, and each new version the backend starts on
+  SYSTEM_UPDATE_STARTED = 'system-update-started',
+  SYSTEM_UPDATE_FINISHED = 'system-update-finished',
+  SYSTEM_UPDATE_FAILED = 'system-update-failed',
+  SYSTEM_VERSION_CHANGED = 'system-version-changed',
   SYSTEM_AI_SETTINGS_CONFIGURED = 'system-ai-settings-configured',
   SYSTEM_AI_SETTINGS_DELETED = 'system-ai-settings-deleted',
   SYSTEM_AI_TEST_CONNECTION = 'system-ai-test-connection',
@@ -347,6 +361,13 @@ export enum AuditAction {
   // Portal
   PORTAL_TICKET_CREATED = 'portal-ticket-created',
   PORTAL_COMMENT_CREATED = 'portal-comment-created',
+
+  // AI on a ticket: a rewrite or translation asked for (or handed out again), shown to the agents or not, removed
+  AI_TEXT_IMPROVED = 'ai-text-improved',
+  AI_TEXT_TRANSLATED = 'ai-text-translated',
+  AI_RESULT_SHARED = 'ai-result-shared',
+  AI_RESULT_UNSHARED = 'ai-result-unshared',
+  AI_RESULT_REMOVED = 'ai-result-removed',
 
   // Attachments
   ATTACHMENT_UPLOADED = 'attachment-uploaded',

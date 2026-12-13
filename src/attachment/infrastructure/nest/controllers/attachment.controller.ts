@@ -124,6 +124,7 @@ export class AttachmentController {
       this.createEnsureTicketAccess(),
       ensurePermission,
       new SummarizeUsers(this.userRepository),
+      this.commentRepository,
     );
     return query.execute({
       ticketId,

@@ -72,6 +72,7 @@ import { requesterReopenUntil } from '../../../domain/ticket-requester-reopen';
 import { ensureOpenForReply } from '../../../domain/ticket-closed-reply';
 import { DEFAULT_REOPEN_WINDOW_DAYS } from '../../../domain/ticket-reopen-window';
 import { TypeOrmSystemLanguageSettingsRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-system-language-settings.repository';
+import { textToHtml } from '../../../../shared/domain/text-to-html';
 
 /** Portal visitors have no account; their staged uploads are claimed only by portal tickets. */
 const PORTAL_UPLOADER = 'portal-anonymous';
@@ -197,7 +198,8 @@ export class PortalController {
     const createTicketService = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), this.ticketStatuses());
     const { ticket, reporterAccess } = await createTicketService.execute({
       name: body.subject,
-      description: body.description,
+      // Typed in a plain text box: kept as the paragraphs the editor writes, like inbound email
+      description: textToHtml(body.description),
       priority: TicketPriority.MEDIUM,
       categoryId,
       workspaceId: workspace.getId(),
@@ -281,8 +283,9 @@ export class PortalController {
       }
     }
 
-    // Fetch attachments with presigned URLs
-    const attachments = await this.attachmentRepository.findByTicketId(ticket.getId());
+    // Fetch attachments with presigned URLs; never those of the team's internal notes
+    const internalNotes = new Set(await this.commentRepository.findInternalIds(ticket.getId()));
+    const attachments = (await this.attachmentRepository.findByTicketId(ticket.getId())).filter((a) => !a.commentId || !internalNotes.has(a.commentId));
     const attachmentList = await Promise.all(
       attachments.map(async (a) => ({
         id: a.getId(),
@@ -367,9 +370,11 @@ export class PortalController {
     // Closed until reopened: the requester reopens it here within the window, or opens a new ticket
     ensureOpenForReply(ticket);
 
+    // Typed in a plain text box: kept as the paragraphs the editor writes, like inbound email
+    const content = textToHtml(body.content);
     const createComment = new CreateComment(this.idGenerator, this.commentRepository);
     const comment = await createComment.execute({
-      content: body.content,
+      content,
       ticketId: ticket.getId(),
       authorId: author.getId(),
     });
@@ -408,7 +413,7 @@ export class PortalController {
         commentId: comment.getId(),
         authorId: author.getId(),
         authorName: `${author.firstName} ${author.lastName}`.trim(),
-        commentContent: body.content,
+        commentContent: content,
         assigneeId: ticket.assigneeId,
         mentionedUserIds: [],
         workspaceId: workspace.getId(),
@@ -459,7 +464,7 @@ export class PortalController {
     // Their message as a reply too, so it reads in the conversation. The reopen already told the
     // team, with this message, so no comment notification on top
     const comment = await new CreateComment(this.idGenerator, this.commentRepository).execute({
-      content: body.content,
+      content: textToHtml(body.content),
       ticketId: ticket.getId(),
       authorId: author.getId(),
     });

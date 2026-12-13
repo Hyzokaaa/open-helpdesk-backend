@@ -43,7 +43,7 @@ const KINDS: Record<DeletedItemKind, KindSql> = {
     table: 'organizations',
     reference: 'x.reference',
     deletedAction: 'organization-deleted',
-    files: `SELECT logo AS key FROM organizations WHERE id = $1 AND logo IS NOT NULL`,
+    files: `SELECT key FROM organizations, LATERAL (VALUES (logo), (icon)) AS images(key) WHERE id = $1 AND key IS NOT NULL`,
   },
 };
 

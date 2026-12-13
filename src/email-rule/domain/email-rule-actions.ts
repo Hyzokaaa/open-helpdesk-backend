@@ -1,6 +1,11 @@
 import { DomainValidationError } from '../../shared/domain/errors';
 import { EmailRuleActionType } from './enums/email-rule-action-type.enum';
+import { EmailRuleNotifications, LEGACY_NOTIFICATIONS, NotificationSettings } from './enums/email-rule-notifications.enum';
 import { RuleAction } from './entities/email-rule';
+import { ALL_CUSTOMER_CHANNELS, CustomerNoticeChannel, parseCustomerChannels, parseMutedNotices } from '../../ticket/domain/customer-notices';
+import { ALL_TEAM_CHANNELS, parseTeamNotices } from '../../ticket/domain/team-notices';
+import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
+import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
 
 export const MAX_ACTIONS = 20;
 const TYPES = Object.values(EmailRuleActionType) as string[];
@@ -8,9 +13,92 @@ const TYPES = Object.values(EmailRuleActionType) as string[];
 /** Actions that carry no value: they only say something happens. */
 const WITHOUT_VALUE = new Set<string>([EmailRuleActionType.REJECT]);
 
-/** How far a do-not-email action reaches. */
-export type DoNotEmailScope = 'ticket' | 'sender';
-export const DO_NOT_EMAIL_SCOPES: DoNotEmailScope[] = ['ticket', 'sender'];
+const LEGACY_VALUES = Object.values(EmailRuleNotifications) as string[];
+
+/** A notifications action holding these settings, in the shape it is stored in. */
+function notificationsAction(settings: NotificationSettings): RuleAction {
+  const customer = cleanCustomerSide(settings.customerMuted, settings.customerChannels);
+  const team = parseTeamNotices(settings.teamMuted, settings.teamChannels);
+  return {
+    type: EmailRuleActionType.NOTIFICATIONS,
+    customerMuted: customer.muted,
+    customerChannels: customer.mutedChannels,
+    teamMuted: team.muted,
+    teamChannels: team.mutedChannels,
+  };
+}
+
+/** The customer side's events and ways, checked. Every way off is every event off: there is nothing left to tell by. */
+function cleanCustomerSide(rawMuted: unknown, rawChannels: unknown): { muted: TicketCustomerNotice[] | 'all'; mutedChannels: CustomerNoticeChannel[] } {
+  const mutedChannels = parseCustomerChannels(rawChannels ?? []);
+  const muted = parseMutedNotices(rawMuted ?? []);
+  if (muted === 'all' || mutedChannels.length === ALL_CUSTOMER_CHANNELS.length) return { muted: 'all', mutedChannels: [] };
+  return { muted, mutedChannels };
+}
+
+/**
+ * Rules as they were saved before, in today's shape, both when saved again and when read back:
+ * a do-not-email action for only its ticket (before 1.44) is a notifications action that stops
+ * the customer side's emails; a notifications action with one of its first four values holds the
+ * settings that value meant.
+ */
+function fromLegacy(action: RuleAction): RuleAction {
+  if (action.type === EmailRuleActionType.DO_NOT_EMAIL && action.value !== 'sender') {
+    return notificationsAction(LEGACY_NOTIFICATIONS[EmailRuleNotifications.TEAM_ONLY]);
+  }
+  if (action.type !== EmailRuleActionType.NOTIFICATIONS) return action;
+  if (LEGACY_VALUES.includes(action.value ?? '') && action.customerMuted === undefined && action.teamMuted === undefined) {
+    return notificationsAction(LEGACY_NOTIFICATIONS[action.value as EmailRuleNotifications]);
+  }
+  const draft = action as RuleAction & { teamUntil?: string };
+  if (draft.teamUntil !== undefined) return fromDraft(draft);
+  return action;
+}
+
+/**
+ * A shape that only ever lived on development machines (never released): the team's muted list
+ * held ways, with how long beside it. Read as the nearest of today's settings.
+ */
+function fromDraft(action: RuleAction & { teamUntil?: string }): RuleAction {
+  const ways = action.teamMuted as unknown;
+  const everyWay = ways === 'all' || (Array.isArray(ways) && ALL_TEAM_CHANNELS.every((c) => ways.includes(c)));
+  const someWays = Array.isArray(ways) ? ALL_TEAM_CHANNELS.filter((c) => ways.includes(c)) : [];
+  const customer = action.customerMuted === 'all' ? LEGACY_NOTIFICATIONS[EmailRuleNotifications.TEAM_ONLY] : { customerMuted: action.customerMuted ?? [], customerChannels: [] };
+  return notificationsAction({
+    customerMuted: customer.customerMuted,
+    customerChannels: customer.customerChannels,
+    teamMuted: everyWay ? (action.teamUntil === 'handled' ? 'all' : [TicketTeamNotice.CREATED]) : [],
+    teamChannels: everyWay ? [] : someWays,
+  });
+}
+
+/** A rule's saved actions in today's shape. */
+export function actionsFromLegacy(actions: RuleAction[]): RuleAction[] {
+  return actions.map(fromLegacy);
+}
+
+/** What a notifications action turns off; a broken one turns off nothing. */
+export function notificationSettingsOf(action: RuleAction): NotificationSettings {
+  const read = fromLegacy(action);
+  return {
+    customerMuted: read.customerMuted ?? [],
+    customerChannels: read.customerChannels ?? [],
+    teamMuted: read.teamMuted ?? [],
+    teamChannels: read.teamChannels ?? [],
+  };
+}
+
+/** A notifications action as sent: one of the old values, or the settings, each checked. */
+function cleanNotifications(item: Record<string, unknown>, value: string): RuleAction {
+  if (item.customerMuted === undefined && item.teamMuted === undefined) {
+    if (!LEGACY_VALUES.includes(value)) throw new DomainValidationError('Notifications needs what is turned off: customerMuted and teamMuted');
+    return notificationsAction(LEGACY_NOTIFICATIONS[value as EmailRuleNotifications]);
+  }
+  if (item.teamUntil !== undefined) return fromDraft(item as unknown as RuleAction & { teamUntil?: string });
+  const customer = cleanCustomerSide(item.customerMuted, item.customerChannels);
+  const team = parseTeamNotices(item.teamMuted ?? [], item.teamChannels);
+  return notificationsAction({ customerMuted: customer.muted, customerChannels: customer.mutedChannels, teamMuted: team.muted, teamChannels: team.mutedChannels });
+}
 
 /** The targets of a notify action: team members and departments. */
 export interface NotifyTargets {
@@ -59,10 +147,11 @@ export function cleanActions(raw: unknown): RuleAction[] {
     if (value !== undefined && typeof value !== 'string') throw new DomainValidationError('Action values must be text');
     const action: RuleAction = { type: type as EmailRuleActionType, value: (value ?? '').trim() };
     if (type === EmailRuleActionType.DO_NOT_EMAIL) {
-      // Without a scope it is the narrow one: only the ticket the email opens
-      if (!action.value) action.value = 'ticket';
-      if (!DO_NOT_EMAIL_SCOPES.includes(action.value as DoNotEmailScope)) throw new DomainValidationError('Do not email reaches "ticket" or "sender"');
+      // Without a scope, or with "ticket", it is the narrow one of before: only the ticket the email opens
+      if (!action.value || action.value === 'ticket') return fromLegacy(action);
+      if (action.value !== 'sender') throw new DomainValidationError('Do not email takes "sender"');
     }
+    if (type === EmailRuleActionType.NOTIFICATIONS) return cleanNotifications(item as Record<string, unknown>, action.value ?? '');
     if (type === EmailRuleActionType.SET_CUSTOM_FIELD) {
       const { fieldId } = item as { fieldId?: unknown };
       if (typeof fieldId !== 'string' || !fieldId.trim()) throw new DomainValidationError('A custom field action needs its field');

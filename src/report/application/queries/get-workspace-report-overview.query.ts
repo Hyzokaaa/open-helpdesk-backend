@@ -69,7 +69,7 @@ export class GetWorkspaceReportOverviewQuery {
        INNER JOIN LATERAL (
          SELECT MIN(c."createdAt") as first_response
          FROM comments c
-         WHERE c."ticketId" = t.id AND c."authorId" != t."reporterId"
+         WHERE c."ticketId" = t.id AND c."authorId" != t."reporterId" AND NOT c.internal
        ) fr ON fr.first_response IS NOT NULL
        WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`,
       [props.workspaceId, ...frDate.params],

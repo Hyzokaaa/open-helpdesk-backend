@@ -14,6 +14,8 @@ interface Props {
   authorId: string | null;
   automatedBy?: CommentAutomation | null;
   mentionedUserIds?: string[];
+  /** An internal note: only the team of the ticket reads it, the customer side never. */
+  internal?: boolean;
   createdAt?: Date | null;
   editedAt?: Date | null;
 }
@@ -25,6 +27,8 @@ export class Comment {
   authorId: string | null;
   automatedBy: CommentAutomation | null;
   mentionedUserIds: string[];
+  /** An internal note: only members with access to the ticket read it, never a customer. It never turns into a reply. */
+  readonly internal: boolean;
   createdAt: Date | null;
   editedAt: Date | null;
 
@@ -35,6 +39,7 @@ export class Comment {
     this.authorId = props.authorId;
     this.automatedBy = props.automatedBy ?? null;
     this.mentionedUserIds = props.mentionedUserIds ?? [];
+    this.internal = props.internal ?? false;
     this.createdAt = props.createdAt ?? null;
     this.editedAt = props.editedAt ?? null;
   }

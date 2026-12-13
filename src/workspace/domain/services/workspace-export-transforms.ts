@@ -131,9 +131,21 @@ const TRANSFORMS: Record<string, Transform> = {
     data.version = '1.22.0';
     return data;
   },
-  // A 1.22 file written by hand may leave out its newer sections: they count as absent
-  '1.22.0': (data) => withEmailQuotes(withTicketReferences(withTicketReference(withAnalytics(withConfigurationSections(data))))),
+  '1.22.0': (data) => {
+    // 1.22 → 1.23: the AI results of the tickets
+    withAiResults(withEmailQuotes(withTicketReferences(withTicketReference(withAnalytics(withConfigurationSections(data))))));
+    data.version = '1.23.0';
+    return data;
+  },
+  // A 1.23 file written by hand may leave out its newer sections: they count as absent
+  '1.23.0': (data) => withAiResults(withEmailQuotes(withTicketReferences(withTicketReference(withAnalytics(withConfigurationSections(data)))))),
 };
+
+/** A file without the 1.23 section carries no AI results. */
+function withAiResults(data: WorkspaceExportData): WorkspaceExportData {
+  if (data.aiResults === undefined) data.aiResults = [];
+  return data;
+}
 
 /** A file without the 1.22 section carries no folded quotes. */
 function withEmailQuotes(data: WorkspaceExportData): WorkspaceExportData {
@@ -175,8 +187,8 @@ function withConfigurationSections(data: WorkspaceExportData): WorkspaceExportDa
   return data;
 }
 
-const VERSION_ORDER = ['1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0', '1.19.0', '1.20.0', '1.21.0', '1.22.0'];
-const CURRENT_VERSION = '1.22.0';
+const VERSION_ORDER = ['1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0', '1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0'];
+const CURRENT_VERSION = '1.23.0';
 const MIN_VERSION = '1.11.0';
 
 /** Sections every supported version has; the transforms walk some of them. */

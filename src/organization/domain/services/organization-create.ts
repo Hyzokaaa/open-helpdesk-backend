@@ -6,6 +6,8 @@ import { ResolveOrganizationReference } from './organization-resolve-reference';
 interface CreateOrganizationProps {
   name: string;
   description: string | null;
+  /** Internal notes, never shown to contacts. */
+  notes?: string | null;
   domains: string[];
   /** Optional short code; empty or absent means none. */
   reference?: string | null;
@@ -28,8 +30,9 @@ export class CreateOrganization {
       id: this.idGenerator.create(),
       name: props.name,
       description: props.description,
-      notes: null,
+      notes: props.notes ?? null,
       logo: null,
+      icon: null,
       domains: props.domains.map((d) => d.toLowerCase().trim()).filter(Boolean),
       reference,
       workspaceId: props.workspaceId,

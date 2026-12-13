@@ -91,13 +91,6 @@ export class ApiTicketPage {
   limit!: number;
 }
 
-class ApiAiCacheEntry {
-  @ApiProperty()
-  source!: string;
-
-  @ApiProperty()
-  result!: string;
-}
 
 /** Mirrors TicketDetailResponse (get-ticket.query.ts) as the public API returns it, without user summaries. */
 export class ApiTicketDetail {
@@ -197,20 +190,25 @@ export class ApiTicketDetail {
   @ApiProperty({ enum: ['full', 'readonly'], description: 'What the key creator may do with this ticket.' })
   accessLevel!: 'full' | 'readonly';
 
-  @ApiProperty({ type: 'object', additionalProperties: { $ref: '#/components/schemas/ApiAiCacheEntry' } })
-  aiCache!: Record<string, ApiAiCacheEntry>;
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   descriptionEditedAt!: string | null;
 
   @ApiProperty({
     type: 'object',
-    description: 'Which emails the customer side of the ticket does not get. `muted` is `"all"` (nothing at all) or a list of `received`, `reply`, `status-changed`, `reopened`, `satisfaction-survey`; `setBy` says who decided it (`mailbox`, `rule`, `agent`, `import` or `automatic-sender`, with `label`, `id` and `at`; `automatic-sender` means the email that opened the ticket was written by a machine, such as an out-of-office reply, a bounce or a report from a robot, and its `label` says how that was told: `auto-submitted`, `precedence`, `x-autoreply`, `null-return-path` or `mail-system`), absent when nothing is muted.',
+    description: 'Which emails the customer side of the ticket does not get. `muted` is `"all"` (nothing at all) or a list of `received`, `reply`, `status-changed`, `reopened`, `satisfaction-survey`; `mutedChannels`, when present, lists the ways that are off for every kind (`inApp`, `email`) and makes the muted kinds count in the app too (without it only emails are muted); `setBy` says who decided it (`mailbox`, `rule`, `agent`, `import` or `automatic-sender`, with `label`, `id` and `at`; `automatic-sender` means the email that opened the ticket was written by a machine, such as an out-of-office reply, a bounce or a report from a robot, and its `label` says how that was told: `auto-submitted`, `precedence`, `x-autoreply`, `null-return-path` or `mail-system`), absent when nothing is muted.',
     example: { muted: ['received'], setBy: { by: 'mailbox', label: 'abuse@example.com', id: ULID, at: '2026-11-28T10:15:00.000Z' } },
   })
-  customerNotices!: { muted: string[] | 'all'; setBy?: { by: string; label?: string; id?: string; at: string } };
+  customerNotices!: { muted: string[] | 'all'; mutedChannels?: string[]; setBy?: { by: string; label?: string; id?: string; at: string } };
 
-  @ApiProperty({ description: 'Read-only, kept for older integrations: true when `customerNotices.muted` is `"all"`.' })
+  @ApiProperty({
+    type: 'object',
+    description: 'Read-only. What the team does not hear of the ticket, set by an email rule or an agent, until an agent changes it on the ticket. `muted` is `"all"` (nothing at all) or the events that are off: `created`, `customer-reply`, `team-comment`, `assignment`, `mention`, `status-changed`, `reopened`, `transfer`, `sla-breached`; `mutedChannels` lists the ways that are off for every event: `inApp`, `email`, `matrix` (a person\'s own chat) and `rooms` (the workspace\'s chat rooms). A notice goes out only when both its event and its way are on. `setBy` says who decided it (`rule`, `agent` or `import`). A rule\'s "notify" always goes out, and so do webhooks.',
+    example: { muted: ['created', 'customer-reply'], mutedChannels: ['email'], setBy: { by: 'rule', label: 'Backup reports', id: ULID, at: '2026-12-10T10:15:00.000Z' } },
+  })
+  teamNotices!: { muted: string[] | 'all'; mutedChannels: string[]; setBy?: { by: string; label?: string; id?: string; at: string } };
+
+  @ApiProperty({ description: 'Read-only, kept for older integrations: true when no email at all goes to the customer side (`customerNotices.muted` is `"all"`, or its `mutedChannels` has `email`).' })
   emailsDisabled!: boolean;
 }
 
@@ -318,6 +316,9 @@ export class ApiComment {
 
   @ApiProperty({ type: [String] })
   mentionedUserIds!: string[];
+
+  @ApiProperty({ description: 'An internal note, for agents only: the customer side never reads it.' })
+  internal!: boolean;
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   createdAt!: string | null;
@@ -455,4 +456,4 @@ export class ApiErrorBody {
   error?: string;
 }
 
-export const API_RESPONSE_EXTRA_MODELS = [ApiAiCacheEntry];
+export const API_RESPONSE_EXTRA_MODELS: Function[] = [];

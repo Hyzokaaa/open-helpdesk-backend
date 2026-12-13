@@ -1,11 +1,6 @@
 export interface TicketCreatedEvent {
   /** Came in while its workspace was suspended and the installation takes that mail quietly: the customer gets no confirmation. */
   withoutCustomerEmails?: boolean;
-  /**
-   * Born resolved by an email rule that does not tell the team (a notice that needs nothing, such as
-   * a backup report): no "new ticket" notice in the app, by email or in chat. It is still listed.
-   */
-  quietForTeam?: boolean;
   ticketId: string;
   ticketName: string;
   priority: string;
@@ -37,6 +32,8 @@ export interface TicketAssignedEvent {
   statusChange?: { oldStatus: string; newStatus: string; oldStatusId: string; newStatusId: string };
   /** Set when a status change caused this assignment: its own event already tells both. Not in webhook payloads. */
   followsStatusChange?: boolean;
+  /** The new assignee accepted a transfer: the previous one hears of it from the transfer itself. Not in webhook payloads. */
+  fromTransfer?: boolean;
 }
 
 /**
@@ -78,6 +75,8 @@ export interface NewCommentEvent {
    * hears of it, the customer side is never emailed about it.
    */
   automatic?: boolean;
+  /** An internal note: only the team hears of it, the customer side never. */
+  internal?: boolean;
 }
 
 export interface StatusChangedEvent {

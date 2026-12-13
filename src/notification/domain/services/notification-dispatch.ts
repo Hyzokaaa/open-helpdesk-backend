@@ -8,6 +8,8 @@ import { NotificationPreferenceRepository } from '../repositories/notification-p
 import { MATRIX_PERSONAL_NOTICE_EVENT, MatrixPersonalNotice, MatrixPersonalNoticeEvent } from '../matrix-personal-notice';
 import { EmailOptOuts, MutedNotice, mutedNoticeOf } from '../../../email/domain/services/email-opt-outs';
 import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
+import { TicketTeamNotice } from '../../../ticket/domain/enums/ticket-team-notice.enum';
+import { SilencedOn, TicketNoticeSilence } from './notification-ticket-silence';
 
 interface DispatchProps {
   users: User[];
@@ -32,6 +34,8 @@ interface DispatchProps {
   workspaceId: string;
   /** What this email is for the customer side of the ticket, so the ticket's customer emails setting applies. */
   customerNotice?: TicketCustomerNotice;
+  /** What this notice is for the team, so the ticket's team notices apply (what an email rule or an agent turned off); without it, they never do. */
+  teamNotice?: TicketTeamNotice;
   /**
    * Who did it, when they are among the users: on each channel they are told only while their
    * "my own actions" switch for it is on. The caller leaves the actor out when they are a customer.
@@ -65,6 +69,8 @@ export class DispatchNotifications {
     private readonly events: EventPublisher | null = null,
     /** Who must not be emailed in the workspace; without it, only people stopped installation-wide are left out. */
     private readonly optOuts: EmailOptOuts | null = null,
+    /** What a ticket keeps from its team and its customer side; without it, nothing is. */
+    private readonly ticketSilence: TicketNoticeSilence | null = null,
   ) {}
 
   async execute(props: DispatchProps): Promise<DispatchResult> {
@@ -73,8 +79,13 @@ export class DispatchNotifications {
 
     const userIds = props.users.map((u) => u.getId());
     const prefs = await this.preferenceRepository.findByUserIds(userIds);
+    const silenced: SilencedOn | null = this.ticketSilence
+      ? await this.ticketSilence.execute({ workspaceId: props.workspaceId, ticketId: props.ticketId, users: props.users, teamNotice: props.teamNotice, customerNotice: props.customerNotice })
+      : null;
     const skipped = (channel: keyof NotifiedChannels, user: User) =>
-      !!props.skip?.[channel].has(user.getId()) || !ownActionAllowed(props.actorId, channel, user.getId(), prefs);
+      !!props.skip?.[channel].has(user.getId())
+      || !ownActionAllowed(props.actorId, channel, user.getId(), prefs)
+      || !!silenced?.(channel, user.getId());
 
     // In-app notifications
     for (const user of props.inApp === false ? [] : props.users) {
@@ -96,7 +107,7 @@ export class DispatchNotifications {
       }
     }
 
-    for (const userId of this.notifyOnMatrix(props, prefs)) notified.matrix.add(userId);
+    for (const userId of this.notifyOnMatrix(props, prefs, silenced)) notified.matrix.add(userId);
 
     // Group email recipients by language
     const emailRecipients = new Map<string, string[]>();
@@ -128,12 +139,13 @@ export class DispatchNotifications {
   }
 
   /** Off unless the user turned Matrix on: it needs a verified Matrix account first. Returns whom it asked for. */
-  private notifyOnMatrix(props: DispatchProps, prefs: Map<string, NotificationPreference>): string[] {
+  private notifyOnMatrix(props: DispatchProps, prefs: Map<string, NotificationPreference>, silenced: SilencedOn | null): string[] {
     if (!props.matrix || !this.events || !props.ticketId) return [];
     const key = props.matrix.prefKey;
     const userIds = props.users
       .filter((user) => {
         if (props.skip?.matrix.has(user.getId())) return false;
+        if (silenced?.('matrix', user.getId())) return false;
         if (!ownActionAllowed(props.actorId, 'matrix', user.getId(), prefs)) return false;
         const pref = prefs.get(user.getId());
         return !!pref && pref.matrixEnabled && pref[key] === true;

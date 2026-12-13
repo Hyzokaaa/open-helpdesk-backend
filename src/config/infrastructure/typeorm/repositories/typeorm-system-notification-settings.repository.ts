@@ -3,9 +3,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SystemNotificationSettings } from '../../../domain/entities/system-notification-settings';
 import { SystemNotificationSettingsModel } from '../models/system-notification-settings.model';
+import { SystemNotificationSettingsRepository } from '../../../domain/repositories/system-notification-settings.repository';
 
 @Injectable()
-export class TypeOrmSystemNotificationSettingsRepository {
+export class TypeOrmSystemNotificationSettingsRepository implements SystemNotificationSettingsRepository {
   constructor(
     @InjectRepository(SystemNotificationSettingsModel)
     private readonly repository: Repository<SystemNotificationSettingsModel>,

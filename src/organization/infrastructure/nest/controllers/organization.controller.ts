@@ -52,6 +52,14 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/webp': '.webp',
 };
 
+
+type OrganizationImage = 'logo' | 'icon';
+
+/** What each image of an organization takes, and how changing it is recorded. */
+const IMAGE_LIMITS: Record<OrganizationImage, { bytes: number; label: string; updated: AuditAction; removed: AuditAction }> = {
+  logo: { bytes: 1024 * 1024, label: 'Logo', updated: AuditAction.ORGANIZATION_LOGO_UPDATED, removed: AuditAction.ORGANIZATION_LOGO_REMOVED },
+  icon: { bytes: 512 * 1024, label: 'Icon', updated: AuditAction.ORGANIZATION_ICON_UPDATED, removed: AuditAction.ORGANIZATION_ICON_REMOVED },
+};
 @Controller('workspaces/:slug/organizations')
 export class OrganizationController {
   constructor(
@@ -79,6 +87,7 @@ export class OrganizationController {
     const result = await command.execute({
       name: body.name,
       description: body.description ?? null,
+      notes: body.notes?.trim() || null,
       domains: body.domains ?? [],
       reference: body.reference ?? null,
       workspaceId,
@@ -125,6 +134,7 @@ export class OrganizationController {
     return Promise.all(orgs.map(async (org) => ({
       ...org,
       logo: org.logo ? await this.storage.getPresignedUrl(org.logo) : null,
+      icon: org.icon ? await this.storage.getPresignedUrl(org.icon) : null,
       memberCount: await this.memberRepository.countByOrganizationId(org.id),
       tickets: ticketCounts.get(org.id) ?? NO_TICKETS,
       needsReference: organizationNeedsReference(org.reference, referencesIncludeOrganization),
@@ -156,6 +166,7 @@ export class OrganizationController {
       domains: org.domains,
       reference: org.reference,
       logo: org.logo ? await this.storage.getPresignedUrl(org.logo) : null,
+      icon: org.icon ? await this.storage.getPresignedUrl(org.icon) : null,
     };
   }
 
@@ -232,73 +243,68 @@ export class OrganizationController {
 
   @Post(':id/logo')
   @UseInterceptors(FileInterceptor('file', imageUploadOptions(1024 * 1024, LOGO_IMAGE_MIMES)))
-  async uploadLogo(
-    @Param('slug') slug: string,
-    @Param('id') id: string,
-    @UploadedFile() file: Express.Multer.File,
-    @CurrentUser() user: AuthUser,
-  ) {
-    const workspaceId = await this.resolveWorkspaceId(slug);
-    const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    await ensurePermission.execute({
-      workspaceId,
-      userId: user.userId,
-      permission: PERMISSIONS.ORGANIZATION_MANAGE,
-      isSystemAdmin: user.isSystemAdmin,
-    });
-
-    if (!file) throw new BadRequestException('No file uploaded');
-    if (file.size > 1024 * 1024) throw new BadRequestException('Logo must be 1MB or less');
-
-    const allowedMimes = ['image/png', 'image/svg+xml', 'image/jpeg', 'image/webp'];
-    if (!allowedMimes.includes(file.mimetype)) {
-      throw new BadRequestException('Logo must be PNG, SVG, JPEG, or WebP');
-    }
-
-    const org = await this.organizationRepository.findById(id);
-    if (!org || org.workspaceId !== workspaceId) throw new EntityNotFoundError('Organization not found');
-
-    const ext = MIME_TO_EXT[file.mimetype] ?? '.png';
-    const key = `organizations/${id}/logo${ext}`;
-
-    if (org.logo && org.logo !== key) {
-      await this.storage.delete(org.logo);
-    }
-
-    await this.storage.upload(file.buffer, key, file.mimetype);
-    org.logo = key;
-    await this.organizationRepository.update(org);
-    await this.audit(AuditAction.ORGANIZATION_LOGO_UPDATED, id, workspaceId, user, { name: org.name, mimeType: file.mimetype, size: file.size });
-
-    return { logo: await this.storage.getPresignedUrl(key) };
+  uploadLogo(@Param('slug') slug: string, @Param('id') id: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() user: AuthUser) {
+    return this.uploadImage('logo', slug, id, file, user);
   }
 
   @Delete(':id/logo')
-  async deleteLogo(
-    @Param('slug') slug: string,
-    @Param('id') id: string,
-    @CurrentUser() user: AuthUser,
-  ) {
+  deleteLogo(@Param('slug') slug: string, @Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.deleteImage('logo', slug, id, user);
+  }
+
+  /** A square image for small places: the same formats as the logo, up to 512 KB like the workspace icon. */
+  @Post(':id/icon')
+  @UseInterceptors(FileInterceptor('file', imageUploadOptions(512 * 1024, LOGO_IMAGE_MIMES)))
+  uploadIcon(@Param('slug') slug: string, @Param('id') id: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() user: AuthUser) {
+    return this.uploadImage('icon', slug, id, file, user);
+  }
+
+  @Delete(':id/icon')
+  deleteIcon(@Param('slug') slug: string, @Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.deleteImage('icon', slug, id, user);
+  }
+
+  private async uploadImage(kind: OrganizationImage, slug: string, id: string, file: Express.Multer.File, user: AuthUser) {
+    const { org, workspaceId } = await this.manageableOrganization(slug, id, user);
+    const limit = IMAGE_LIMITS[kind];
+    if (!file) throw new BadRequestException('No file uploaded');
+    if (file.size > limit.bytes) throw new BadRequestException(`${limit.label} must be ${limit.bytes / 1024 >= 1024 ? '1MB' : `${limit.bytes / 1024}KB`} or less`);
+    if (!['image/png', 'image/svg+xml', 'image/jpeg', 'image/webp'].includes(file.mimetype)) {
+      throw new BadRequestException(`${limit.label} must be PNG, SVG, JPEG, or WebP`);
+    }
+
+    const key = `organizations/${id}/${kind}${MIME_TO_EXT[file.mimetype] ?? '.png'}`;
+    if (org[kind] && org[kind] !== key) await this.storage.delete(org[kind]!);
+    await this.storage.upload(file.buffer, key, file.mimetype);
+    org[kind] = key;
+    await this.organizationRepository.update(org);
+    await this.audit(limit.updated, id, workspaceId, user, { name: org.name, mimeType: file.mimetype, size: file.size });
+    return { [kind]: await this.storage.getPresignedUrl(key) };
+  }
+
+  private async deleteImage(kind: OrganizationImage, slug: string, id: string, user: AuthUser) {
+    const { org, workspaceId } = await this.manageableOrganization(slug, id, user);
+    if (org[kind]) {
+      await this.storage.delete(org[kind]!);
+      org[kind] = null;
+      await this.organizationRepository.update(org);
+      await this.audit(IMAGE_LIMITS[kind].removed, id, workspaceId, user, { name: org.name });
+    }
+    return { [kind]: null };
+  }
+
+  /** The organization, when the caller may manage the workspace's organizations. */
+  private async manageableOrganization(slug: string, id: string, user: AuthUser) {
     const workspaceId = await this.resolveWorkspaceId(slug);
-    const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    await ensurePermission.execute({
+    await new EnsureWorkspacePermission(this.memberRepository).execute({
       workspaceId,
       userId: user.userId,
       permission: PERMISSIONS.ORGANIZATION_MANAGE,
       isSystemAdmin: user.isSystemAdmin,
     });
-
     const org = await this.organizationRepository.findById(id);
     if (!org || org.workspaceId !== workspaceId) throw new EntityNotFoundError('Organization not found');
-
-    if (org.logo) {
-      await this.storage.delete(org.logo);
-      org.logo = null;
-      await this.organizationRepository.update(org);
-      await this.audit(AuditAction.ORGANIZATION_LOGO_REMOVED, id, workspaceId, user, { name: org.name });
-    }
-
-    return { logo: null };
+    return { org, workspaceId };
   }
 
   @Get(':id/members')
@@ -320,14 +326,20 @@ export class OrganizationController {
     if (!org || org.workspaceId !== workspaceId) throw new EntityNotFoundError('Organization not found');
 
     const members = await this.memberRepository.findByOrganizationId(id);
-    const userIds = members.map((m) => m.userId);
-    const users = await Promise.all(userIds.map((uid) => this.userRepository.findById(uid)));
+    // One query for all of them: a customer's organization can have hundreds of people
+    const users = new Map((await this.userRepository.findByIds(members.map((m) => m.userId))).map((u) => [u.getId(), u]));
 
-    return members.map((m, i) => ({
-      userId: m.userId,
-      firstName: users[i]?.firstName ?? '',
-      lastName: users[i]?.lastName ?? '',
-      email: users[i]?.email ?? '',
+    return Promise.all(members.map(async (m) => {
+      const user = users.get(m.userId);
+      return {
+        userId: m.userId,
+        firstName: user?.firstName ?? '',
+        lastName: user?.lastName ?? '',
+        email: user?.email ?? '',
+        avatarUrl: user?.avatarKey ? await this.storage.getPresignedUrl(user.avatarKey) : null,
+        // People of the team in a customer's organization show as such
+        role: m.role,
+      };
     }));
   }
 

@@ -51,7 +51,11 @@ import { RejectTransferRequestCommand } from '../../../application/commands/reje
 import { CancelTransferRequestCommand } from '../../../application/commands/cancel-transfer-request.command';
 import { AddTicketParticipantCommand } from '../../../application/commands/add-ticket-participant.command';
 import { RemoveTicketParticipantCommand } from '../../../application/commands/remove-ticket-participant.command';
-import { UpdateTicketAiCacheCommand } from '../../../application/commands/update-ticket-ai-cache.command';
+import { ManageTicketAiResultCommand } from '../../../application/commands/manage-ticket-ai-result.command';
+import { ListTicketAiResultsQuery } from '../../../application/queries/list-ticket-ai-results.query';
+import { ShareTicketAiResult } from '../../../domain/services/ticket-ai-result-share';
+import { RemoveTicketAiResult } from '../../../domain/services/ticket-ai-result-remove';
+import { TypeOrmTicketAiResultRepository } from '../../typeorm/repositories/typeorm-ticket-ai-result.repository';
 import { ResolveOnBehalfOfCommand } from '../../../application/commands/resolve-on-behalf-of.command';
 import { GetTicketQuery } from '../../../application/queries/get-ticket.query';
 import { ListTicketsQuery } from '../../../application/queries/list-tickets.query';
@@ -95,12 +99,15 @@ import { AssignTicketRequest } from '../dto/assign-ticket.request';
 import { PickupTicketRequest } from '../dto/pickup-ticket.request';
 import { TransferTicketRequest } from '../dto/transfer-ticket.request';
 import { AddTicketParticipantRequest } from '../dto/add-ticket-participant.request';
-import { UpdateTicketAiCacheRequest } from '../dto/update-ticket-ai-cache.request';
+import { ShareTicketAiResultRequest } from '../dto/share-ticket-ai-result.request';
 import { TicketFilterDto, ticketFiltersOf } from '../dto/ticket-filter.dto';
 import { ReopenTicketRequest } from '../dto/reopen-ticket.request';
 import { SetTicketCustomerNoticesRequest } from '../dto/set-ticket-customer-notices.request';
 import { SetTicketCustomerNotices } from '../../../domain/services/ticket-set-customer-notices';
 import { SetTicketCustomerNoticesCommand } from '../../../application/commands/set-ticket-customer-notices.command';
+import { SetTicketTeamNoticesRequest } from '../dto/set-ticket-team-notices.request';
+import { SetTicketTeamNotices } from '../../../domain/services/ticket-set-team-notices';
+import { SetTicketTeamNoticesCommand } from '../../../application/commands/set-ticket-team-notices.command';
 import { TypeOrmCommentRepository } from '../../../../comment/infrastructure/typeorm/repositories/typeorm-comment.repository';
 import { ReopenTicket } from '../../../domain/services/ticket-reopen';
 import { ReopenTicketCommand } from '../../../application/commands/reopen-ticket.command';
@@ -140,6 +147,7 @@ export class TicketController {
     @Inject() private readonly transferRequestRepository: TypeOrmTransferRequestRepository,
     @Inject() private readonly organizationRepository: TypeOrmOrganizationRepository,
     @Inject() private readonly ticketDescriptionEditRepository: TypeOrmTicketDescriptionEditRepository,
+    @Inject() private readonly ticketAiResultRepository: TypeOrmTicketAiResultRepository,
     @Inject() private readonly departmentRepository: TypeOrmDepartmentRepository,
     @Inject() private readonly projectRepository: TypeOrmProjectRepository,
     @Inject() private readonly ticketCategoryRepository: TypeOrmTicketCategoryRepository,
@@ -333,7 +341,7 @@ export class TicketController {
     await this.createEnsureTicketAccess().ensureFull({ ticketId: id, userId: user.userId, workspaceId: workspace.getId(), isSystemAdmin: user.isSystemAdmin });
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const editDescription = new EditTicketDescription(this.idGenerator, this.ticketDescriptionEditRepository);
-    const service = new UpdateTicket(this.ticketRepository, editDescription);
+    const service = new UpdateTicket(this.ticketRepository, editDescription, this.ticketAiResultRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
     const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
     const command = new UpdateTicketCommand(service, this.ticketRepository, ensurePermission, auditLog, validateCustomFields, this.createEnsureReferences(), this.createResolveLabels(), this.eventPublisher);
@@ -371,12 +379,35 @@ export class TicketController {
       this.createEnsureTicketAccess(),
       new EnsureWorkspacePermission(this.memberRepository),
       new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
-      async (userId) => {
-        const agent = await this.userRepository.findById(userId);
-        return agent ? `${agent.firstName} ${agent.lastName}`.trim() || agent.email : '';
-      },
+      (userId) => this.agentName(userId),
     );
-    return command.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, muted: body.muted });
+    return command.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, muted: body.muted, mutedChannels: body.mutedChannels });
+  }
+
+  /** What the team hears of this ticket: turn it back on, or keep it quiet; changes only what happens from now on. */
+  @Put(':id/team-notices')
+  async setTeamNotices(
+    @Param('slug') slug: string,
+    @Param('id') id: string,
+    @Body() body: SetTicketTeamNoticesRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.resolveWorkspace(slug);
+    const command = new SetTicketTeamNoticesCommand(
+      new SetTicketTeamNotices(this.ticketRepository),
+      this.ticketRepository,
+      this.createEnsureTicketAccess(),
+      new EnsureWorkspacePermission(this.memberRepository),
+      new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
+      (userId) => this.agentName(userId),
+    );
+    return command.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, muted: body.muted, mutedChannels: body.mutedChannels });
+  }
+
+  /** An agent's name as the ticket shows it ("set by Ana"). */
+  private async agentName(userId: string): Promise<string> {
+    const agent = await this.userRepository.findById(userId);
+    return agent ? `${agent.firstName} ${agent.lastName}`.trim() || agent.email : '';
   }
 
   @Patch(':id/status')
@@ -706,26 +737,50 @@ export class TicketController {
     return query.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 
-  @Patch(':id/ai-cache')
-  async updateAiCache(
+  /** The AI results the caller sees on the ticket: their own and the shared ones, of the description as it is now. */
+  @Get(':id/ai-results')
+  async listAiResults(@Param('slug') slug: string, @Param('id') id: string, @CurrentUser() user: AuthUser) {
+    const workspace = await this.resolveWorkspace(slug);
+    const query = new ListTicketAiResultsQuery(this.createEnsureTicketAccess(), this.ticketRepository, this.ticketAiResultRepository);
+    return query.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin });
+  }
+
+  /** Shows one of the caller's AI results to every agent of the ticket, or takes it back. */
+  @Patch(':id/ai-results/:resultId')
+  async shareAiResult(
     @Param('slug') slug: string,
     @Param('id') id: string,
-    @Body() body: UpdateTicketAiCacheRequest,
+    @Param('resultId') resultId: string,
+    @Body() body: ShareTicketAiResultRequest,
     @CurrentUser() user: AuthUser,
   ) {
     const workspace = await this.resolveWorkspace(slug);
-    const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    const command = new UpdateTicketAiCacheCommand(this.ticketRepository, this.createEnsureTicketAccess(), ensurePermission);
-    return command.execute({
-      ticketId: id,
-      workspaceId: workspace.getId(),
-      userId: user.userId,
-      isSystemAdmin: user.isSystemAdmin,
-      key: body.key,
-      source: body.source,
-      result: body.result,
-      clear: body.clear,
+    return this.manageAiResult().execute({
+      ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, resultId, change: { shared: body.shared },
     });
+  }
+
+  @Delete(':id/ai-results/:resultId')
+  async removeAiResult(
+    @Param('slug') slug: string,
+    @Param('id') id: string,
+    @Param('resultId') resultId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.resolveWorkspace(slug);
+    return this.manageAiResult().execute({
+      ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, resultId, change: 'remove',
+    });
+  }
+
+  private manageAiResult(): ManageTicketAiResultCommand {
+    return new ManageTicketAiResultCommand(
+      this.createEnsureTicketAccess(),
+      new EnsureWorkspacePermission(this.memberRepository),
+      new ShareTicketAiResult(this.ticketAiResultRepository),
+      new RemoveTicketAiResult(this.ticketAiResultRepository),
+      new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
+    );
   }
 
   private ticketStatuses(): TicketStatusCatalog {

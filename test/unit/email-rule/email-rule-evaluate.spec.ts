@@ -126,6 +126,27 @@ describe('Several email rules on one email', () => {
     expect(result.appliedRules.map((r) => r.name)).toEqual(['Automated senders']);
   });
 
+  it('keeps what each matching rule did and how many rules were checked, for the ticket activity', async () => {
+    const result = await evaluate(email('robot@contoso.example', 'CRITICAL: disk'));
+    expect(result.checked).toBe(repository.rules.length);
+    expect(result.appliedRules.find((r) => r.name === 'Urgent subjects')?.actions).toEqual([Act.SET_PRIORITY, Act.ADD_TAGS]);
+    expect(result.appliedRules.every((r) => !r.stopped)).toBe(true);
+  });
+
+  it('counts the rules checked when none matches', async () => {
+    const result = await evaluate(email('jane@fabrikam.example', 'Hello'));
+    expect(result.appliedRules).toEqual([]);
+    expect(result.checked).toBe(repository.rules.length);
+  });
+
+  it('marks the rule that stopped the rest and keeps the status it set', async () => {
+    repository.rules[0].stopProcessing = true;
+    repository.rules[0].actions = [...repository.rules[0].actions, { type: Act.SET_STATUS, value: 'st-resolved' }];
+    const result = await evaluate(email('noreply@contoso.example'));
+    expect(result.checked).toBe(1);
+    expect(result.appliedRules[0]).toMatchObject({ name: 'Automated senders', stopped: true, statusId: 'st-resolved' });
+  });
+
   it('does not stop on a Stop here rule that does not match', async () => {
     repository.rules[0].stopProcessing = true;
     expect((await evaluate(email('jane@contoso.example'))).departmentId).toBe('monitoring');

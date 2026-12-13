@@ -12,7 +12,7 @@ export class ReopenTicketRequest {
   @IsIn(TEAM_REOPEN_REASONS)
   reason!: TicketReopenReason;
 
-  @ApiProperty({ description: 'What is still wrong, at least 20 characters. Seen by the team only, never sent to the requester.', example: 'The printer still prints blank pages after the fix.' })
+  @ApiProperty({ description: 'What is still wrong, at least 20 characters. Seen by the agents only, never sent to the requester.', example: 'The printer still prints blank pages after the fix.' })
   @IsString()
   @MaxLength(5000)
   note!: string;

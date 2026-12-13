@@ -11,8 +11,8 @@ import { MatrixBotView, MatrixRoomView, matrixBotView, matrixRoomView } from '..
 export interface MatrixSettingsResponse {
   /** The workspace's own bot, if it has one. */
   ownBot: MatrixBotView | null;
-  /** The installation's bot, used when the workspace has none of its own. Only its ID. */
-  installationBot: { userId: string } | null;
+  /** The installation's bot, used when the workspace has none of its own. Only its ID and server, never its token. */
+  installationBot: { userId: string; homeserverUrl: string } | null;
   /** Every room of the workspace, the one for the whole workspace first. */
   rooms: MatrixRoomView[];
   /** The room for the whole workspace, as before rooms per department, project and organization. */
@@ -37,7 +37,7 @@ export class GetMatrixSettingsQuery implements Query<{ workspaceId: string }, Ma
     rooms.sort((a, b) => Number(b.scope === MatrixRoomScope.WORKSPACE) - Number(a.scope === MatrixRoomScope.WORKSPACE));
     return {
       ownBot: ownBot ? matrixBotView(ownBot, this.cipher) : null,
-      installationBot: installation ? { userId: installation.userId } : null,
+      installationBot: installation ? { userId: installation.userId, homeserverUrl: installation.homeserverUrl } : null,
       rooms,
       room: rooms.find((r) => r.scope === MatrixRoomScope.WORKSPACE) ?? null,
       events: Object.values(MatrixNoticeEvent),

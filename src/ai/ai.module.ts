@@ -25,13 +25,14 @@ import { TypeOrmSystemAiSettingsRepository } from './infrastructure/typeorm/repo
 import { WorkspaceModule } from '../workspace/workspace.module';
 import { SharedModule } from '../shared/shared.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
+import { TicketModule } from '../ticket/ticket.module';
 
 /**
  * AI features (improve and translate a reply). Always loaded: the provider is set in
  * Administration and read on every call, so the features appear and go without a restart.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([AiUsageModel, AiUsageRecordModel, AiModelPriceModel, AiPublishedPriceModel, AiPriceCatalogSettingsModel, SystemAiSettingsModel]), SharedModule, AuditLogModule, WorkspaceModule],
+  imports: [TypeOrmModule.forFeature([AiUsageModel, AiUsageRecordModel, AiModelPriceModel, AiPublishedPriceModel, AiPriceCatalogSettingsModel, SystemAiSettingsModel]), SharedModule, AuditLogModule, WorkspaceModule, TicketModule],
   controllers: [AIController, SystemAiSettingsController, AiUsageController],
   providers: [
     TypeOrmAiUsageRepository,

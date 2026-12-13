@@ -2,6 +2,10 @@ import { IdGenerator } from '../../../shared/domain/id-generator';
 import { LocalizedName, nameIn } from '../../../shared/domain/localized-name';
 import { SecretCipher } from '../../../shared/domain/secret-cipher';
 import { AuditLogRepository } from '../../../audit-log/domain/repositories/audit-log.repository';
+import { CreateAuditLogEntry } from '../../../audit-log/domain/services/audit-log-create';
+import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
+import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
+import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { MatrixPersonalNoticeEvent } from '../../../notification/domain/matrix-personal-notice';
 import { TicketRepository } from '../../../ticket/domain/repositories/ticket.repository';
 import { Ticket } from '../../../ticket/domain/entities/ticket';
@@ -79,7 +83,11 @@ export class NotifyMatrixDirect {
     if (!ticket || ticket.workspaceId !== workspace.getId() || ticket.deletedAt) return result;
     const bot = await new ResolveMatrixBot(this.botRepository).execute(workspace.getId());
     const token = bot ? this.cipher.decrypt(bot.encryptedAccessToken) : null;
-    if (!bot || !token) return result;
+    if (!bot || !token) {
+      // Nothing can write to them: said in the logs, so the silence can be found and the bot connected
+      await this.recordNoBot(event, workspace.getId(), identities.length);
+      return result;
+    }
 
     const users = new Map((await this.userRepository.findByIds(identities.map((i) => i.userId))).map((u) => [u.getId(), u]));
     const url = (await this.workspaceLinks(workspace.getId(), workspace.slug)).team(`tickets/${ticket.getId()}`);
@@ -114,6 +122,20 @@ export class NotifyMatrixDirect {
       await this.threadRepository.save(new MatrixTicketThread({ id: this.idGenerator.create(), ticketId: ticket.getId(), roomId: room.roomId, rootEventId: eventId }));
     }
     return true;
+  }
+
+  private async recordNoBot(event: MatrixPersonalNoticeEvent, workspaceId: string, recipients: number): Promise<void> {
+    await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
+      action: AuditAction.MATRIX_NOTICE_NOT_SENT,
+      entityType: 'ticket',
+      entityId: event.ticketId,
+      userId: null,
+      workspaceId,
+      metadata: { reason: 'no-bot', kind: event.kind, recipients },
+      category: AuditCategory.WORKSPACE,
+      level: AuditLevel.WARNING,
+      source: 'system',
+    });
   }
 
   private async isTeam(workspaceId: string, user: User): Promise<boolean> {

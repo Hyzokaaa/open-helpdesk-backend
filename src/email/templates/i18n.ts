@@ -38,8 +38,8 @@ const translations: Translations = {
     es: 'Recibes este correo porque participas en este ticket.',
   },
   'email.why.team': {
-    en: 'You receive this email because you are on the team of {workspaceName}.',
-    es: 'Recibes este correo porque formas parte del equipo de {workspaceName}.',
+    en: 'You receive this email because you are an agent of {workspaceName}.',
+    es: 'Recibes este correo porque eres agente de {workspaceName}.',
   },
   'email.why.admin': {
     en: 'You receive this email because you manage {workspaceName}.',
@@ -112,12 +112,24 @@ const translations: Translations = {
     es: '{ticketNumber} · {workspaceName}',
   },
   'newComment.unattendedNotice': {
-    en: 'The customer answered a ticket nobody on the team owns or follows yet.',
-    es: 'El cliente respondió en un ticket que nadie del equipo tiene asignado ni sigue todavía.',
+    en: 'The customer answered a ticket no agent owns or follows yet.',
+    es: 'El cliente respondió en un ticket que ningún agente tiene asignado ni sigue todavía.',
   },
   'newComment.mentionedNotice': {
     en: '{authorName} mentioned you in this comment.',
     es: '{authorName} te mencionó en este comentario.',
+  },
+  'newComment.internalTag': {
+    en: 'Internal note',
+    es: 'Nota interna',
+  },
+  'newComment.internalNotice': {
+    en: 'Internal note: only agents see it, the customer does not. Replying to this email adds another internal note.',
+    es: 'Nota interna: solo la ven los agentes, el cliente no. Si respondes a este correo, se añade otra nota interna.',
+  },
+  'newComment.internalMentionedNotice': {
+    en: '{authorName} mentioned you in this internal note: only agents see it, the customer does not. Replying to this email adds another internal note.',
+    es: '{authorName} te mencionó en esta nota interna: solo la ven los agentes, el cliente no. Si respondes a este correo, se añade otra nota interna.',
   },
   'newComment.files': {
     en: 'Attached files, available in the ticket:',
@@ -289,8 +301,8 @@ const translations: Translations = {
     es: '{domain} sigue sin apuntar a tu helpdesk',
   },
   'customDomainCheck.distrusted.body': {
-    en: 'Since {date}, the DNS of {domain}, the custom domain of "{workspace}", does not point to this installation. To keep your team safe in case the domain is now someone else\'s, signing in on it always asks for the password until it points here again.',
-    es: 'Desde el {date}, el DNS de {domain}, el dominio propio de "{workspace}", no apunta a esta instalación. Para proteger a tu equipo por si el dominio ya es de otra persona, al entrar en él siempre se pedirá la contraseña hasta que vuelva a apuntar aquí.',
+    en: 'Since {date}, the DNS of {domain}, the custom domain of "{workspace}", does not point to this installation. To keep everyone who signs in safe in case the domain is now someone else\'s, signing in on it always asks for the password until it points here again.',
+    es: 'Desde el {date}, el DNS de {domain}, el dominio propio de "{workspace}", no apunta a esta instalación. Para proteger a quien inicia sesión por si el dominio ya es de otra persona, al entrar en él siempre se pedirá la contraseña hasta que vuelva a apuntar aquí.',
   },
   'customDomainCheck.released.subject': {
     en: '{domain} is no longer the domain of your helpdesk',
@@ -506,7 +518,7 @@ const translations: Translations = {
   'csat.page.about': { en: 'About {ticketName}.', es: 'Sobre {ticketName}.' },
   'csat.page.send': { en: 'Send rating', es: 'Enviar valoración' },
   'csat.page.thanksTitle': { en: 'Thank you for your feedback', es: 'Gracias por tu opinión' },
-  'csat.page.thanksBody': { en: 'Your rating helps the team improve.', es: 'Tu valoración ayuda al equipo a mejorar.' },
+  'csat.page.thanksBody': { en: 'Your rating helps us improve.', es: 'Tu valoración nos ayuda a mejorar.' },
   'csat.page.alreadyTitle': { en: 'We already have your rating', es: 'Ya tenemos tu valoración' },
   'csat.page.alreadyBody': { en: 'This survey was already answered. Thank you.', es: 'Esta encuesta ya se respondió. Gracias.' },
   'csat.page.notFound': { en: 'This survey is no longer available', es: 'Esta encuesta ya no está disponible' },

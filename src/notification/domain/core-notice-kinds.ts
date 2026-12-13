@@ -1,21 +1,21 @@
 import { NoticeKind } from './notice-kind';
 
-/** Someone joined a workspace's team (admin, supervisor or agent): by invitation, added or imported. */
+/** Someone joined a workspace as an admin, supervisor or agent: by invitation, added or imported. */
 export const MEMBER_JOINED_NOTICE: NoticeKind = {
   key: 'member-joined',
   audience: 'workspace-admins',
-  label: { en: 'New team member', es: 'Nuevo miembro' },
+  label: { en: 'New member', es: 'Nuevo miembro' },
   description: {
-    en: 'Someone joins the team of a workspace you administer. Customers are left out.',
-    es: 'Alguien entra en el equipo de un workspace que administras. Los clientes no cuentan.',
+    en: 'Someone joins a workspace you administer as an admin, supervisor or agent. Customers are left out.',
+    es: 'Alguien entra como admin, supervisor o agente en un workspace que administras. Los clientes no cuentan.',
   },
   descriptionOther: {
-    en: 'Someone joins the team of a workspace they administer. Customers are left out.',
-    es: 'Alguien entra en el equipo de un workspace que administra. Los clientes no cuentan.',
+    en: 'Someone joins a workspace they administer as an admin, supervisor or agent. Customers are left out.',
+    es: 'Alguien entra como admin, supervisor o agente en un workspace que administra. Los clientes no cuentan.',
   },
   // Who comes first: it is what the bell and the subject line can still show when cut short
-  headline: { en: '{who} {joined} the {workspace} team', es: '{who} {joined} al equipo de {workspace}' },
-  action: { en: 'See the team', es: 'Ver el equipo' },
+  headline: { en: '{who} {joined} {workspace}', es: '{who} {joined} a {workspace}' },
+  action: { en: 'See the members', es: 'Ver los miembros' },
   icon: '👋',
 };
 
@@ -98,4 +98,52 @@ export const ABUSE_ALERT_NOTICE: NoticeKind = {
   mandatory: ['inApp'],
 };
 
-export const CORE_NOTICE_KINDS: NoticeKind[] = [MEMBER_JOINED_NOTICE, UPGRADE_AVAILABLE_NOTICE, EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE, ABUSE_ALERT_NOTICE];
+/**
+ * Whatever updates this installation (autoupdate.sh, deploy.sh, update.sh) is about to put a new
+ * version in: the app may not answer for a minute or two. Only the installation's admins hear of it.
+ */
+export const UPDATE_STARTED_NOTICE: NoticeKind = {
+  key: 'update-started',
+  audience: 'system-admins',
+  label: { en: 'Update started', es: 'Actualización iniciada' },
+  description: {
+    en: 'This installation starts updating to a new version: the app may not answer for a minute or two.',
+    es: 'Esta instalación empieza a actualizarse a una versión nueva: la aplicación puede no responder uno o dos minutos.',
+  },
+  headline: { en: 'Updating Open Helpdesk from v{from} to v{to}', es: 'Actualizando Open Helpdesk de v{from} a v{to}' },
+  action: { en: 'See the updates', es: 'Ver las actualizaciones' },
+  icon: '⏳',
+};
+
+/**
+ * The installation runs a new version: told by whatever updated it once it is all in place, or by the
+ * backend itself when it starts on a version nobody announced (a Docker image, an update by hand).
+ */
+export const UPDATE_FINISHED_NOTICE: NoticeKind = {
+  key: 'update-finished',
+  audience: 'system-admins',
+  label: { en: 'Update finished', es: 'Actualización terminada' },
+  description: {
+    en: 'This installation runs a new version.',
+    es: 'Esta instalación funciona con una versión nueva.',
+  },
+  headline: { en: 'Open Helpdesk updated to v{to} (was v{from})', es: 'Open Helpdesk actualizado a v{to} (antes v{from})' },
+  action: { en: 'See what\'s new', es: 'Ver las novedades' },
+  icon: '✅',
+};
+
+/** An update did not go in: the installation stays on the version it had, or is down. */
+export const UPDATE_FAILED_NOTICE: NoticeKind = {
+  key: 'update-failed',
+  audience: 'system-admins',
+  label: { en: 'Update failed', es: 'Actualización fallida' },
+  description: {
+    en: 'An update of this installation did not go in, and why.',
+    es: 'Una actualización de esta instalación no se pudo aplicar, y por qué.',
+  },
+  headline: { en: 'The update to v{to} failed: {why}', es: 'Falló la actualización a v{to}: {why}' },
+  action: { en: 'See the updates', es: 'Ver las actualizaciones' },
+  icon: '❌',
+};
+
+export const CORE_NOTICE_KINDS: NoticeKind[] = [MEMBER_JOINED_NOTICE, UPGRADE_AVAILABLE_NOTICE, UPDATE_STARTED_NOTICE, UPDATE_FINISHED_NOTICE, UPDATE_FAILED_NOTICE, EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE, ABUSE_ALERT_NOTICE];

@@ -13,7 +13,7 @@ const user = (id: string, firstName: string, lastName = '') => new User({
   isActive: true, isSystemAdmin: false, isEmailVerified: true, language: 'en', theme: 'system',
 });
 
-describe('Telling the admins who joined the team', () => {
+describe('Telling the admins who joined a workspace', () => {
   let sent: SendNoticeProps[];
   let users: MockUserRepository;
   let notice: SendMembersJoinedNotice;
@@ -34,7 +34,7 @@ describe('Telling the admins who joined the team', () => {
     );
   });
 
-  it('names who joined and as what, in each language, and links to the team', async () => {
+  it('names who joined and as what, in each language, and links to the members', async () => {
     await notice.execute({ workspaceId: 'ws-1', members: [{ userId: 'leo', role: WorkspaceRole.AGENT }], actorId: null });
 
     expect(sent).toEqual([{
@@ -45,8 +45,8 @@ describe('Telling the admins who joined the team', () => {
       path: '/dashboard/workspaces/acme/members?joined=leo',
     }]);
     // Who comes first, so a line cut short still says it
-    expect(noticeText(MEMBER_JOINED_NOTICE.headline, 'en', sent[0].data)).toBe('Leo Ruiz (agent) joined the Acme team');
-    expect(noticeText(MEMBER_JOINED_NOTICE.headline, 'es', sent[0].data)).toBe('Leo Ruiz (agente) se unió al equipo de Acme');
+    expect(noticeText(MEMBER_JOINED_NOTICE.headline, 'en', sent[0].data)).toBe('Leo Ruiz (agent) joined Acme');
+    expect(noticeText(MEMBER_JOINED_NOTICE.headline, 'es', sent[0].data)).toBe('Leo Ruiz (agente) se unió a Acme');
   });
 
   it('is one notice for an import, naming the first three and counting the rest', async () => {
@@ -67,7 +67,7 @@ describe('Telling the admins who joined the team', () => {
       es: 'Leo Ruiz (agente), Mia Sol (supervisor), Noa Paz (admin) y 1 más',
     });
     expect(sent[0].data.joined).toEqual({ en: 'joined', es: 'se unieron' });
-    expect(noticeText(MEMBER_JOINED_NOTICE.headline, 'es', sent[0].data)).toBe('Leo Ruiz (agente), Mia Sol (supervisor), Noa Paz (admin) y 1 más se unieron al equipo de Acme');
+    expect(noticeText(MEMBER_JOINED_NOTICE.headline, 'es', sent[0].data)).toBe('Leo Ruiz (agente), Mia Sol (supervisor), Noa Paz (admin) y 1 más se unieron a Acme');
     // Whoever imported them knows already, and those who joined do not hear of themselves
     expect(sent[0].exclude).toEqual(['ana', 'leo', 'mia', 'noa', 'ivo']);
     // The members page marks every one of them, not only those named

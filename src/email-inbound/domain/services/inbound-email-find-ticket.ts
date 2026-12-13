@@ -51,6 +51,19 @@ export class FindRepliedTicket {
     return null;
   }
 
+  /**
+   * Whether the email goes on from an internal note of this ticket: its thread names one, which only
+   * the notice agents get of a note carries. Answering it by email must stay a note.
+   */
+  async answersInternalNote(thread: ThreadIds, ticketId: string): Promise<boolean> {
+    if (!this.commentRepository) return false;
+    for (const id of thread.commentIds) {
+      const comment = await this.commentRepository.findById(id);
+      if (comment && comment.ticketId === ticketId && comment.internal) return true;
+    }
+    return false;
+  }
+
   private async takesPart(ticket: Ticket, userId: string): Promise<boolean> {
     if (ticket.reporterId === userId || ticket.assigneeId === userId) return true;
     if (!this.participantRepository) return false;

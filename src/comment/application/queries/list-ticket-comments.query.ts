@@ -25,6 +25,8 @@ export interface CommentListItem {
   /** The email rule that wrote it, for the team. */
   automatedBy: CommentAutomation | null;
   mentionedUserIds: string[];
+  /** An internal note; only the team gets them. */
+  internal: boolean;
   createdAt: Date | null;
   editedAt: Date | null;
   author?: UserSummary | null;
@@ -59,10 +61,12 @@ export class ListTicketCommentsQuery
       isSystemAdmin: props.isSystemAdmin,
     });
 
+    // Internal notes only for the team: a customer reading their ticket never gets them
     const result = await this.repository.findByTicketId(
       props.ticketId,
       props.page,
       props.limit,
+      { includeInternal: isTeam },
     );
 
     const quotedLines = new Map(
@@ -91,6 +95,7 @@ export class ListTicketCommentsQuery
         authorId: comment.authorId,
         automatedBy: comment.automatedBy,
         mentionedUserIds: comment.mentionedUserIds,
+        internal: comment.internal,
         createdAt: comment.createdAt,
         editedAt: comment.editedAt,
         ...(authors && { author: comment.authorId ? authors.get(comment.authorId) ?? null : null }),

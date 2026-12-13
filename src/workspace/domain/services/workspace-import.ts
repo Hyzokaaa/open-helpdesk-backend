@@ -1,3 +1,6 @@
+import { TicketAiResultKind } from '../../../ticket/domain/enums/ticket-ai-result-kind.enum';
+import { aiSourceHash } from '../../../ticket/domain/ticket-ai-source';
+import { languageName } from '../../../ai/domain/language-name';
 import { DataSource, QueryRunner } from 'typeorm';
 import type { Readable } from 'node:stream';
 import { ulid } from 'ulid';
@@ -49,7 +52,7 @@ import { BUILT_IN_STATUS_NAMES, builtInStatusName } from '../../../ticket-status
 import { cleanTranslations } from '../../../shared/domain/localized-name';
 import { MAX_TICKET_STATUSES, MAX_TICKET_STATUS_NAME_LENGTH } from '../../../ticket-status/domain/ticket-status-rules';
 import { isTicketStatusColor } from '../../../ticket-status/domain/ticket-status-colors';
-import { importedMailboxNotices, importedTicketNotices } from '../workspace-import-customer-notices';
+import { importedMailboxNotices, importedTicketNotices, importedTeamNotices } from '../workspace-import-customer-notices';
 import { DEFAULT_POLL_INTERVAL } from '../../../shared/domain/mail-address';
 import { sameMailFolder } from '../../../mailbox/domain/mailbox-sent-copy';
 
@@ -81,6 +84,7 @@ export interface ImportResult {
   /** Comments not imported because their author is missing from the file or no longer exists. */
   commentsSkipped: number;
   descriptionEditsImported: number;
+  aiResultsImported: number;
   commentEditsImported: number;
   attachmentsImported: number;
   /** Attachments not imported because the file does not carry their bytes (older exports, or missing at export time). */
@@ -204,6 +208,8 @@ interface StoredFiles {
   attachments: Map<WorkspaceExportAttachment, { id: string; key: string; size: number }>;
   /** `newId` is the id a new organization is created with; null when an existing one is reused. */
   organizations: Map<WorkspaceExportOrganization, { targetId: string; newId: string | null; key: string }>;
+  /** The same for their icons; a new organization is created with the id its logo planned, if it has one. */
+  organizationIcons: Map<WorkspaceExportOrganization, { targetId: string; newId: string | null; key: string }>;
   workspaceLogo: string | null;
   workspaceIcon: string | null;
 }
@@ -440,6 +446,7 @@ function validateExportData(data: WorkspaceExportData): void {
   fileRef(ws, 'workspace', 'iconFile');
   each('organizations', data.organizations, (o, p) => {
     fileRef(o, p, 'logoFile');
+    fileRef(o, p, 'iconFile');
     text(o, p, 'id');
     text(o, p, 'name');
     optionalText(o, p, 'description');
@@ -511,6 +518,7 @@ function validateExportData(data: WorkspaceExportData): void {
     if (t.slaPausedSeconds != null && (!Number.isInteger(t.slaPausedSeconds) || t.slaPausedSeconds < 0)) fail(`${p}.slaPausedSeconds`, 'must be a whole number');
     if (t.excludedFromMetrics != null && typeof t.excludedFromMetrics !== 'boolean') fail(`${p}.excludedFromMetrics`, 'must be true, false or absent');
     if (t.customerNotices != null && (typeof t.customerNotices !== 'object' || Array.isArray(t.customerNotices))) fail(`${p}.customerNotices`, 'must be an object');
+    if (t.teamNotices != null && (typeof t.teamNotices !== 'object' || Array.isArray(t.teamNotices))) fail(`${p}.teamNotices`, 'must be an object');
     if (t.emailsDisabled != null && typeof t.emailsDisabled !== 'boolean') fail(`${p}.emailsDisabled`, 'must be true, false or absent');
     optionalText(t, p, 'receivedAddress');
   });
@@ -554,6 +562,7 @@ function validateExportData(data: WorkspaceExportData): void {
     if (c.automatedBy != null && (typeof c.automatedBy !== 'object' || typeof c.automatedBy.ruleId !== 'string' || typeof c.automatedBy.ruleName !== 'string')) {
       fail(`${p}.automatedBy`, 'must name the rule (ruleId and ruleName)');
     }
+    if (c.internal != null && typeof c.internal !== 'boolean') fail(`${p}.internal`, 'must be true or false');
     if (typeof c.content !== 'string') fail(`${p}.content`, 'must be text');
     date(c, p, 'createdAt');
   });
@@ -579,6 +588,17 @@ function validateExportData(data: WorkspaceExportData): void {
     optionalText(q, p, 'commentId');
     if (typeof q.content !== 'string') fail(`${p}.content`, 'must be text');
     member(q, p, 'method', oneOf({ marker: 'marker', html: 'html', text: 'text', none: 'none' }));
+  });
+  each('aiResults', data.aiResults, (r, p) => {
+    text(r, p, 'ticketId');
+    optionalText(r, p, 'userEmail');
+    member(r, p, 'kind', oneOf(TicketAiResultKind));
+    if (r.kind === TicketAiResultKind.TRANSLATE ? !(typeof r.language === 'string' && languageName(r.language)) : r.language != null) {
+      fail(`${p}.language`, 'must be the language code of a translation, and absent for an improvement');
+    }
+    if (typeof r.result !== 'string') fail(`${p}.result`, 'must be text');
+    if (typeof r.shared !== 'boolean') fail(`${p}.shared`, 'must be true or false');
+    date(r, p, 'createdAt');
   });
   each('participants', data.participants, (pt, p) => {
     text(pt, p, 'ticketId');
@@ -974,7 +994,7 @@ export class ImportWorkspace {
 
     const result: ImportResult = {
       usersCreated: 0, membersAdded: 0, organizationsImported: 0, departmentsImported: 0, tagsImported: 0, ticketStatusesImported: 0, ticketStatusesSkipped: 0, categoriesImported: 0, projectsImported: 0, ticketsImported: 0,
-      ticketsAlreadyPresent: 0, commentsImported: 0, commentsSkipped: 0, descriptionEditsImported: 0, commentEditsImported: 0, attachmentsImported: 0, attachmentsSkipped: 0,
+      ticketsAlreadyPresent: 0, commentsImported: 0, commentsSkipped: 0, descriptionEditsImported: 0, aiResultsImported: 0, commentEditsImported: 0, attachmentsImported: 0, attachmentsSkipped: 0,
       ticketsCompleted: 0, attachmentsOfExistingTickets: 0, participantsImported: 0,
       cannedResponsesImported: 0, customFieldsImported: 0, csatResponsesImported: 0,
       kbCategoriesImported: 0, kbArticlesImported: 0, auditLogImported: 0,
@@ -1224,7 +1244,7 @@ export class ImportWorkspace {
         // already has is dropped rather than failing the import: references are unique.
         const organizationIdMap = new Map<string, string>();
         const existingOrganizations = await qr.query(
-          `SELECT id, name, logo, reference FROM organizations WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`, [targetWorkspaceId],
+          `SELECT id, name, logo, icon, reference FROM organizations WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`, [targetWorkspaceId],
         );
         const organizationReferences = new Map<string, string>(
           existingOrganizations.filter((o: any) => o.reference).map((o: any) => [o.id, o.reference]),
@@ -1237,6 +1257,7 @@ export class ImportWorkspace {
         const existingOrganizationIds = idsOf(existingOrganizations);
         const organizationIdByName = new Map<string, string>(existingOrganizations.map((o: any) => [o.name, o.id]));
         const organizationsWithLogo = new Set<string>(existingOrganizations.filter((o: any) => o.logo).map((o: any) => o.id));
+        const organizationsWithIcon = new Set<string>(existingOrganizations.filter((o: any) => o.icon).map((o: any) => o.id));
         for (const o of data.organizations) {
           let targetId = identity.find(LINK.organization, originOf(o), (id) => existingOrganizationIds.has(id))
             ?? organizationIdByName.get(o.name);
@@ -1245,6 +1266,11 @@ export class ImportWorkspace {
             await qr.query(`UPDATE organizations SET logo = $2 WHERE id = $1`, [targetId, use(logo.key)]);
             organizationsWithLogo.add(targetId);
           }
+          const icon = stored.organizationIcons.get(o);
+          if (targetId && !organizationsWithIcon.has(targetId) && icon?.targetId === targetId) {
+            await qr.query(`UPDATE organizations SET icon = $2 WHERE id = $1`, [targetId, use(icon.key)]);
+            organizationsWithIcon.add(targetId);
+          }
           const reference = freeOrganizationReference(o.reference);
           if (targetId && reference && !organizationReferences.has(targetId)) {
             await qr.query(`UPDATE organizations SET reference = $2 WHERE id = $1`, [targetId, reference]);
@@ -1252,7 +1278,7 @@ export class ImportWorkspace {
             takenOrganizationReferences.add(reference);
           }
           if (!targetId) {
-            targetId = logo?.newId ?? ulid();
+            targetId = logo?.newId ?? icon?.newId ?? ulid();
             // domains is jsonb: node-pg would send a bare array as a Postgres array literal
             await qr.query(`
               INSERT INTO organizations (id, name, description, notes, domains, reference, "workspaceId", "createdAt")
@@ -1267,6 +1293,10 @@ export class ImportWorkspace {
             if (logo?.newId === targetId) {
               await qr.query(`UPDATE organizations SET logo = $2 WHERE id = $1`, [targetId, use(logo.key)]);
               organizationsWithLogo.add(targetId);
+            }
+            if (icon?.newId === targetId) {
+              await qr.query(`UPDATE organizations SET icon = $2 WHERE id = $1`, [targetId, use(icon.key)]);
+              organizationsWithIcon.add(targetId);
             }
           }
           organizationIdMap.set(o.id, targetId);
@@ -1833,8 +1863,8 @@ export class ImportWorkspace {
               "organizationId", "departmentId", "projectId",
               source, "registeredById", "originDate", "descriptionEditedAt", "mailboxId", reference,
               "firstResolvedAt", "reopenCount", "lastReopen", "statusId", "slaPausedAt", "slaPausedSeconds",
-              "customerNotices", "receivedAddress", "excludedFromMetrics", "lastActivityAt"
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)
+              "customerNotices", "receivedAddress", "excludedFromMetrics", "lastActivityAt", "teamNotices"
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39)
           `, [
             newId, t.name, sanitizeHtml(t.description ?? ''), t.priority, t.status, categoryIdFor(t.category),
             targetWorkspaceId, userIdFor(t.reporterEmail), userIdFor(t.assigneeEmail), ticketNumber,
@@ -1867,6 +1897,8 @@ export class ImportWorkspace {
             t.excludedFromMetrics === true && t.status === TicketStatus.RESOLVED,
             // An older file has no last activity: its creation is the last thing known
             t.lastActivityAt ?? t.createdAt,
+            // What its team does not hear of travels with it; an older file holds nothing back
+            JSON.stringify(importedTeamNotices(t)),
           ]);
           ticketIdMap.set(t.id, newId);
           links.record(LINK.ticket, originOf(t), newId);
@@ -2002,9 +2034,9 @@ export class ImportWorkspace {
           // Same sanitizing as content created in the app: the file is user-supplied
           const content = sanitizeHtml(remapMentionMarkup(c.content ?? ''));
           await qr.query(`
-            INSERT INTO comments (id, content, "ticketId", "authorId", "mentionedUserIds", "createdAt", "automatedBy")
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-          `, [newId, content, newTicketId, authorId, [...mentioned].join(','), c.createdAt, automatedBy ? JSON.stringify(automatedBy) : null]);
+            INSERT INTO comments (id, content, "ticketId", "authorId", "mentionedUserIds", "createdAt", "automatedBy", internal)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `, [newId, content, newTicketId, authorId, [...mentioned].join(','), c.createdAt, automatedBy ? JSON.stringify(automatedBy) : null, c.internal === true]);
           commentIdMap.set(c.id, newId);
           links.record(LINK.comment, originOf(c), newId);
           if (completingTicketId) completedTickets.add(completingTicketId);
@@ -2086,6 +2118,24 @@ export class ImportWorkspace {
             INSERT INTO email_quotes (id, "ticketId", "commentId", content, "lineCount", method)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
           `, [ulid(), ticketId, commentId, q.content, q.content.split('\n').length, q.method]);
+        }
+
+        // 5d. AI results, of the tickets this import creates (a ticket being completed keeps its own).
+        // Tied to the description as it was stored, so they show for it; a private one needs its owner.
+        const descriptions = new Map<string, string>();
+        for (const r of data.aiResults ?? []) {
+          const ticketId = ticketIdMap.get(r.ticketId);
+          const ownerId = r.userEmail ? userIdFor(r.userEmail) : null;
+          if (!ticketId || (!r.shared && !ownerId)) continue;
+          if (!descriptions.has(ticketId)) {
+            const [row] = await qr.query(`SELECT description FROM tickets WHERE id = $1`, [ticketId]);
+            descriptions.set(ticketId, row?.description ?? '');
+          }
+          await qr.query(`
+            INSERT INTO ticket_ai_results (id, "workspaceId", "ticketId", "userId", kind, language, "sourceHash", result, shared, "createdAt")
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          `, [ulid(), targetWorkspaceId, ticketId, ownerId ?? null, r.kind, r.language ?? null, aiSourceHash(descriptions.get(ticketId)!), sanitizeHtml(r.result), r.shared, r.createdAt]);
+          result.aiResultsImported++;
         }
 
         // 6. Attachments — on a ticket being completed, one already there (by identity, else same
@@ -2398,7 +2448,7 @@ export class ImportWorkspace {
     storedKeys: string[],
     completeExisting = false,
   ): Promise<StoredFiles> {
-    const stored: StoredFiles = { attachments: new Map(), organizations: new Map(), workspaceLogo: null, workspaceIcon: null };
+    const stored: StoredFiles = { attachments: new Map(), organizations: new Map(), organizationIcons: new Map(), workspaceLogo: null, workspaceIcon: null };
     const archive = this.storage ? files : undefined;
     if (!archive) return stored;
     const sizeOf = (path: string | null | undefined) => (path ? archive.size(path) : null);
@@ -2448,6 +2498,29 @@ export class ImportWorkspace {
         const key = await storeImage(o.logoFile, LOGO_MAX_BYTES, (ext) =>
           reused ? `organizations/${targetId}/logo-${ulid()}${ext}` : `organizations/${targetId}/logo${ext}`);
         if (key) stored.organizations.set(o, { targetId, newId: reused ? null : targetId, key });
+      }
+    }
+
+    // Icons the same way: one per target, never over one it already has; a new organization keeps
+    // the id its logo planned so both land on it
+    if (data.organizations.some((o) => sizeOf(o.iconFile?.file) !== null)) {
+      const existing = await qr.query(
+        `SELECT id, name, icon FROM organizations WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`, [targetWorkspaceId],
+      );
+      const existingById = new Map<string, { id: string; icon: string | null }>(existing.map((o: any) => [o.id, o]));
+      const existingByName = new Map<string, { id: string; icon: string | null }>(existing.map((o: any) => [o.name, o]));
+      const planned = new Set<string>();
+      const ids = await identityNow();
+      for (const o of data.organizations) {
+        const matchedId = ids.find(LINK.organization, originOf(o), (id) => existingById.has(id));
+        const reused = matchedId ? existingById.get(matchedId) : existingByName.get(o.name);
+        const plan = reused ? `id|${reused.id}` : `name|${o.name}`;
+        if (planned.has(plan) || reused?.icon) continue;
+        planned.add(plan);
+        const targetId = reused?.id ?? stored.organizations.get(o)?.newId ?? ulid();
+        const key = await storeImage(o.iconFile, ICON_MAX_BYTES, (ext) =>
+          reused ? `organizations/${targetId}/icon-${ulid()}${ext}` : `organizations/${targetId}/icon${ext}`);
+        if (key) stored.organizationIcons.set(o, { targetId, newId: reused ? null : targetId, key });
       }
     }
 

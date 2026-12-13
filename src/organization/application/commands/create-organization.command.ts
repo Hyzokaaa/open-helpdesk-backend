@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../../../workspace/domain/permissions';
 interface Props {
   name: string;
   description: string | null;
+  notes?: string | null;
   domains: string[];
   reference: string | null;
   workspaceId: string;
@@ -38,6 +39,7 @@ export class CreateOrganizationCommand implements Command<Props, CreateOrganizat
     const org = await this.createOrganization.execute({
       name: props.name,
       description: props.description,
+      notes: props.notes ?? null,
       domains: props.domains,
       reference: props.reference,
       workspaceId: props.workspaceId,

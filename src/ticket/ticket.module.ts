@@ -22,6 +22,8 @@ import { EmailQuoteModel } from './infrastructure/typeorm/models/email-quote.mod
 import { TypeOrmEmailQuoteRepository } from './infrastructure/typeorm/repositories/typeorm-email-quote.repository';
 import { TransferRequestModel } from './infrastructure/typeorm/models/transfer-request.model';
 import { TicketDescriptionEditModel } from './infrastructure/typeorm/models/ticket-description-edit.model';
+import { TicketAiResultModel } from './infrastructure/typeorm/models/ticket-ai-result.model';
+import { TypeOrmTicketAiResultRepository } from './infrastructure/typeorm/repositories/typeorm-ticket-ai-result.repository';
 import { CommentModel } from '../comment/infrastructure/typeorm/models/comment.model';
 import { TypeOrmTicketRepository } from './infrastructure/typeorm/repositories/typeorm-ticket.repository';
 import { TypeOrmTicketParticipantRepository } from './infrastructure/typeorm/repositories/typeorm-ticket-participant.repository';
@@ -37,9 +39,9 @@ import { SlaBreachCheckerService } from './infrastructure/nest/services/sla-brea
 import { TransferRequestExpiryService } from './infrastructure/nest/services/transfer-request-expiry.service';
 
 @Module({
-  imports: [SharedModule, UserModule, WorkspaceModule, AuditLogModule, CustomFieldModule, AttachmentModule, MulterModule.registerAsync({ inject: [ConfigService], useFactory: attachmentUploadOptions }), DepartmentModule, OrganizationModule, ProjectModule, TagModule, TicketStatusModule, TypeOrmModule.forFeature([TicketModel, TicketParticipantModel, TicketPortalAccessModel, EmailQuoteModel, TransferRequestModel, TicketDescriptionEditModel, CommentModel])],
+  imports: [SharedModule, UserModule, WorkspaceModule, AuditLogModule, CustomFieldModule, AttachmentModule, MulterModule.registerAsync({ inject: [ConfigService], useFactory: attachmentUploadOptions }), DepartmentModule, OrganizationModule, ProjectModule, TagModule, TicketStatusModule, TypeOrmModule.forFeature([TicketModel, TicketParticipantModel, TicketPortalAccessModel, EmailQuoteModel, TransferRequestModel, TicketDescriptionEditModel, TicketAiResultModel, CommentModel])],
   controllers: [TicketController, PortalController, PortalLinkController],
-  providers: [TicketLastActivitySubscriber, TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmCommentRepository, SlaBreachCheckerService, TransferRequestExpiryService, PortalAccessCleanupService],
-  exports: [TicketStatusModule, TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository],
+  providers: [TicketLastActivitySubscriber, TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmTicketAiResultRepository, TypeOrmCommentRepository, SlaBreachCheckerService, TransferRequestExpiryService, PortalAccessCleanupService],
+  exports: [TicketStatusModule, TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmTicketAiResultRepository],
 })
 export class TicketModule {}

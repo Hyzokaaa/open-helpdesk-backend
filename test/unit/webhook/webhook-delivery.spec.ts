@@ -93,6 +93,14 @@ describe('WebhookDeliveryService', () => {
     expect(JSON.parse(calls[0].init.body as string)).toMatchObject({ event, data: { ticketId: 't-1' } });
   });
 
+  it('never sends an internal note: an integration mirroring comments to customers would publish it', async () => {
+    webhooks = [hook(['comment.created'])];
+    await service().onCommentCreated({ workspaceId: 'ws-1', ticketId: 't-1', commentId: 'note', internal: true } as any);
+    await service().onCommentCreated({ workspaceId: 'ws-1', ticketId: 't-1', commentId: 'reply' } as any);
+    await flush();
+    expect(calls.map((c) => JSON.parse(c.init.body as string).data.commentId)).toEqual(['reply']);
+  });
+
   it('keeps the fields that only steer our own notices out of the payload', async () => {
     webhooks = [hook(['ticket.statusChanged', 'ticket.assigned'])];
     await service().onTicketStatusChanged({ workspaceId: 'ws-1', ticketId: 't-1', oldStatus: 'open', newStatus: 'pending', quiet: true, assigneeChange: { newAssigneeId: 'u' } } as any);

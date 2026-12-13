@@ -1,3 +1,4 @@
+import { MockTicketAiResultRepository } from '../../mocks/mock-ticket-ai-result.repository';
 import { ApiController } from '../../../src/api/infrastructure/nest/controllers/api.controller';
 import { Workspace } from '../../../src/workspace/domain/entities/workspace';
 import { WorkspaceRole } from '../../../src/workspace/domain/enums/workspace-role.enum';
@@ -42,6 +43,7 @@ describe('Public API: the shape of a ticket', () => {
       new MockSystemLanguageSettingsRepository() as any, w.ids as any, new FakeEventPublisher() as any, w.audit as any,
       { findByWorkspaceId: async () => [] } as any, stub, new FakePasswordHasher() as any, w.participants as any,
       stub, stub, new MockOrganizationRepository() as any, { get: () => undefined } as any,
+      new MockTicketAiResultRepository() as any,
     );
   });
 

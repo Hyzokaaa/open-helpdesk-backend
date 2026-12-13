@@ -29,7 +29,7 @@ export interface WorkspaceExportFile {
 
 /** A file the export should have carried but storage did not have. Since 1.16. */
 export interface WorkspaceExportMissingFile {
-  kind: 'attachment' | 'organization-logo' | 'workspace-logo' | 'workspace-icon';
+  kind: 'attachment' | 'organization-logo' | 'organization-icon' | 'workspace-logo' | 'workspace-icon';
   /** The attachment or organization id; the workspace has none in the file. */
   id: string | null;
   fileName: string;
@@ -49,6 +49,8 @@ export interface WorkspaceExportOrganization {
   createdAt: string;
   /** The logo image, null when the organization has none. Since 1.16. */
   logoFile?: WorkspaceExportFile | null;
+  /** The square icon, null when it has none. Since 1.44. */
+  iconFile?: WorkspaceExportFile | null;
 }
 
 /** Since 1.15. Soft-deleted departments are not exported. */
@@ -163,7 +165,12 @@ export interface WorkspaceExportTicket {
    * Since 1.41: which emails its customer side does not get (CustomerNotices). Absent in older
    * files: nothing muted, unless `emailsDisabled` (a rule stopped them all) says otherwise.
    */
-  customerNotices?: { muted: string[] | 'all'; setBy?: { by: string; label?: string; id?: string; at: string } };
+  customerNotices?: { muted: string[] | 'all'; mutedChannels?: string[]; setBy?: { by: string; label?: string; id?: string; at: string } };
+  /**
+   * Since 1.44: what the team does not hear of it (TeamNotices). Absent in older files: nothing
+   * held back.
+   */
+  teamNotices?: { muted: string[] | 'all'; mutedChannels: string[]; setBy?: { by: string; label?: string; id?: string; at: string } };
   /** Files made between 1.33 and 1.40 never carried it; kept only to read such a file if one has it. */
   emailsDisabled?: boolean;
   /** The address of its mailbox the opening email was sent to. Since 1.41. */
@@ -202,6 +209,8 @@ export interface WorkspaceExportComment {
   authorEmail: string | null;
   /** The email rule that wrote an automatic message, which has no author. Since 1.43. */
   automatedBy?: { ruleId: string; ruleName: string } | null;
+  /** An internal note, for the team only. Since 1.44; absent, a reply. */
+  internal?: boolean;
   mentionedUserIds: string[];
   createdAt: string;
 }
@@ -227,6 +236,22 @@ export interface WorkspaceExportEmailQuote {
   /** Plain text. */
   content: string;
   method: 'marker' | 'html' | 'text' | 'none';
+}
+
+/**
+ * Since 1.23: a rewrite or translation the AI made of a ticket's description, as it is now (results of
+ * an older text are left out). The import ties it to the description it lands with.
+ */
+export interface WorkspaceExportAiResult {
+  ticketId: string;
+  /** Who asked for it; null for a shared result without an owner. A private one whose owner is not there is not imported. */
+  userEmail: string | null;
+  kind: 'improve' | 'translate';
+  /** The language code of a translation; null for an improvement. */
+  language: string | null;
+  result: string;
+  shared: boolean;
+  createdAt: string;
 }
 
 export interface WorkspaceExportCommentEdit {
@@ -507,6 +532,8 @@ export interface WorkspaceExportData {
   participants: WorkspaceExportParticipant[];
   /** Since 1.22; older files carry none. */
   emailQuotes: WorkspaceExportEmailQuote[];
+  /** Since 1.23; older files carry none. */
+  aiResults: WorkspaceExportAiResult[];
   cannedResponses: WorkspaceExportCannedResponse[];
   customFields: WorkspaceExportCustomField[];
   csatResponses: WorkspaceExportCsat[];

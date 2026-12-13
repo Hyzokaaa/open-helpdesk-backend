@@ -28,9 +28,10 @@ export class TypeOrmCommentRepository implements CommentRepository {
     ticketId: string,
     page: number,
     limit: number,
+    options: { includeInternal?: boolean } = {},
   ): Promise<PaginatedResult<Comment>> {
     const [models, total] = await this.repository.findAndCount({
-      where: { ticketId },
+      where: options.includeInternal ? { ticketId } : { ticketId, internal: false },
       order: { createdAt: 'ASC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -44,13 +45,19 @@ export class TypeOrmCommentRepository implements CommentRepository {
     };
   }
 
-  async hasCommentBy(ticketId: string, authorId: string, from: Date, to: Date): Promise<boolean> {
-    return (await this.repository.count({ where: { ticketId, authorId, createdAt: Between(from, to) } })) > 0;
+  async findInternalIds(ticketId: string): Promise<string[]> {
+    return (await this.repository.find({ select: { id: true }, where: { ticketId, internal: true } })).map((m) => m.id);
   }
 
+  async hasCommentBy(ticketId: string, authorId: string, from: Date, to: Date): Promise<boolean> {
+    // A note is not what the customer is told: it is no closing comment
+    return (await this.repository.count({ where: { ticketId, authorId, internal: false, createdAt: Between(from, to) } })) > 0;
+  }
+
+  /** For the customer portal: never the internal notes. */
   async findByTicketIdWithDates(ticketId: string): Promise<Array<{ id: string; content: string; authorId: string | null; automatedBy: CommentAutomation | null; createdAt: Date }>> {
     const models = await this.repository.find({
-      where: { ticketId },
+      where: { ticketId, internal: false },
       order: { createdAt: 'ASC' },
     });
     return models.map((m) => ({
@@ -75,6 +82,7 @@ export class TypeOrmCommentRepository implements CommentRepository {
       authorId: model.authorId,
       automatedBy: model.automatedBy ?? null,
       mentionedUserIds: model.mentionedUserIds?.filter(Boolean) ?? [],
+      internal: model.internal ?? false,
       createdAt: model.createdAt,
       editedAt: model.editedAt ?? null,
     });
@@ -88,6 +96,7 @@ export class TypeOrmCommentRepository implements CommentRepository {
     model.authorId = comment.authorId;
     model.automatedBy = comment.automatedBy;
     model.mentionedUserIds = comment.mentionedUserIds;
+    model.internal = comment.internal;
     model.editedAt = comment.editedAt;
     return model;
   }

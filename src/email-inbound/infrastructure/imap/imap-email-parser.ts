@@ -1,3 +1,4 @@
+import { senderAuthenticated } from '../../domain/sender-authentication';
 import { extractThreadIds, ThreadIds } from '../../../email/domain/ticket-email-thread';
 import { SENT_BY_HELPDESK_HEADER } from '../../../email/domain/auto-submitted';
 import { htmlToText } from '../../domain/email-reply-html-rules';
@@ -30,6 +31,23 @@ export interface ParsedInboundEmail {
   automatic?: AutomaticEmailReason | null;
   /** It carries the helpdesk's own marker (see SENT_BY_HELPDESK_HEADER): an email it sent */
   sentByHelpdesk?: boolean;
+  /**
+   * An email attached whole to this one (forwarded "as attachment", an .eml): its sender, subject,
+   * date, text and files. The .eml stays in `attachments` too: only an agent's forward, once taken as
+   * one, puts the email's own files in its place.
+   */
+  attachedMessage?: AttachedMessage;
+  /** The receiving server vouches for the From (DMARC or the From's own DKIM passed): see senderAuthenticated. */
+  senderAuthenticated?: boolean;
+}
+
+export interface AttachedMessage {
+  fromAddress: string;
+  fromName?: string;
+  subject: string;
+  date?: Date;
+  body: string;
+  attachments: ParsedAttachment[];
 }
 
 export interface ParsedAttachment {
@@ -37,6 +55,8 @@ export interface ParsedAttachment {
   mimeType: string;
   size: number;
   content: Buffer;
+  /** Shown inside the text rather than attached (a signature's logo): not one of the email's files. */
+  inline?: boolean;
 }
 
 export class ImapEmailParser {
@@ -48,7 +68,7 @@ export class ImapEmailParser {
     ].map((a) => a.toLowerCase());
     const subject = envelope.subject || '(No subject)';
 
-    const { body, html, attachments, inReplyTo, references } = await this.parseRawMime(rawMime);
+    const { body, html, attachments, inReplyTo, references, attachedMessage } = await this.parseRawMime(rawMime);
     // The answered message is in In-Reply-To; References holds the rest of the thread
     const thread = extractThreadIds(envelope.inReplyTo, inReplyTo, references);
 
@@ -65,6 +85,8 @@ export class ImapEmailParser {
       date: envelope.date ?? undefined,
       automatic: automaticEmailReason(headers, fromAddress),
       sentByHelpdesk: headers.has(SENT_BY_HELPDESK_HEADER.toLowerCase()),
+      senderAuthenticated: senderAuthenticated(headers, fromAddress),
+      ...(attachedMessage && { attachedMessage }),
     };
   }
 
@@ -74,6 +96,7 @@ export class ImapEmailParser {
     attachments: ParsedAttachment[];
     inReplyTo?: string;
     references?: string | string[];
+    attachedMessage?: AttachedMessage;
   }> {
     try {
       const { simpleParser } = require('mailparser');
@@ -81,14 +104,36 @@ export class ImapEmailParser {
 
       const html = typeof parsed.html === 'string' && parsed.html.trim() ? parsed.html : undefined;
       const body = this.cleanBody(parsed.text || (html ? htmlToText(html) : raw));
-      const attachments: ParsedAttachment[] = (parsed.attachments ?? []).map((att: any) => ({
+      const toAttachment = (att: any): ParsedAttachment => ({
         filename: att.filename || 'attachment',
         mimeType: att.contentType || 'application/octet-stream',
         size: att.size || att.content?.length || 0,
         content: att.content,
-      }));
+        ...((att.related || att.contentDisposition === 'inline') && { inline: true }),
+      });
+      // The first email attached whole is also read as a message; every attachment stays a file
+      let attachedMessage: AttachedMessage | undefined;
+      const attachments: ParsedAttachment[] = [];
+      for (const att of parsed.attachments ?? []) {
+        attachments.push(toAttachment(att));
+        if (!attachedMessage && att.contentType === 'message/rfc822' && att.content) {
+          const inner = await simpleParser(att.content).catch(() => null);
+          const from = inner?.from?.value?.[0];
+          if (inner && from?.address) {
+            const innerHtml = typeof inner.html === 'string' && inner.html.trim() ? inner.html : undefined;
+            attachedMessage = {
+              fromAddress: String(from.address).toLowerCase(),
+              ...(from.name && { fromName: String(from.name) }),
+              subject: inner.subject || '',
+              ...(inner.date && { date: inner.date }),
+              body: this.cleanBody(inner.text || (innerHtml ? htmlToText(innerHtml) : '')),
+              attachments: (inner.attachments ?? []).map(toAttachment),
+            };
+          }
+        }
+      }
 
-      return { body, html, attachments, inReplyTo: parsed.inReplyTo, references: parsed.references };
+      return { body, html, attachments, inReplyTo: parsed.inReplyTo, references: parsed.references, attachedMessage };
     } catch {
       return { body: this.cleanBody(raw), attachments: [] };
     }

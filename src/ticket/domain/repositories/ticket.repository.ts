@@ -3,6 +3,7 @@ import { Ticket } from '../entities/ticket';
 import { TicketPriority } from '../enums/ticket-priority.enum';
 import { TicketStatus } from '../enums/ticket-status.enum';
 import { CustomerNotices } from '../customer-notices';
+import { TeamNotices } from '../team-notices';
 
 export interface TicketFilters {
   search?: string;
@@ -60,6 +61,11 @@ export interface TicketRepository {
    * many tickets it changed. Closed tickets are never touched.
    */
   setCustomerNoticesOfOpenByMailbox(workspaceId: string, mailboxId: string, notices: CustomerNotices): Promise<number>;
+  /**
+   * Writes only the ticket's team notices, so a change made at the same time by someone else (an
+   * assignment, a status) is never overwritten with an older copy of the ticket.
+   */
+  setTeamNotices(ticketId: string, notices: TeamNotices): Promise<void>;
   /** How many open tickets (same meaning as above) each mailbox of the workspace has; mailboxes with none are left out. */
   countOpenByMailbox(workspaceId: string): Promise<Map<string, number>>;
 }

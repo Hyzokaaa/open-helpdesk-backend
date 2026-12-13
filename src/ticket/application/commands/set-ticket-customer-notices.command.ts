@@ -18,6 +18,7 @@ interface Props {
   userId: string;
   isSystemAdmin: boolean;
   muted: unknown;
+  mutedChannels?: unknown;
 }
 
 export interface SetTicketCustomerNoticesResponse {
@@ -53,6 +54,7 @@ export class SetTicketCustomerNoticesCommand implements Command<Props, SetTicket
       ticketId: props.ticketId,
       workspaceId: props.workspaceId,
       muted: props.muted,
+      mutedChannels: props.mutedChannels,
       by: { userId: props.userId, name: await this.displayName(props.userId) },
     });
 

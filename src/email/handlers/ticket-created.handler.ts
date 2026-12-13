@@ -33,6 +33,8 @@ import { TypeOrmTicketRepository } from '../../ticket/infrastructure/typeorm/rep
 import { TypeOrmTicketParticipantRepository } from '../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-participant.repository';
 import { TypeOrmAuditLogRepository } from '../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { ResolveTicketStakeholders } from '../../notification/domain/services/notification-resolve-ticket-stakeholders';
+import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
+import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
 import { DispatchNotifications } from '../../notification/domain/services/notification-dispatch';
 import { NestEventPublisher } from '../../shared/infrastructure/nest-event-publisher';
 import { NotificationType } from '../../notification/domain/enums/notification-type.enum';
@@ -83,8 +85,8 @@ export class TicketCreatedHandler {
   async handle(event: TicketCreatedEvent): Promise<void> {
     // A suspended workspace sends nothing: no email and no notice, to the team or the customer
     if (!(await workspaceIsLive(this.workspaceRepository, event.workspaceId))) return;
-    // Resolved by a rule that does not tell the team: its people hear nothing; the sender, as ever
-    if (!event.quietForTeam) await this.notifyStakeholders(event);
+    // What the ticket keeps from its team (an email rule's silence) is left out where each one is told
+    await this.notifyStakeholders(event);
     await this.sendReporterConfirmation(event);
   }
 
@@ -108,10 +110,15 @@ export class TicketCreatedHandler {
     const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...ticketStakeholders, ...extraAdmins], actorId: event.reporterId, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
-    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
+    const dispatch = new DispatchNotifications(
+      this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events,
+      new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository),
+      new TicketNoticeSilence(this.ticketRepository, this.memberRepository),
+    );
     const { emailRecipients } = await dispatch.execute({
       users,
       type: NotificationType.TICKET_CREATED,
+      teamNotice: TicketTeamNotice.CREATED,
       title: `${event.reporterName}: ${event.ticketName}`,
       ticketId: event.ticketId,
       workspaceSlug: event.workspaceSlug,

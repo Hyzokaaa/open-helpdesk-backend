@@ -11,6 +11,8 @@ interface CreateCommentProps {
   authorId: string | null;
   automatedBy?: CommentAutomation;
   mentionedUserIds?: string[];
+  /** An internal note, for the team only. */
+  internal?: boolean;
 }
 
 export class CreateComment {
@@ -29,6 +31,7 @@ export class CreateComment {
       authorId: props.authorId,
       automatedBy: props.automatedBy ?? null,
       mentionedUserIds: props.mentionedUserIds,
+      internal: props.internal ?? false,
     });
 
     await this.repository.create(comment);

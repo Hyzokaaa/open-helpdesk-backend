@@ -1,3 +1,7 @@
+import { SystemUpdateEventsController } from './infrastructure/nest/controllers/system-update-events.controller';
+import { SystemUpdateStateModel } from './infrastructure/typeorm/models/system-update-state.model';
+import { TypeOrmSystemUpdateStateRepository } from './infrastructure/typeorm/repositories/typeorm-system-update-state.repository';
+import { RunningVersionNotifier } from './infrastructure/nest/services/running-version.notifier';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SharedModule } from '../shared/shared.module';
@@ -36,9 +40,9 @@ import { NodeMailDnsLookup } from '../email/infrastructure/dns/node-mail-dns-loo
 import { AIModule } from '../ai/ai.module';
 
 @Module({
-  imports: [SharedModule, AuditLogModule, UserModule, NotificationModule, NoticeModule, WorkspaceModule, AIModule, TypeOrmModule.forFeature([SystemEmailSettingsModel, SystemBrandingModel, SystemNotificationSettingsModel, SystemAnalyticsSettingsModel, SystemInterfaceSettingsModel, SystemEmailDeliverySettingsModel, SystemSafetySettingsModel])],
-  controllers: [CoreConfigController, SystemEmailSettingsController, SystemBrandingController, SystemNotificationSettingsController, SystemVersionController, SystemAnalyticsController, BrandIconController, SystemLanguageController, SystemInterfaceController, SystemEmailDeliveryController, SystemSafetyController],
-  providers: [NodeMailDnsLookup, TypeOrmSystemEmailSettingsRepository, TypeOrmSystemBrandingRepository, TypeOrmSystemNotificationSettingsRepository, TypeOrmSystemAnalyticsSettingsRepository, TypeOrmSystemInterfaceSettingsRepository, TypeOrmSystemEmailDeliverySettingsRepository, TypeOrmSystemSafetySettingsRepository, VersionCheckScheduler],
+  imports: [SharedModule, AuditLogModule, UserModule, NotificationModule, NoticeModule, WorkspaceModule, AIModule, TypeOrmModule.forFeature([SystemEmailSettingsModel, SystemBrandingModel, SystemNotificationSettingsModel, SystemAnalyticsSettingsModel, SystemInterfaceSettingsModel, SystemEmailDeliverySettingsModel, SystemSafetySettingsModel, SystemUpdateStateModel])],
+  controllers: [CoreConfigController, SystemEmailSettingsController, SystemBrandingController, SystemNotificationSettingsController, SystemVersionController, SystemAnalyticsController, BrandIconController, SystemLanguageController, SystemInterfaceController, SystemEmailDeliveryController, SystemSafetyController, SystemUpdateEventsController],
+  providers: [NodeMailDnsLookup, TypeOrmSystemEmailSettingsRepository, TypeOrmSystemBrandingRepository, TypeOrmSystemNotificationSettingsRepository, TypeOrmSystemAnalyticsSettingsRepository, TypeOrmSystemInterfaceSettingsRepository, TypeOrmSystemEmailDeliverySettingsRepository, TypeOrmSystemSafetySettingsRepository, VersionCheckScheduler, TypeOrmSystemUpdateStateRepository, RunningVersionNotifier],
   exports: [AIModule, TypeOrmSystemSafetySettingsRepository, TypeOrmSystemInterfaceSettingsRepository, TypeOrmSystemEmailDeliverySettingsRepository, TypeOrmSystemEmailSettingsRepository, TypeOrmSystemBrandingRepository, TypeOrmSystemNotificationSettingsRepository, TypeOrmSystemAnalyticsSettingsRepository],
 })
 export class CoreConfigModule {}

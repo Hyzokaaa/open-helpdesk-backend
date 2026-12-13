@@ -43,7 +43,8 @@ export class GetDeletedTicketQuery implements Query<{ ticketId: string }, Delete
     const ticket = item && (await this.tickets.findByIdIncludingDeleted(props.ticketId));
     if (!item || !ticket) throw new EntityNotFoundError('Deleted ticket not found');
 
-    const comments = (await this.comments.findByTicketId(ticket.getId(), 1, MAX_COMMENTS)).items;
+    // For installation administrators: the internal notes too, marked as such
+    const comments = (await this.comments.findByTicketId(ticket.getId(), 1, MAX_COMMENTS, { includeInternal: true })).items;
     const attachments = (await this.attachments.findByTicketId(ticket.getId())).filter((a) => !a.stagedAt);
     const deletedBy = (await this.deletedItems.deletedBy(DeletedItemKind.TICKET, [ticket.getId()])).get(ticket.getId());
     const users = await this.summarizeUsers.execute([ticket.reporterId, ticket.assigneeId, deletedBy, ...comments.map((c) => c.authorId)]);
@@ -65,7 +66,7 @@ export class GetDeletedTicketQuery implements Query<{ ticketId: string }, Delete
       comments: comments
         .slice()
         .sort((a, b) => (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0))
-        .map((c) => ({ id: c.getId(), content: c.content, author: user(c.authorId), createdAt: c.createdAt?.toISOString() ?? null })),
+        .map((c) => ({ id: c.getId(), content: c.content, author: user(c.authorId), internal: c.internal, createdAt: c.createdAt?.toISOString() ?? null })),
       attachments: attachments.map((a) => ({ id: a.getId(), originalName: a.originalName, mimeType: a.mimeType, size: a.size, commentId: a.commentId })),
     };
   }

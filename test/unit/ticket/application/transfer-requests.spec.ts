@@ -143,6 +143,24 @@ describe('Transfer requests', () => {
       expect(result).toEqual({ id: 'ticket-a', assigneeId: 'agent2-a', status: 'accepted' });
     });
 
+    it('an accepted transfer is told as an assignment, so rooms, webhooks and screens hear of it', async () => {
+      requests.seed(makeRequest());
+      await accept().execute({ ticketId: 'ticket-a', requestId: 'req-a', ...ws(WS_A), userId: 'agent2-a', isSystemAdmin: false });
+      expect(events.events.map((e) => e.event)).toEqual(['transfer-request.resolved', 'ticket.assigned']);
+      expect(events.events[1].data).toEqual({
+        ticketId: 'ticket-a', ticketName: expect.any(String), newAssigneeId: 'agent2-a', previousAssigneeId: 'agent-a', assignedById: 'agent2-a',
+        ...ws(WS_A), fromTransfer: true,
+      });
+    });
+
+    it('a queued ticket taken by a transfer carries its status change with the assignment', async () => {
+      await w.tickets.create(makeTicket({ id: 'ticket-q', assigneeId: 'agent-a', status: TicketStatus.OPEN }));
+      requests.seed(makeRequest({ id: 'req-q', ticketId: 'ticket-q' }));
+      await accept().execute({ ticketId: 'ticket-q', requestId: 'req-q', ...ws(WS_A), userId: 'agent2-a', isSystemAdmin: false });
+      const assigned = events.events.find((e) => e.event === 'ticket.assigned')!.data as { statusChange?: { oldStatus: string; newStatus: string } };
+      expect(assigned.statusChange).toMatchObject({ oldStatus: TicketStatus.OPEN, newStatus: TicketStatus.PENDING });
+    });
+
     it('another agent cannot cancel someone else\'s request; the requester and an admin can', async () => {
       requests.seed(makeRequest());
       await expect(cancel().execute({ ticketId: 'ticket-a', requestId: 'req-a', ...ws(WS_A), userId: 'agent-b', isSystemAdmin: false }))

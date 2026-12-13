@@ -9,6 +9,11 @@ export class CreateOrganizationRequest {
   @IsOptional()
   description?: string;
 
+  /** Internal notes, never shown to contacts. */
+  @IsString()
+  @IsOptional()
+  notes?: string;
+
   @IsArray()
   @IsString({ each: true })
   @IsOptional()

@@ -1,3 +1,6 @@
+import { TypeOrmWorkspaceMemberRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
+import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
+import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
 import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -39,6 +42,7 @@ export class TransferRequestHandler {
     private readonly auditLogRepository: TypeOrmAuditLogRepository,
     private readonly frontendResolver: WorkspaceFrontendResolver,
     private readonly events: NestEventPublisher,
+    private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     /** Absent in tests that build the handler by hand */
     private readonly workspaceRepository?: TypeOrmWorkspaceRepository,
   ) {}
@@ -55,10 +59,11 @@ export class TransferRequestHandler {
     const users = await this.userRepository.findByIds([event.targetUserId]);
     if (users.length === 0) return;
 
-    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events);
+    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, null, new TicketNoticeSilence(this.ticketRepository, this.memberRepository));
     const { emailRecipients } = await dispatch.execute({
       users,
       type: NotificationType.TRANSFER_REQUEST,
+      teamNotice: TicketTeamNotice.TRANSFER,
       title: `${event.requesterName}: ${event.ticketName}`,
       ticketId: event.ticketId,
       workspaceSlug: event.workspaceSlug,
@@ -109,10 +114,11 @@ export class TransferRequestHandler {
     const users = await this.userRepository.findByIds([notifyUserId]);
     if (users.length === 0) return;
 
-    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events);
+    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, null, new TicketNoticeSilence(this.ticketRepository, this.memberRepository));
     const { emailRecipients } = await dispatch.execute({
       users,
       type: NotificationType.TRANSFER_REQUEST,
+      teamNotice: TicketTeamNotice.TRANSFER,
       title: `${event.ticketName}: transfer ${event.resolution}`,
       ticketId: event.ticketId,
       workspaceSlug: event.workspaceSlug,

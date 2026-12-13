@@ -55,7 +55,8 @@ export class EnsureAttachmentAccess {
     const attachment = await this.attachmentRepository.findById(props.attachmentId);
     if (!attachment) throw new EntityNotFoundError('Attachment not found');
 
-    const ticketId = attachment.ticketId ?? await this.ticketIdOfComment(attachment.commentId);
+    const comment = attachment.commentId ? await this.commentRepository.findById(attachment.commentId) : null;
+    const ticketId = attachment.ticketId ?? comment?.ticketId ?? null;
     if (!ticketId) {
       if (attachment.uploadedById !== props.userId && !props.isSystemAdmin) {
         throw new EntityNotFoundError('Attachment not found');
@@ -67,12 +68,14 @@ export class EnsureAttachmentAccess {
     if (!ticket) throw new EntityNotFoundError('Attachment not found');
 
     try {
-      await this.ensureTicketAccess.execute({
+      const { isTeam } = await this.ensureTicketAccess.viewer({
         ticketId,
         userId: props.userId,
         workspaceId: ticket.workspaceId,
         isSystemAdmin: props.isSystemAdmin,
       });
+      // A file of an internal note is as hidden from the customer side as the note
+      if (comment?.internal && !isTeam) throw new EntityNotFoundError('Attachment not found');
     } catch (error) {
       if (error instanceof AccessDeniedError || error instanceof EntityNotFoundError) {
         throw new EntityNotFoundError('Attachment not found');
@@ -98,11 +101,5 @@ export class EnsureAttachmentAccess {
       throw new AccessDeniedError('You cannot delete this attachment');
     }
     return access;
-  }
-
-  private async ticketIdOfComment(commentId: string | null): Promise<string | null> {
-    if (!commentId) return null;
-    const comment = await this.commentRepository.findById(commentId);
-    return comment?.ticketId ?? null;
   }
 }

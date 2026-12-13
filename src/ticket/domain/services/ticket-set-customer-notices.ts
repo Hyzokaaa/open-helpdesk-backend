@@ -1,13 +1,15 @@
 import { EntityNotFoundError } from '../../../shared/domain/errors';
 import { Ticket } from '../entities/ticket';
 import { TicketRepository } from '../repositories/ticket.repository';
-import { CustomerNotices, parseMutedNotices } from '../customer-notices';
+import { CustomerNotices, parseCustomerChannels, parseMutedNotices } from '../customer-notices';
 
 interface Props {
   ticketId: string;
   workspaceId: string;
   /** `'all'` or the kinds to mute; anything else is refused. */
   muted: unknown;
+  /** The ways that are off for every kind (inApp, email). Left out, the muted kinds are emails only, as before the ways existed. */
+  mutedChannels?: unknown;
   /** The agent who changed it. */
   by: { userId: string; name: string };
   now?: Date;
@@ -29,12 +31,14 @@ export class SetTicketCustomerNotices {
 
   async execute(props: Props): Promise<SetTicketCustomerNoticesResult> {
     const muted = parseMutedNotices(props.muted);
+    const mutedChannels = props.mutedChannels === undefined || props.mutedChannels === null ? null : parseCustomerChannels(props.mutedChannels);
     const ticket = await this.repository.findById(props.ticketId);
     if (!ticket || ticket.workspaceId !== props.workspaceId) throw new EntityNotFoundError('Ticket not found');
 
     const before = ticket.customerNotices;
     const after: CustomerNotices = {
       muted,
+      ...(mutedChannels && { mutedChannels }),
       setBy: { by: 'agent', label: props.by.name, id: props.by.userId, at: (props.now ?? new Date()).toISOString() },
     };
     ticket.customerNotices = after;

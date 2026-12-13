@@ -124,7 +124,7 @@ export class WebhookTicketReopenedData extends WebhookWorkspaceFields {
   @ApiProperty({ example: 'Waiting on customer', description: 'Name of that status: the workspace\'s, or the English name of a built-in status nobody renamed.' })
   newStatusName!: string;
 
-  @ApiProperty({ example: ULID, description: 'User who reopened it: a team member, or the requester from the portal.' })
+  @ApiProperty({ example: ULID, description: 'User who reopened it: an agent, or the requester from the portal.' })
   reopenedById!: string;
 
   @ApiProperty({ description: 'Whether the requester reopened it from the portal.' })
@@ -195,6 +195,7 @@ export class WebhookCommentCreatedData extends WebhookWorkspaceFields {
 
   @ApiPropertyOptional({ example: true, description: 'Present and `true` when the comment is an email a machine wrote (an out-of-office reply, a bounce): only the team is told of it, and the customer side gets no email about it. Absent otherwise.' })
   automatic?: boolean;
+
 }
 
 /** Mirrors TicketFieldChange. */
@@ -350,7 +351,7 @@ const WEBHOOK_EVENT_DOCS: Record<WebhookEvent, WebhookEventDoc> = {
   },
   [WebhookEvent.TICKET_REOPENED]: {
     summary: 'Ticket reopened',
-    description: 'A resolved or discarded ticket was taken back to work: by the team, with a reason, or by the requester from the portal. `ticket.statusChanged` is sent as well.',
+    description: 'A resolved or discarded ticket was taken back to work: by an agent, with a reason, or by the requester from the portal. `ticket.statusChanged` is sent as well.',
     payload: WebhookTicketReopenedPayload,
   },
   [WebhookEvent.TICKET_ASSIGNED]: {
@@ -365,7 +366,7 @@ const WEBHOOK_EVENT_DOCS: Record<WebhookEvent, WebhookEventDoc> = {
   },
   [WebhookEvent.COMMENT_CREATED]: {
     summary: 'Comment created',
-    description: 'A comment was added to a ticket: in the web app, through the public API, from the public portal or as an email reply.',
+    description: 'A comment was added to a ticket: in the web app, through the public API, from the public portal or as an email reply. Internal notes (comments only agents read) are never sent.',
     payload: WebhookCommentCreatedPayload,
   },
 };

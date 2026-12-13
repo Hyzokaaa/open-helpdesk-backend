@@ -1,4 +1,4 @@
-import { importedMailboxNotices, importedTicketNotices } from '../../../../src/workspace/domain/workspace-import-customer-notices';
+import { importedMailboxNotices, importedTeamNotices, importedTicketNotices } from '../../../../src/workspace/domain/workspace-import-customer-notices';
 import { TicketCustomerNotice as Notice } from '../../../../src/ticket/domain/enums/ticket-customer-notice.enum';
 
 const NOW = new Date('2026-11-28T10:15:00.000Z');
@@ -53,5 +53,21 @@ describe('importedTicketNotices: a ticket of an export file', () => {
 
   it('prefers customerNotices over emailsDisabled', () => {
     expect(importedTicketNotices({ customerNotices: { muted: [] }, emailsDisabled: true }, NOW)).toEqual({ muted: [] });
+  });
+});
+
+describe('importedTeamNotices: what the team of a ticket does not hear, from an export file', () => {
+  it('keeps the events, the ways, and who set it by kind, name and time, never by their source id', () => {
+    expect(importedTeamNotices({
+      teamNotices: {
+        muted: ['created', 'paged'], mutedChannels: ['email', 'sms'],
+        setBy: { by: 'rule', label: 'Backups', id: 'r-src', at: '2026-01-01T00:00:00.000Z' },
+      },
+    })).toEqual({ muted: ['created'], mutedChannels: ['email'], setBy: { by: 'rule', label: 'Backups', at: '2026-01-01T00:00:00.000Z' } });
+  });
+
+  it('turns nothing off for a file made before 1.44, or a broken value', () => {
+    expect(importedTeamNotices({})).toEqual({ muted: [], mutedChannels: [] });
+    expect(importedTeamNotices({ teamNotices: { muted: 'loud', mutedChannels: 'none' } })).toEqual({ muted: [], mutedChannels: [] });
   });
 });

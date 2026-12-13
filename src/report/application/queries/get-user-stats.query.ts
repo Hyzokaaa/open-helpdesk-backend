@@ -175,7 +175,7 @@ export class GetUserStatsQuery {
        INNER JOIN LATERAL (
          SELECT MIN(c."createdAt") as first_response
          FROM comments c
-         WHERE c."ticketId" = t.id AND c."authorId" = $2
+         WHERE c."ticketId" = t.id AND c."authorId" = $2 AND NOT c.internal
        ) fr ON fr.first_response IS NOT NULL
        WHERE t."workspaceId" = $1${frDate.sql} AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId, ...frDate.params],

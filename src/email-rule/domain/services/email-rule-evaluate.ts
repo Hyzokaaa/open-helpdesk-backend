@@ -1,9 +1,13 @@
 import { TicketPriority } from '../../../ticket/domain/enums/ticket-priority.enum';
 import { EmailRuleRepository } from '../repositories/email-rule.repository';
-import { EmailRule } from '../entities/email-rule';
+import { EmailRule, RuleAction } from '../entities/email-rule';
 import { EmailRuleActionType } from '../enums/email-rule-action-type.enum';
 import { EmailRuleContext, conditionsMatch } from '../email-rule-conditions';
-import { idList, parseNotifyTargets } from '../email-rule-actions';
+import { idList, notificationSettingsOf, parseNotifyTargets } from '../email-rule-actions';
+import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
+import { TeamNoticeChannel, TicketTeamNotice } from '../../../ticket/domain/enums/ticket-team-notice.enum';
+import { CustomerNoticeChannel, parseCustomerChannels, parseMutedNotices } from '../../../ticket/domain/customer-notices';
+import { joinTeamNotices, mutesSomething } from '../../../ticket/domain/team-notices';
 
 export type { EmailRuleContext } from '../email-rule-conditions';
 
@@ -11,6 +15,29 @@ export type { EmailRuleContext } from '../email-rule-conditions';
 export interface AppliedEmailRule {
   id: string;
   name: string;
+}
+
+/** A rule that matched, with what it did, for the ticket's activity. */
+export interface MatchedEmailRule extends AppliedEmailRule {
+  /** Its action types (EmailRuleActionType), in its own order. */
+  actions?: string[];
+  /** The workspace status it set, if it set one. */
+  statusId?: string;
+  /** It said "Stop here", so the rules below it did not run. */
+  stopped?: boolean;
+}
+
+/** What the rules turned off for the team: the events and the ways, named after the first rule that turned something off. */
+export interface TeamSilence extends AppliedEmailRule {
+  muted: TicketTeamNotice[] | 'all';
+  mutedChannels: TeamNoticeChannel[];
+}
+
+/** What the rules turned off for the customer side: the events and the ways, and the first rule that turned something off. */
+export interface CustomerSilence {
+  muted: TicketCustomerNotice[] | 'all';
+  mutedChannels: CustomerNoticeChannel[];
+  rule: AppliedEmailRule;
 }
 
 export interface EmailRuleResult {
@@ -37,12 +64,18 @@ export interface EmailRuleResult {
   notify?: { userIds: string[]; departmentIds: string[]; rules: AppliedEmailRule[] };
   /** The first rule that said no email goes out about this ticket. */
   doNotEmail?: AppliedEmailRule;
+  /** What the notifications actions turned off for the customer side, all of them together. */
+  customerMuted?: CustomerSilence;
+  /** What the notifications actions turned off for the team, all of them together. */
+  teamSilenced?: TeamSilence;
   /** The first rule that said the sender gets no emails at all (their contact is flagged). */
   doNotEmailSender?: AppliedEmailRule;
   /** Automatic messages to add to the new ticket, in the order the rules ran. */
   comments?: { text: string; rule: AppliedEmailRule }[];
   /** Every rule that matched, in the order they ran. */
-  appliedRules: AppliedEmailRule[];
+  appliedRules: MatchedEmailRule[];
+  /** How many rules were checked against the email (matched or not). */
+  checked?: number;
   /** The rule that rejected the email. */
   rejectedBy?: AppliedEmailRule;
 }
@@ -62,16 +95,26 @@ export class EvaluateEmailRules {
       .filter((r) => r.mailboxIds.length === 0 || r.mailboxIds.includes(mailboxId))
       .sort((a, b) => a.position - b.position);
 
-    const result: EmailRuleResult = { action: 'proceed', appliedRules: [] };
+    const result: EmailRuleResult = { action: 'proceed', appliedRules: [], checked: 0 };
     for (const rule of applicable) {
+      result.checked = (result.checked ?? 0) + 1;
       if (!conditionsMatch(rule.conditions, context)) continue;
       const applied = { id: rule.getId(), name: rule.name };
-      result.appliedRules.push(applied);
+      const setStatus = rule.actions.find((a) => a.type === EmailRuleActionType.SET_STATUS);
+      const matched: MatchedEmailRule = {
+        ...applied,
+        actions: rule.actions.map((a) => a.type),
+        ...(setStatus?.value ? { statusId: setStatus.value } : {}),
+      };
+      result.appliedRules.push(matched);
       if (this.apply(rule, result)) {
         result.rejectedBy = applied;
         return result;
       }
-      if (rule.stopProcessing) break;
+      if (rule.stopProcessing) {
+        matched.stopped = true;
+        break;
+      }
     }
     return result;
   }
@@ -134,6 +177,9 @@ export class EvaluateEmailRules {
           result.doNotEmail ??= applied;
           if (action.value === 'sender') result.doNotEmailSender ??= applied;
           break;
+        case EmailRuleActionType.NOTIFICATIONS:
+          addNotifications(result, action, applied);
+          break;
         case EmailRuleActionType.ADD_COMMENT:
           if (action.value) (result.comments ??= []).push({ text: action.value, rule: applied });
           break;
@@ -141,4 +187,28 @@ export class EvaluateEmailRules {
     }
     return false;
   }
+}
+
+/**
+ * A notifications action, added to what the rules before it turned off. They add up: one rule
+ * never gives back what another took away.
+ */
+function addNotifications(result: EmailRuleResult, action: RuleAction, applied: AppliedEmailRule): void {
+  const settings = notificationSettingsOf(action);
+  const customerOff = settings.customerMuted === 'all' || settings.customerMuted.length > 0 || settings.customerChannels.length > 0;
+  if (customerOff) {
+    const before = result.customerMuted;
+    const all = settings.customerMuted === 'all' || before?.muted === 'all';
+    result.customerMuted = {
+      muted: all ? 'all' : parseMutedNotices([...(before?.muted ?? []), ...settings.customerMuted]),
+      mutedChannels: all ? [] : parseCustomerChannels([...(before?.mutedChannels ?? []), ...settings.customerChannels]),
+      rule: before?.rule ?? applied,
+    };
+    // No email at all about this ticket: every event off, or the email way
+    if (result.customerMuted.muted === 'all' || result.customerMuted.mutedChannels.includes(CustomerNoticeChannel.EMAIL)) result.doNotEmail ??= applied;
+  }
+  const team = { muted: settings.teamMuted, mutedChannels: settings.teamChannels };
+  if (!mutesSomething(team)) return;
+  const before = result.teamSilenced;
+  result.teamSilenced = before ? { ...before, ...joinTeamNotices(before, team) } : { ...applied, ...team };
 }

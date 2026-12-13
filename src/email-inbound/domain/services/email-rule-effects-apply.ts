@@ -12,7 +12,8 @@ import { Ticket } from '../../../ticket/domain/entities/ticket';
 import { WorkspaceTicketStatus } from '../../../ticket-status/domain/entities/workspace-ticket-status';
 import { NoticeSender } from '../../../notification/domain/services/notice-send';
 import { EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE } from '../../../notification/domain/core-notice-kinds';
-import { EmailRuleResult, AppliedEmailRule } from '../../../email-rule/domain/services/email-rule-evaluate';
+import { EmailRuleResult, AppliedEmailRule, CustomerSilence, TeamSilence } from '../../../email-rule/domain/services/email-rule-evaluate';
+import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
 import { ruleCustomFieldValue } from '../../../email-rule/domain/email-rule-custom-field-value';
 
 const TEAM_ROLES = new Set<string>([WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT]);
@@ -24,6 +25,8 @@ export interface TicketFromRules {
   customFields: Record<string, unknown>;
   /** The rule that said no email about it goes to the customer side, if one did. */
   doNotEmail: AppliedEmailRule | null;
+  /** What the rules' notifications turned off for the customer side (events and ways), and the first rule that did. */
+  customerMuted: CustomerSilence | null;
 }
 
 /** What the rules did beyond the ticket's own fields, for its activity. */
@@ -33,6 +36,10 @@ export interface RuleEffects {
   /** The rule that stopped emails on this ticket, and whether it flagged the sender for all their tickets. */
   emailsStopped?: AppliedEmailRule & { scope: 'ticket' | 'sender' };
   unassignedWork?: { statusId: string; statusName: string };
+  /** Some of the customer side's emails held back (the confirmation, say), by the first rule that did. */
+  customerMuted?: AppliedEmailRule & { muted: TicketCustomerNotice[] };
+  /** What the rules' notifications turned off for the team (events and ways), named after the first rule. */
+  teamSilenced?: TeamSilence;
 }
 
 /**
@@ -77,6 +84,10 @@ export class ApplyEmailRuleEffects {
     }
 
     if (result.doNotEmail) effects.emailsStopped = { ...result.doNotEmail, scope: 'ticket' };
+    if (!result.doNotEmail && result.customerMuted && result.customerMuted.muted !== 'all' && result.customerMuted.muted.length > 0) {
+      effects.customerMuted = { ...result.customerMuted.rule, muted: result.customerMuted.muted };
+    }
+    if (result.teamSilenced) effects.teamSilenced = result.teamSilenced;
     // "Sender" flags the contact too; only a contact: someone of the team writing in keeps their own notices
     if (result.doNotEmailSender) {
       const member = workspaceMembers.find((m) => m.userId === sender.getId());
@@ -90,7 +101,7 @@ export class ApplyEmailRuleEffects {
       }
     }
 
-    return { ticket: { assigneeId, projectId, customFields, doNotEmail: result.doNotEmail ?? null }, effects };
+    return { ticket: { assigneeId, projectId, customFields, doNotEmail: result.doNotEmail ?? null, customerMuted: result.customerMuted ?? null }, effects };
   }
 
   /** Followers, the people to tell and the admins' warning. Call once the ticket exists, before it is announced. */
@@ -100,6 +111,8 @@ export class ApplyEmailRuleEffects {
     workspace: { id: string; slug: string },
     effects: RuleEffects,
     unassignedWork?: WorkspaceTicketStatus,
+    /** The team's notice of the new ticket is off, or off on some way (born resolved quietly, or a rule's notifications): the assignee and followers may not hear of it. */
+    teamSilenced = false,
   ): Promise<RuleEffects> {
     const path = `/dashboard/workspaces/${workspace.slug}/tickets/${ticket.getId()}`;
     const reference = { id: ticket.getId(), name: ticket.name };
@@ -114,13 +127,15 @@ export class ApplyEmailRuleEffects {
     }
     if (followers.length > 0) effects.participants = followers;
 
-    // Notify: the team only; followers and the assignee already hear of the new ticket
+    // Notify: the team only; the assignee and followers are skipped while they hear of the new ticket
+    // anyway, but not when its notices are silenced: everyone the rule names gets exactly one notice
     if (result.notify) {
       const ids = new Set(result.notify.userIds);
       for (const departmentId of result.notify.departmentIds) {
         for (const member of await this.departmentMembers.findByDepartmentId(departmentId)) ids.add(member.userId);
       }
-      const told = [...ids].filter((id) => TEAM_ROLES.has(roleOf.get(id) ?? '') && id !== ticket.reporterId && id !== ticket.assigneeId && !followers.includes(id));
+      const hearsAnyway = (id: string) => !teamSilenced && (id === ticket.assigneeId || followers.includes(id));
+      const told = [...ids].filter((id) => TEAM_ROLES.has(roleOf.get(id) ?? '') && id !== ticket.reporterId && !hearsAnyway(id));
       if (told.length > 0) {
         await this.notices.send({
           kind: EMAIL_RULE_NOTICE.key,

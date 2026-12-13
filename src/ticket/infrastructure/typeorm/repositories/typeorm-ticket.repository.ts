@@ -19,6 +19,7 @@ import { TicketModel } from '../models/ticket.model';
 import { inListCondition } from './in-list-condition';
 import { TicketReopen } from '../../../domain/ticket-reopen';
 import { CustomerNotices, cleanCustomerNotices } from '../../../domain/customer-notices';
+import { TeamNotices, cleanTeamNotices } from '../../../domain/team-notices';
 import { TagModel } from '../../../../tag/infrastructure/typeorm/models/tag.model';
 
 /** `followsMailbox` in SQL, for a jsonb `customerNotices` column. */
@@ -243,6 +244,17 @@ export class TypeOrmTicketRepository implements TicketRepository {
     });
   }
 
+  async setTeamNotices(ticketId: string, notices: TeamNotices): Promise<void> {
+    await this.repository
+      .createQueryBuilder()
+      .update(TicketModel)
+      // A settings change is not activity on the ticket: lists sorted by last update keep their order
+      .set({ teamNotices: () => 'CAST(:notices AS jsonb)', updatedAt: () => '"updatedAt"' })
+      .setParameter('notices', JSON.stringify(notices))
+      .where('id = :ticketId', { ticketId })
+      .execute();
+  }
+
   async setCustomerNoticesOfOpenByMailbox(workspaceId: string, mailboxId: string, notices: CustomerNotices): Promise<number> {
     const result = await this.repository
       .createQueryBuilder()
@@ -311,13 +323,13 @@ export class TypeOrmTicketRepository implements TicketRepository {
       tagIds: model.tags ? model.tags.map((t) => t.id) : [],
       customFields: model.customFields ?? {},
       customerNotices: cleanCustomerNotices(model.customerNotices),
+      teamNotices: cleanTeamNotices(model.teamNotices),
       discardReason: model.discardReason as TicketDiscardReason | null,
       firstResponseBreached: model.firstResponseBreached ?? false,
       resolutionBreached: model.resolutionBreached ?? false,
       slaPausedAt: model.slaPausedAt ?? null,
       slaPausedSeconds: model.slaPausedSeconds ?? 0,
       excludedFromMetrics: model.excludedFromMetrics ?? false,
-      aiCache: model.aiCache ?? {},
       departmentId: model.departmentId ?? null,
       organizationId: model.organizationId ?? null,
       projectId: model.projectId ?? null,
@@ -353,13 +365,13 @@ export class TypeOrmTicketRepository implements TicketRepository {
     model.reference = ticket.reference;
     model.customFields = ticket.customFields;
     model.customerNotices = ticket.customerNotices as unknown as Record<string, unknown>;
+    model.teamNotices = ticket.teamNotices as unknown as Record<string, unknown>;
     model.discardReason = ticket.discardReason;
     model.firstResponseBreached = ticket.firstResponseBreached;
     model.resolutionBreached = ticket.resolutionBreached;
     model.slaPausedAt = ticket.slaPausedAt;
     model.slaPausedSeconds = ticket.slaPausedSeconds;
     model.excludedFromMetrics = ticket.excludedFromMetrics;
-    model.aiCache = ticket.aiCache;
     model.departmentId = ticket.departmentId;
     model.organizationId = ticket.organizationId;
     model.projectId = ticket.projectId;

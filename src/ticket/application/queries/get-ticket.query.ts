@@ -10,6 +10,7 @@ import { AuditActivityRepository } from '../../../audit-log/domain/repositories/
 import { CommentRepository } from '../../../comment/domain/repositories/comment.repository';
 import { TicketReopen } from '../../domain/ticket-reopen';
 import { CustomerNotices, customerNoticesForViewer } from '../../domain/customer-notices';
+import { TeamNotices } from '../../domain/team-notices';
 import { DescribeWorkspacePeople } from '../../../workspace/domain/services/workspace-people-describe';
 import { WorkspacePersonView } from '../../../workspace/domain/workspace-people';
 
@@ -57,7 +58,6 @@ export interface TicketDetailResponse {
   /** How long it was stopped before, in seconds: the deadlines move this much later. */
   slaPausedSeconds: number;
   accessLevel: TicketAccessLevel;
-  aiCache: Record<string, { source: string; result: string }>;
   descriptionEditedAt: Date | null;
   /** When a person last did anything to the ticket: a change, a comment, a file, an edit... */
   lastActivityAt?: Date | null;
@@ -86,6 +86,8 @@ export interface TicketDetailResponse {
   reporterEmailsDisabled?: boolean;
   /** Which emails the customer side of this ticket does not get; who decided it (setBy) only for the team. */
   customerNotices: CustomerNotices;
+  /** What the team does not hear of it, and who decided it; only for the team, never for the customer side. */
+  teamNotices?: TeamNotices;
   /** The closed ticket this one follows up, by its reference, when it is in the same workspace. */
   followUpOf: { id: string; reference: string; name: string } | null;
 }
@@ -185,7 +187,7 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       slaPausedAt: ticket.slaPausedAt,
       slaPausedSeconds: ticket.slaPausedSeconds,
       accessLevel,
-      aiCache: ticket.aiCache ?? {},
+      // Deprecated: the shared AI results of the description as it is now, in the shape this field had; agents only
       descriptionEditedAt: ticket.descriptionEditedAt,
       firstResolvedAt: ticket.firstResolvedAt,
       reopenCount: ticket.reopenCount,
@@ -195,6 +197,7 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       ...(reporterEmailsDisabled !== undefined && { reporterEmailsDisabled }),
       // A rule's name or an agent's is the team's business, not the customer's
       customerNotices: customerNoticesForViewer(ticket.customerNotices, isTeam),
+      ...(isTeam && { teamNotices: ticket.teamNotices }),
       ...(lastActivityAt !== undefined && { lastActivityAt }),
       ...(descriptionQuote && { descriptionQuotedLines: descriptionQuote.lineCount }),
       ...(cards && { people: cards }),

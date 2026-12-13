@@ -1,3 +1,4 @@
+import { TeamNoticeChannel, TicketTeamNotice } from '../../../src/ticket/domain/enums/ticket-team-notice.enum';
 import { MatrixBot } from '../../../src/matrix/domain/entities/matrix-bot';
 import { MatrixRoom } from '../../../src/matrix/domain/entities/matrix-room';
 import { MatrixNoticeEvent } from '../../../src/matrix/domain/enums/matrix-notice-event.enum';
@@ -104,6 +105,35 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     await rooms.save(room({ events: [MatrixNoticeEvent.TICKET_ASSIGNED] }));
     await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: 'ana', occurrence: 'a' });
     expect(bodies()[0]).toContain('👤 TK-000007 assigned to Ana Test');
+  });
+
+  it('keeps out of the rooms the events the ticket turns off for its team, and everything when the rooms are off', async () => {
+    const every = [MatrixNoticeEvent.TICKET_CREATED, MatrixNoticeEvent.CUSTOMER_REPLY, MatrixNoticeEvent.TEAM_COMMENT, MatrixNoticeEvent.SLA_BREACHED, MatrixNoticeEvent.STATUS_CHANGED, MatrixNoticeEvent.TICKET_ASSIGNED];
+    await rooms.save(room({ events: every }));
+    const setBy = { by: 'rule' as const, label: 'Backups', at: '2026-12-10T10:00:00.000Z' };
+    const reply = (authorId: string, id: string) => notify.execute({ ...base, event: MatrixNoticeEvent.CUSTOMER_REPLY, authorId, commentId: id, commentText: 'Again', occurrence: id });
+    const created = (id: string) => notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_CREATED, occurrence: id });
+
+    // Nothing at all: also what the team itself does
+    await tickets.update(ticket({ teamNotices: { muted: 'all', mutedChannels: [], setBy } }));
+    expect(await created('c')).toBe(0);
+    expect(await reply('bob', 'c-1')).toBe(0);
+    expect(await reply('ana', 'c-2')).toBe(0);
+    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: 'resolved', newStatus: 'open', reopened: true, actorId: 'bob', occurrence: 'r-1' })).toBe(0);
+    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.SLA_BREACHED, target: 'first-response', occurrence: 's' })).toBe(0);
+    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: 'ana', occurrence: 'a' })).toBe(0);
+
+    // Only some events: the others are told
+    await tickets.update(ticket({ teamNotices: { muted: [TicketTeamNotice.CREATED, TicketTeamNotice.TEAM_COMMENT], mutedChannels: [], setBy } }));
+    expect(await created('c2')).toBe(0);
+    expect(await reply('ana', 'c-3')).toBe(0);
+    expect(await reply('bob', 'c-4')).toBe(1);
+
+    // People's own ways off: the rooms still hear of it; the rooms off: they hear nothing
+    await tickets.update(ticket({ teamNotices: { muted: [], mutedChannels: [TeamNoticeChannel.IN_APP, TeamNoticeChannel.EMAIL, TeamNoticeChannel.CHAT], setBy } }));
+    expect(await created('c3')).toBe(1);
+    await tickets.update(ticket({ teamNotices: { muted: [], mutedChannels: [TeamNoticeChannel.ROOMS], setBy } }));
+    expect(await reply('bob', 'c-5')).toBe(0);
   });
 
   it('skips paused rooms, deleted tickets, and tickets of other workspaces', async () => {
@@ -256,6 +286,9 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(await notify.execute(comment)).toBe(1);
     expect(bodies()[0]).toContain('🗨️ Ana Test commented on TK-000007');
     expect(bodies()[0]).toContain('> Replacing the fuser');
+    // A mention reads as the person's name, not as the editor's markup
+    expect(await notify.execute({ ...comment, commentId: 'c-3', occurrence: 'c-3', commentText: '<p>@[Bob Test](bob) can you renew it?</p>' })).toBe(1);
+    expect(bodies().at(-1)).toContain('> @Bob Test can you renew it?');
     // A customer's reply is not a team comment
     expect(await notify.execute({ ...comment, authorId: 'bob', commentId: 'c-2', occurrence: 'c-2' })).toBe(0);
   });

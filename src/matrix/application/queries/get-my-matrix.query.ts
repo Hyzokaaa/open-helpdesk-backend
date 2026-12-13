@@ -5,7 +5,9 @@ import { MatrixIdentityRepository } from '../../domain/repositories/matrix-ident
 import { MatrixBotRepository } from '../../domain/repositories/matrix-bot.repository';
 import { FindMatrixDirectBot } from '../../domain/services/matrix-direct-bot-find';
 import { ListMatrixDirectChats } from '../../domain/services/matrix-direct-chats-list';
+import { MatrixDirectChatState, ReadMatrixDirectChatState } from '../../domain/services/matrix-direct-chat-state-read';
 import { FindMatrixSetup, MatrixSetup } from '../../domain/services/matrix-setup-find';
+import { FindMatrixWorkspacesWithoutBot, MatrixWorkspaceWithoutBot } from '../../domain/services/matrix-workspaces-without-bot-find';
 
 export interface MyMatrixIdentityView {
   matrixUserId: string;
@@ -21,6 +23,8 @@ export interface MyMatrixChatView {
   botUserId: string;
   workspaces: string[];
   paused: boolean;
+  /** Where the user stands in this chat, as Matrix says now; null until their account is verified. */
+  state: MatrixDirectChatState | null;
 }
 
 export interface MyMatrixView {
@@ -38,6 +42,8 @@ export interface MyMatrixView {
    * the installation's notices (a new version…). Always false for anyone else.
    */
   installationBot: boolean;
+  /** The user's team workspaces no bot writes for: their tickets never reach the user on Matrix. */
+  withoutBot: MatrixWorkspaceWithoutBot[];
 }
 
 /** Null when the user has no Matrix ID (never typed, or disconnected). */
@@ -60,19 +66,26 @@ export class GetMyMatrixQuery implements Query<{ userId: string }, MyMatrixView>
     private readonly listChats: ListMatrixDirectChats,
     private readonly findSetup: FindMatrixSetup,
     private readonly botRepository: MatrixBotRepository,
+    private readonly readChatState: ReadMatrixDirectChatState,
+    private readonly findWithoutBot: FindMatrixWorkspacesWithoutBot,
   ) {}
 
   async execute(props: { userId: string; isSystemAdmin: boolean }): Promise<MyMatrixView> {
     const bot = await this.findBot.execute(props.userId);
     const identity = await this.identityRepository.findByUserId(props.userId);
     const chats = await this.listChats.execute(props.userId);
+    const verifiedId = matrixIdentityStatus(identity) === 'verified' ? identity?.matrixUserId ?? null : null;
+    // Each bot's chat asked at once: Matrix servers may be slow
+    const states = await Promise.all(chats.map((c) => (verifiedId ? this.readChatState.execute({ bot: c.bot, userId: props.userId, matrixUserId: verifiedId }) : null)));
     return {
       available: !!bot,
       botUserId: bot?.userId ?? null,
       identity: myMatrixIdentityView(identity),
-      chats: chats.map((c) => ({ botId: c.bot.getId(), botUserId: c.bot.userId, workspaces: c.workspaceNames, paused: c.paused })),
+      chats: chats.map((c, i) => ({ botId: c.bot.getId(), botUserId: c.bot.userId, workspaces: c.workspaceNames, paused: c.paused, state: states[i] })),
       setup: bot ? null : await this.findSetup.execute(props.userId),
       installationBot: props.isSystemAdmin && !!(await this.botRepository.findInstallation()),
+      // With no bot at all, `setup` already says where to connect one
+      withoutBot: bot ? await this.findWithoutBot.execute(props.userId) : [],
     };
   }
 }

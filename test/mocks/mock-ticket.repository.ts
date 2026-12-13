@@ -2,6 +2,7 @@ import { PaginatedResult } from '../../src/shared/domain/paginated-result';
 import { Ticket } from '../../src/ticket/domain/entities/ticket';
 import { TicketFilters, TicketRepository } from '../../src/ticket/domain/repositories/ticket.repository';
 import { CustomerNotices, followsMailbox } from '../../src/ticket/domain/customer-notices';
+import { TeamNotices } from '../../src/ticket/domain/team-notices';
 import { isClosedStatus } from '../../src/ticket/domain/ticket-status-behaviour';
 
 export class MockTicketRepository implements TicketRepository {
@@ -55,6 +56,11 @@ export class MockTicketRepository implements TicketRepository {
     const open = this.openOf(workspaceId).filter((t) => t.mailboxId === mailboxId && followsMailbox(t.customerNotices));
     for (const ticket of open) ticket.customerNotices = { ...notices };
     return open.length;
+  }
+
+  async setTeamNotices(ticketId: string, notices: TeamNotices): Promise<void> {
+    const ticket = this.tickets.find((t) => t.getId() === ticketId);
+    if (ticket) ticket.teamNotices = { ...notices };
   }
 
   async countOpenByMailbox(workspaceId: string): Promise<Map<string, number>> {

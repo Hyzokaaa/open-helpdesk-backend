@@ -33,6 +33,7 @@ import { TypeOrmEmailQuoteRepository } from '../../../ticket/infrastructure/type
 import { KeepEmailQuote } from '../../../ticket/domain/services/email-quote-keep';
 import { imapConnectionOptions } from '../../../shared/infrastructure/imap-connection-options';
 import { FindRepliedTicket } from '../../domain/services/inbound-email-find-ticket';
+import { processedEmailKey } from '../../domain/processed-email-key';
 import { AddTicketParticipant } from '../../../ticket/domain/services/ticket-add-participant';
 import { FollowTicket } from '../../../ticket/domain/services/ticket-follow';
 import { TypeOrmAuditLogRepository } from '../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
@@ -415,8 +416,10 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     try {
       // Marked per mailbox: a mailbox that skips a message must not hide it from another one on the same inbox
       const markKey = mailboxId ?? 'system';
-      if (msg.envelope.messageId) {
-        const alreadyProcessed = await this.processedEmailRepository.exists(msg.envelope.messageId, markKey);
+      // Its Message-ID, or a fingerprint of the message when it has none: read once either way
+      const readKey = processedEmailKey(msg.envelope.messageId, msg.body);
+      if (readKey) {
+        const alreadyProcessed = await this.processedEmailRepository.exists(readKey, markKey);
         if (alreadyProcessed) return 'skipped';
       }
 
@@ -429,8 +432,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
         const matches = mailboxTakes(mailbox, parsed.toAddresses, rivals);
 
         if (!matches) {
-          if (msg.envelope.messageId) {
-            await this.processedEmailRepository.markProcessed(msg.envelope.messageId, markKey);
+          if (readKey) {
+            await this.processedEmailRepository.markProcessed(readKey, markKey);
           }
           return 'skipped';
         }
@@ -444,7 +447,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
         if (workspace?.arrivedWhileSuspended(arrivedAt)) {
           const mode = (await this.safetySettings.find())?.mailWhileSuspended ?? MailWhileSuspended.QUIET;
           if (mode === MailWhileSuspended.DISCARD) {
-            if (msg.envelope.messageId) await this.processedEmailRepository.markProcessed(msg.envelope.messageId, markKey);
+            if (readKey) await this.processedEmailRepository.markProcessed(readKey, markKey);
             this.logger.log(`IMAP: left out email received while the workspace was suspended — from ${parsed.fromAddress}`);
             // Left out on purpose, but not without a trace
             if (mailboxId) {
@@ -467,8 +470,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       // nor for a suspended one: it is read once the workspace is reactivated
       if (result.reason === 'workspace-deleted' || result.reason === 'workspace-suspended') return 'skipped';
 
-      if (msg.envelope.messageId) {
-        await this.processedEmailRepository.markProcessed(msg.envelope.messageId, markKey);
+      if (readKey) {
+        await this.processedEmailRepository.markProcessed(readKey, markKey);
       }
 
       if (mailboxId) {
@@ -493,10 +496,11 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
           action: result.action === 'ticket-created' ? AuditAction.TICKET_CREATED : AuditAction.COMMENT_CREATED,
           entityType: 'ticket',
           entityId: result.ticketId,
-          userId: result.authorId ?? null,
+          // A forward is filed by the agent who forwarded it, on behalf of its sender, as from the dashboard
+          userId: result.forwardedBy?.id ?? result.authorId ?? null,
           workspaceId,
           // The rules that shaped a new ticket, so its activity explains how it came out
-          metadata: { from: parsed.fromAddress, subject: parsed.subject, ...(mailboxId ? { mailboxId } : {}), ...(result.appliedRules ? { rules: result.appliedRules } : {}), ...(result.ruleEffects ? { ruleEffects: result.ruleEffects } : {}) },
+          metadata: { from: parsed.fromAddress, subject: parsed.subject, ...(mailboxId ? { mailboxId } : {}), ...(result.forwardedBy ? { forwarded: true, reporterId: result.authorId, reporterEmail: result.forwardedBy.reporterEmail } : {}), ...(result.internal ? { internal: true } : {}), ...(result.appliedRules ? { rules: result.appliedRules } : {}), ...(result.rulesChecked ? { rulesChecked: result.rulesChecked } : {}), ...(result.ruleEffects ? { ruleEffects: result.ruleEffects } : {}) },
           category: AuditCategory.TICKET,
           level: AuditLevel.INFO,
           source: 'email',

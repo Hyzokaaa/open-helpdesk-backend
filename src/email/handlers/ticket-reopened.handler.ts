@@ -26,6 +26,8 @@ import { TypeOrmTicketRepository } from '../../ticket/infrastructure/typeorm/rep
 import { TypeOrmTicketParticipantRepository } from '../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-participant.repository';
 import { TypeOrmAuditLogRepository } from '../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { ResolveTicketStakeholders } from '../../notification/domain/services/notification-resolve-ticket-stakeholders';
+import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
+import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
 import { DispatchNotifications } from '../../notification/domain/services/notification-dispatch';
 import { NestEventPublisher } from '../../shared/infrastructure/nest-event-publisher';
 import { NotificationType } from '../../notification/domain/enums/notification-type.enum';
@@ -135,11 +137,17 @@ export class TicketReopenedHandler {
     reopenedBy: string,
   ): Promise<void> {
     if (users.length === 0) return;
-    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository));
+    const dispatch = new DispatchNotifications(
+      this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events,
+      new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository),
+      new TicketNoticeSilence(this.ticketRepository, this.memberRepository),
+    );
     const { emailRecipients, optedOut, muted, mutedNotice } = await dispatch.execute({
       users,
       type: NotificationType.STATUS_CHANGED,
       customerNotice: TicketCustomerNotice.REOPENED,
+      // Reopened by the customer side writing again: a ticket kept quiet until it is handled keeps it from the team
+      teamNotice: TicketTeamNotice.REOPENED,
       title,
       ticketId: event.ticketId,
       workspaceSlug: event.workspaceSlug,

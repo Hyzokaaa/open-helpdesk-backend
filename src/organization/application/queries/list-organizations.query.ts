@@ -19,6 +19,7 @@ export interface OrganizationListItem {
   domains: string[];
   reference: string | null;
   logo: string | null;
+  icon: string | null;
 }
 
 export class ListOrganizationsQuery implements Query<Props, OrganizationListItem[]> {
@@ -49,6 +50,7 @@ export class ListOrganizationsQuery implements Query<Props, OrganizationListItem
       domains: org.domains,
       reference: org.reference,
       logo: org.logo,
+      icon: org.icon,
     }));
   }
 }

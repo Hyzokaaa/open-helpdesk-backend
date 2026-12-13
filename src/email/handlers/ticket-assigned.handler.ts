@@ -1,3 +1,6 @@
+import { TypeOrmWorkspaceMemberRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
+import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
+import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
@@ -46,6 +49,7 @@ export class TicketAssignedHandler {
     private readonly events: NestEventPublisher,
     /** A deleted or suspended workspace sends nothing */
     private readonly workspaceRepository: TypeOrmWorkspaceRepository,
+    private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     /** Absent in tests that build the handler by hand: no copy is saved in Sent. */
     private readonly sentCopyStore?: ImapSentCopyStore,
   ) {}
@@ -61,7 +65,7 @@ export class TicketAssignedHandler {
     const template = new TicketAssignedTemplate();
     const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
     const ticketUrl = links.team(`tickets/${event.ticketId}`);
-    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events);
+    const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, null, new TicketNoticeSilence(this.ticketRepository, this.memberRepository));
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
     const mailbox = ticket?.mailboxId
@@ -72,13 +76,15 @@ export class TicketAssignedHandler {
     const ticketEmail = new SendTicketEmail(this.emailService, this.mailboxRepository, this.emailSenderRepository, this.saveSentCopy());
     const sender = await ticketEmail.resolve(event.workspaceId, ticket?.mailboxId, ticket?.receivedAddress);
 
-    // Unassigned — notify previous assignee; when they let go of it themselves, as their "my own actions" switches allow
-    if (event.previousAssigneeId && event.previousAssigneeId !== event.newAssigneeId) {
+    // Unassigned — notify previous assignee; when they let go of it themselves, as their "my own actions" switches allow.
+    // Not after a transfer they asked for: "your transfer was accepted" already tells them
+    if (event.previousAssigneeId && event.previousAssigneeId !== event.newAssigneeId && !event.fromTransfer) {
       const prevUsers = await this.userRepository.findByIds([event.previousAssigneeId]);
       if (prevUsers.length > 0) {
         const { emailRecipients } = await dispatch.execute({
           users: prevUsers,
           type: NotificationType.TICKET_ASSIGNED,
+          teamNotice: TicketTeamNotice.ASSIGNMENT,
           title: `Unassigned: ${event.ticketName}`,
           ticketId: event.ticketId,
           workspaceSlug: event.workspaceSlug,
@@ -114,6 +120,7 @@ export class TicketAssignedHandler {
         const { emailRecipients } = await dispatch.execute({
           users: newUsers,
           type: NotificationType.TICKET_ASSIGNED,
+          teamNotice: TicketTeamNotice.ASSIGNMENT,
           title: `Assigned: ${event.ticketName}`,
           ticketId: event.ticketId,
           workspaceSlug: event.workspaceSlug,

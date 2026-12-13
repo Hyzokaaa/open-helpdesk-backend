@@ -36,6 +36,10 @@ export class CommentModel {
   @Column('simple-array', { default: '' })
   mentionedUserIds!: string[];
 
+  /** An internal note, for the team only. */
+  @Column({ default: false })
+  internal!: boolean;
+
   @Column({ type: 'timestamptz', nullable: true })
   editedAt!: Date | null;
 

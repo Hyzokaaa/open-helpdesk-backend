@@ -4,8 +4,6 @@ import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
 import { AIService } from '../../../domain/ai.service';
 import { ImproveText } from '../../../domain/services/improve-text';
 import { TranslateText } from '../../../domain/services/translate-text';
-import { ImproveTextCommand } from '../../../application/commands/improve-text.command';
-import { TranslateTextCommand } from '../../../application/commands/translate-text.command';
 import { AI_SERVICE } from '../../../ai.constants';
 import { TypeOrmAiUsageRepository } from '../../typeorm/repositories/typeorm-ai-usage.repository';
 import { TypeOrmAiUsageRecordRepository } from '../../typeorm/repositories/typeorm-ai-usage-record.repository';
@@ -18,8 +16,17 @@ import { TypeOrmAiPublishedPriceRepository } from '../../typeorm/repositories/ty
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { EnsureWorkspacePermission } from '../../../../workspace/domain/services/workspace-ensure-permission';
-import { ImproveTextRequest } from '../dto/improve-text.request';
-import { TranslateTextRequest } from '../dto/translate-text.request';
+import { AuditAiUse } from '../../../domain/services/ai-use-audit';
+import { CreateAuditLogEntry } from '../../../../audit-log/domain/services/audit-log-create';
+import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
+import { TypeOrmTicketRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket.repository';
+import { TypeOrmTicketParticipantRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-participant.repository';
+import { TypeOrmTicketAiResultRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-ai-result.repository';
+import { EnsureTicketAccess } from '../../../../ticket/domain/services/ticket-ensure-access';
+import { FindReusableTicketAiResult } from '../../../../ticket/domain/services/ticket-ai-result-find-reusable';
+import { KeepTicketAiResult } from '../../../../ticket/domain/services/ticket-ai-result-keep';
+import { RequestTicketAiResultCommand } from '../../../application/commands/request-ticket-ai-result.command';
+import { RequestTicketAiResultRequest } from '../dto/request-ticket-ai-result.request';
 
 @Controller('ai')
 export class AIController {
@@ -32,42 +39,41 @@ export class AIController {
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
+    @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
+    @Inject() private readonly ticketRepository: TypeOrmTicketRepository,
+    @Inject() private readonly participantRepository: TypeOrmTicketParticipantRepository,
+    @Inject() private readonly aiResultRepository: TypeOrmTicketAiResultRepository,
   ) {}
 
-  @Post('improve')
-  improve(@Body() body: ImproveTextRequest, @CurrentUser() user: AuthUser) {
-    const command = new ImproveTextCommand(
+  /** Improves or translates a ticket's description for the agent who asks; a result already made of it is handed out again. */
+  @Post('ticket-results')
+  requestTicketResult(@Body() body: RequestTicketAiResultRequest, @CurrentUser() user: AuthUser) {
+    const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
+    const command = new RequestTicketAiResultCommand(
       new ImproveText(this.aiService),
-      new EnsureWorkspacePermission(this.memberRepository),
+      new TranslateText(this.aiService),
+      ensurePermission,
+      new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository),
       this.workspaceRepository,
+      this.ticketRepository,
+      new FindReusableTicketAiResult(this.aiResultRepository),
+      new KeepTicketAiResult(this.idGenerator, this.aiResultRepository),
       this.aiUsageRepository,
       this.createUsageRecord(),
+      this.auditAiUse(),
     );
     return command.execute({
       workspaceSlug: body.workspaceSlug,
+      ticketId: body.ticketId,
       userId: user.userId,
       isSystemAdmin: user.isSystemAdmin,
-      text: body.text,
+      kind: body.kind,
       language: body.language,
     });
   }
 
-  @Post('translate')
-  translate(@Body() body: TranslateTextRequest, @CurrentUser() user: AuthUser) {
-    const command = new TranslateTextCommand(
-      new TranslateText(this.aiService),
-      new EnsureWorkspacePermission(this.memberRepository),
-      this.workspaceRepository,
-      this.aiUsageRepository,
-      this.createUsageRecord(),
-    );
-    return command.execute({
-      workspaceSlug: body.workspaceSlug,
-      userId: user.userId,
-      isSystemAdmin: user.isSystemAdmin,
-      text: body.text,
-      targetLanguage: body.targetLanguage,
-    });
+  private auditAiUse(): AuditAiUse {
+    return new AuditAiUse(new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository), this.ticketRepository);
   }
 
   private createUsageRecord(): CreateAiUsageRecord {

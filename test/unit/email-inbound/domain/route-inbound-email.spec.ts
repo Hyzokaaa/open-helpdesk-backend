@@ -1,3 +1,8 @@
+import { MockTicketParticipantRepository } from '../../../mocks/mock-ticket-participant.repository';
+import { FindRepliedTicket } from '../../../../src/email-inbound/domain/services/inbound-email-find-ticket';
+import { Comment } from '../../../../src/comment/domain/entities/comment';
+import { newTicketNoticeOff } from '../../../../src/ticket/domain/team-notices';
+import { stopsEveryEmail } from '../../../../src/ticket/domain/customer-notices';
 import { TicketCustomerNotice } from '../../../../src/ticket/domain/enums/ticket-customer-notice.enum';
 import { KeepEmailQuote } from '../../../../src/ticket/domain/services/email-quote-keep';
 import { MockEmailQuoteRepository } from '../../../mocks/mock-email-quote.repository';
@@ -333,6 +338,191 @@ describe('RouteInboundEmail', () => {
   });
 });
 
+describe('RouteInboundEmail: answering by email the notice of an internal note', () => {
+  const user = (id: string, email: string) => new User({ id, email, password: 'x', firstName: id, lastName: 'Test', isActive: true, isSystemAdmin: false, isEmailVerified: true, language: 'en', theme: 'system' });
+
+  async function world() {
+    const users = new MockUserRepository();
+    const members = new MockWorkspaceMemberRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const tickets = new MockTicketRepository();
+    const comments = new MockCommentRepository();
+    const mailboxes = new MockMailboxRepository();
+    const events = new FakeEventPublisher();
+    const recordReply = { execute: jest.fn() };
+    const ids = new FakeIdGenerator();
+    mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+    users.seed(user('agent', 'agent@company.com'));
+    users.seed(user('carla', 'carla@external.com'));
+    members.seed(new WorkspaceMember({ id: 'm-agent', workspaceId: 'ws-1', userId: 'agent', role: WorkspaceRole.AGENT }));
+    members.seed(new WorkspaceMember({ id: 'm-carla', workspaceId: 'ws-1', userId: 'carla', role: WorkspaceRole.USER }));
+    await tickets.create(new Ticket({
+      id: 'ticket-1', name: 'Printer', description: 'desc', priority: TicketPriority.MEDIUM, status: TicketStatus.OPEN, statusId: 'status-seeded',
+      categoryId: 'cat-issue', workspaceId: 'ws-1', reporterId: 'carla', assigneeId: 'agent', resolvedAt: null, resolvedById: null,
+      createdAt: new Date(), deletedAt: null, tagIds: [], customFields: {}, discardReason: null,
+    }));
+    (await tickets.findById('ticket-1'))!.reference = 'TK-000001';
+    await comments.create(new Comment({ id: 'note-1', content: 'Vault key: 1234', ticketId: 'ticket-1', authorId: 'agent', internal: true }));
+    await comments.create(new Comment({ id: 'reply-1', content: 'We are on it', ticketId: 'ticket-1', authorId: 'agent' }));
+    const service = new RouteInboundEmail(
+      mailboxes, users, members, workspaces, tickets,
+      new CreateUser(ids, users, new FakePasswordHasher()), new AddWorkspaceMember(ids, members),
+      new CreateTicket(ids, tickets, new EnsureTicketPortalAccess(ids, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog()),
+      new CreateComment(ids, comments), events,
+      undefined, undefined, undefined, undefined, undefined,
+      new FindRepliedTicket(tickets, comments, new MockTicketParticipantRepository()),
+      undefined, undefined, recordReply as never,
+    );
+    const reply = (from: string, commentIds: string[]) => service.execute(baseParsedEmail({
+      fromAddress: from, subject: 'Re: Printer', body: 'Will do', thread: { ticketIds: ['ticket-1'], commentIds },
+    }));
+    const added = () => comments.getAll().filter((c) => c.content.includes('Will do'));
+    // No thread headers at all: only the reference in the subject finds the ticket
+    const send = (from: string, subject: string) => service.execute(baseParsedEmail({ fromAddress: from, subject, body: 'Will do', thread: { ticketIds: [], commentIds: [] } }));
+    return { reply, send, added, events, recordReply };
+  }
+
+  it('stays a note when an agent answers the notice of a note: no email to the customer, no answer counted', async () => {
+    const { reply, added, events, recordReply } = await world();
+    const result = await reply('agent@company.com', ['note-1']);
+
+    expect(result).toMatchObject({ action: 'comment-added', internal: true });
+    expect(added().map((c) => c.internal)).toEqual([true]);
+    expect(events.events.find((e) => e.event === 'comment.created')?.data).toMatchObject({ internal: true });
+    expect(recordReply.execute).not.toHaveBeenCalled();
+  });
+
+  it('stays a note when the agent\'s mail client dropped the thread but the subject keeps the note\'s tag', async () => {
+    const { send, added, recordReply } = await world();
+    await send('agent@company.com', 'Re: [Main] [Internal note] Re: Printer — TK-000001');
+    expect(added().map((c) => c.internal)).toEqual([true]);
+    expect(recordReply.execute).not.toHaveBeenCalled();
+    // The same subject without the tag is the agent's reply
+    const plain = await world();
+    await plain.send('agent@company.com', 'Re: [Main] Re: Printer — TK-000001');
+    expect(plain.added().map((c) => c.internal)).toEqual([false]);
+  });
+
+  it('is a reply when the agent answers a reply, and when a customer writes, whatever ids their email carries', async () => {
+    const asReply = await world();
+    await asReply.reply('agent@company.com', ['reply-1']);
+    expect(asReply.added().map((c) => c.internal)).toEqual([false]);
+    expect(asReply.recordReply.execute).toHaveBeenCalledTimes(1);
+
+    const customer = await world();
+    await customer.reply('carla@external.com', ['note-1']);
+    expect(customer.added().map((c) => c.internal)).toEqual([false]);
+  });
+});
+
+describe('RouteInboundEmail: an email an agent forwards', () => {
+  const user = (id: string, email: string) => new User({ id, email, password: 'x', firstName: id, lastName: 'Test', isActive: true, isSystemAdmin: false, isEmailVerified: true, language: 'en', theme: 'system' });
+  const gmailForward = [
+    'She is a VIP, call her first.',
+    '',
+    '---------- Forwarded message ---------',
+    'From: Carla Pérez <carla@customer.example>',
+    'Date: Tue, 14 Oct 2026 at 12:35',
+    'Subject: Printer broken',
+    'To: Ana <ana@company.com>',
+    '',
+    'It prints blank pages.',
+  ].join('\n');
+
+  async function world() {
+    const users = new MockUserRepository();
+    const members = new MockWorkspaceMemberRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const tickets = new MockTicketRepository();
+    const comments = new MockCommentRepository();
+    const mailboxes = new MockMailboxRepository();
+    const ids = new FakeIdGenerator();
+    const rulesSaw: string[] = [];
+    mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+    users.seed(user('ana', 'ana@company.com'));
+    users.seed(user('dave', 'dave@client.example'));
+    members.seed(new WorkspaceMember({ id: 'm-ana', workspaceId: 'ws-1', userId: 'ana', role: WorkspaceRole.AGENT }));
+    members.seed(new WorkspaceMember({ id: 'm-dave', workspaceId: 'ws-1', userId: 'dave', role: WorkspaceRole.USER }));
+    const service = new RouteInboundEmail(
+      mailboxes, users, members, workspaces, tickets,
+      new CreateUser(ids, users, new FakePasswordHasher()), new AddWorkspaceMember(ids, members),
+      new CreateTicket(ids, tickets, new EnsureTicketPortalAccess(ids, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog()),
+      new CreateComment(ids, comments), new FakeEventPublisher(),
+      undefined,
+      { execute: async (email: { fromAddress: string; subject: string }) => { rulesSaw.push(`${email.fromAddress} | ${email.subject}`); return { action: 'proceed', appliedRules: [] }; } } as never,
+    );
+    return { service, users, tickets, comments, rulesSaw };
+  }
+
+  it('opens the forwarded email as its sender\'s ticket, filed by and assigned to the agent, their note kept for agents only', async () => {
+    const { service, users, tickets, comments, rulesSaw } = await world();
+    const result = await service.execute(baseParsedEmail({ fromAddress: 'ana@company.com', subject: 'Fwd: Printer broken', body: gmailForward, senderAuthenticated: true }));
+
+    const carla = await users.findByEmail('carla@customer.example');
+    expect(carla).toBeTruthy();
+    const [ticket] = tickets.getAll();
+    expect(ticket).toMatchObject({ name: 'Printer broken', reporterId: carla!.getId(), registeredById: 'ana', assigneeId: 'ana' });
+    expect(ticket.description).toContain('It prints blank pages.');
+    expect(ticket.description).not.toContain('VIP');
+    expect(ticket.originDate?.getUTCDate()).toBe(14);
+    expect(comments.getAll().map((c) => [c.authorId, c.internal, c.content.includes('VIP')])).toEqual([['ana', true, true]]);
+    expect(result).toMatchObject({ action: 'ticket-created', authorId: carla!.getId(), forwardedBy: { id: 'ana', reporterEmail: 'carla@customer.example' } });
+    // The rules judge the email that was forwarded, not the forward
+    expect(rulesSaw).toEqual(['carla@customer.example | Printer broken']);
+  });
+
+  it('stays as always when a customer forwards, or when the original sender cannot be read', async () => {
+    const byCustomer = await world();
+    await byCustomer.service.execute(baseParsedEmail({ fromAddress: 'dave@client.example', subject: 'Fwd: Printer broken', body: gmailForward, senderAuthenticated: true }));
+    expect(byCustomer.tickets.getAll()[0]).toMatchObject({ name: 'Fwd: Printer broken', reporterId: 'dave', registeredById: null });
+    expect(byCustomer.comments.getAll()).toHaveLength(0);
+
+    const unreadable = await world();
+    await unreadable.service.execute(baseParsedEmail({ fromAddress: 'ana@company.com', subject: 'Fwd: look at this', body: 'Just look', senderAuthenticated: true }));
+    expect(unreadable.tickets.getAll()[0]).toMatchObject({ name: 'Fwd: look at this', reporterId: 'ana', registeredById: null });
+  });
+
+  it('is an ordinary email when the receiving server does not vouch for the agent: anyone can write their address', async () => {
+    const spoofed = await world();
+    await spoofed.service.execute(baseParsedEmail({ fromAddress: 'ana@company.com', subject: 'Fwd: Printer broken', body: gmailForward, senderAuthenticated: false }));
+    expect(spoofed.tickets.getAll()[0]).toMatchObject({ name: 'Fwd: Printer broken', reporterId: 'ana', registeredById: null });
+    expect(spoofed.comments.getAll()).toHaveLength(0);
+    expect(await spoofed.users.findByEmail('carla@customer.example')).toBeNull();
+  });
+
+  it('is not taken as a forward when it carries the helpdesk\'s own email, or one of a ticket that exists', async () => {
+    const own = await world();
+    await own.service.execute(baseParsedEmail({ fromAddress: 'ana@company.com', subject: 'Fwd: Your ticket', senderAuthenticated: true,
+      body: '---------- Forwarded message ---------\nFrom: Support <support@company.com>\nSubject: Your ticket\n\nWe got it.' }));
+    expect(own.tickets.getAll()[0]).toMatchObject({ reporterId: 'ana', registeredById: null });
+    expect(await own.users.findByEmail('support@company.com')).toBeNull();
+
+    const existing = await world();
+    const open = await existing.service.execute(baseParsedEmail({ fromAddress: 'dave@client.example', subject: 'VPN down' }));
+    const opened = existing.tickets.getAll().find((t) => t.getId() === open.ticketId)!;
+    opened.reference = 'TK-000042';
+    const reference = opened.reference;
+    await existing.service.execute(baseParsedEmail({ fromAddress: 'ana@company.com', subject: `Fwd: Re: VPN down ${reference}`, senderAuthenticated: true,
+      body: `---------- Forwarded message ---------\nFrom: Dave <dave@client.example>\nSubject: Re: VPN down ${reference}\n\nStill down.` }));
+    expect(existing.tickets.getAll().filter((t) => t.registeredById)).toHaveLength(0);
+  });
+
+  it('leaves out the forward\'s inline images (a signature\'s logo), keeping its files', async () => {
+    const { service, tickets } = await world();
+    const files: { filename: string; inline?: boolean }[] = [];
+    (service as unknown as { uploadAttachments: (p: { attachments: typeof files }) => Promise<void> }).uploadAttachments = async (p) => { files.push(...p.attachments); };
+    await service.execute(baseParsedEmail({ fromAddress: 'ana@company.com', subject: 'Fwd: Printer broken', body: gmailForward, senderAuthenticated: true,
+      attachments: [
+        { filename: 'logo.png', mimeType: 'image/png', size: 1, content: Buffer.from('x'), inline: true },
+        { filename: 'error.jpg', mimeType: 'image/jpeg', size: 1, content: Buffer.from('y') },
+      ] }));
+    expect(tickets.getAll()).toHaveLength(1);
+    expect(files.map((f) => f.filename)).toEqual(['error.jpg']);
+  });
+});
+
 describe('RouteInboundEmail with email rules', () => {
   it('runs every matching rule on a new ticket and says which ones it applied', async () => {
     const { EvaluateEmailRules } = await import('../../../../src/email-rule/domain/services/email-rule-evaluate');
@@ -366,7 +556,8 @@ describe('RouteInboundEmail with email rules', () => {
 
     const result = await service.execute(baseParsedEmail({ fromAddress: 'noreply@contoso.example' }));
 
-    expect(result.appliedRules).toEqual([{ id: 'Automated', name: 'Automated' }, { id: 'Contoso', name: 'Contoso' }]);
+    expect(result.appliedRules?.map((r) => ({ id: r.id, name: r.name }))).toEqual([{ id: 'Automated', name: 'Automated' }, { id: 'Contoso', name: 'Contoso' }]);
+    expect(result.rulesChecked).toBe(3);
     const [ticket] = tickets.getAll();
     expect(ticket.priority).toBe(TicketPriority.HIGH);
     expect(ticket.tagIds).toEqual(['tag-auto']);
@@ -536,12 +727,79 @@ describe('RouteInboundEmail with email rules', () => {
         new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
       );
       await service.execute(baseParsedEmail({ fromAddress: 'pbx@voip.example', subject: '3CX Notification: Backup Complete' }));
-      expect(tickets.getAll()[0].status).toBe(TicketStatus.RESOLVED);
-      return events.events.find((e) => e.event === 'ticket.created')?.data as { quietForTeam?: boolean };
+      const [ticket] = tickets.getAll();
+      expect(ticket.status).toBe(TicketStatus.RESOLVED);
+      expect(events.events.some((e) => e.event === 'ticket.created')).toBe(true);
+      return ticket.teamNotices;
     };
 
-    expect((await run(false)).quietForTeam).toBe(true);
-    expect((await run(true)).quietForTeam).toBeUndefined();
+    expect(await run(false)).toMatchObject({ muted: ['created'], mutedChannels: [], setBy: { by: 'rule', label: 'Backups', id: 'backup' } });
+    expect(await run(true)).toEqual({ muted: [], mutedChannels: [] });
+  });
+
+  it('keeps the team quiet about a ticket still open when a rule\'s notifications leave it out, and says which rule', async () => {
+    const { EvaluateEmailRules } = await import('../../../../src/email-rule/domain/services/email-rule-evaluate');
+    const { EmailRule } = await import('../../../../src/email-rule/domain/entities/email-rule');
+    const { ApplyEmailRuleEffects } = await import('../../../../src/email-inbound/domain/services/email-rule-effects-apply');
+    const { MockDepartmentMemberRepository } = await import('../../../mocks/mock-department.repository');
+    const { MockProjectRepository } = await import('../../../mocks/mock-project.repository');
+    const { MockTicketParticipantRepository } = await import('../../../mocks/mock-ticket-participant.repository');
+    const run = async (notifications: string | Record<string, unknown>) => {
+      const idGenerator = new FakeIdGenerator();
+      const mailboxes = new MockMailboxRepository();
+      const workspaces = new MockWorkspaceRepository();
+      const tickets = new MockTicketRepository();
+      const members = new MockWorkspaceMemberRepository();
+      mailboxes.seed(new Mailbox({ id: 'mb-1', address: 'support@company.com', workspaceId: 'ws-1', isActive: true }));
+      workspaces.seed(new Workspace({ id: 'ws-1', name: 'Main', slug: 'main', description: '' }));
+      const rules = [new EmailRule({
+        id: 'pbx', workspaceId: 'ws-1', name: '3CX notices', position: 0, isActive: true, stopProcessing: false, mailboxIds: [],
+        conditions: [{ allOf: [{ anyOf: [{ field: 'subject' as any, operator: 'contains' as any, values: ['3CX'] }] }] }],
+        actions: [{ type: 'notifications' as any, ...(typeof notifications === 'string' ? { value: notifications } : notifications) }],
+      })];
+      const events = new FakeEventPublisher();
+      const service = new RouteInboundEmail(
+        mailboxes, new MockUserRepository(), members, workspaces, tickets,
+        new CreateUser(idGenerator, new MockUserRepository(), new FakePasswordHasher()),
+        new AddWorkspaceMember(idGenerator, members),
+        new CreateTicket(idGenerator, tickets, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), fakeTicketStatusCatalog()),
+        new CreateComment(idGenerator, new MockCommentRepository()),
+        events,
+        undefined,
+        new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        new ApplyEmailRuleEffects(idGenerator, members, new MockDepartmentMemberRepository(), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), new MockTicketParticipantRepository(), { send: async () => ({ inApp: [], email: [], matrix: [] }) }),
+      );
+      const result = await service.execute(baseParsedEmail({ fromAddress: 'pbx@voip.example', subject: '3CX Notification: Update available' }));
+      const [ticket] = tickets.getAll();
+      expect(ticket.status).toBe(TicketStatus.OPEN);
+      expect(events.events.some((e) => e.event === 'ticket.created')).toBe(true);
+      return { quiet: newTicketNoticeOff(ticket.teamNotices), customerMuted: stopsEveryEmail(ticket.customerNotices), ticket, effects: result.ruleEffects };
+    };
+
+    const customerOnly = await run('customer-only');
+    expect(customerOnly).toMatchObject({ quiet: true, customerMuted: false });
+    // As the first version did: only the "new ticket" notice, and the customer's emails, never what they see in the app
+    expect(customerOnly.ticket.teamNotices).toMatchObject({ muted: ['created'], mutedChannels: [], setBy: { by: 'rule', label: '3CX notices', id: 'pbx' } });
+    expect(customerOnly.effects).toEqual({ teamSilenced: { id: 'pbx', name: '3CX notices', muted: ['created'], mutedChannels: [] } });
+    expect((await run('team-only')).ticket.customerNotices).toMatchObject({ muted: [], mutedChannels: ['email'], setBy: { by: 'rule', id: 'pbx' } });
+    expect(await run('none')).toMatchObject({ quiet: true, customerMuted: true });
+    expect(await run('team-only')).toMatchObject({ quiet: false, customerMuted: true });
+    expect(await run('everyone')).toMatchObject({ quiet: false, customerMuted: false });
+
+    // Machine alerts: only the rooms hear of it, and never of a reply; the sender gets no confirmation, only replies
+    const alerts = await run({ customerMuted: ['received'], customerChannels: [], teamMuted: ['customer-reply'], teamChannels: ['inApp', 'email', 'matrix'] });
+    expect(alerts.ticket.teamNotices).toMatchObject({ muted: ['customer-reply'], mutedChannels: ['inApp', 'email', 'matrix'], setBy: { by: 'rule', id: 'pbx' } });
+    expect(alerts.ticket.customerNotices).toMatchObject({ muted: ['received'], mutedChannels: [], setBy: { by: 'rule', id: 'pbx' } });
+    expect(alerts.effects).toEqual({
+      customerMuted: { id: 'pbx', name: '3CX notices', muted: ['received'] },
+      teamSilenced: { id: 'pbx', name: '3CX notices', muted: ['customer-reply'], mutedChannels: ['inApp', 'email', 'matrix'] },
+    });
+
+    // Nobody on the customer side is told of anything, in the app either
+    const nobody = await run({ customerMuted: 'all', teamMuted: [] });
+    expect(nobody.ticket.customerNotices).toMatchObject({ muted: 'all', mutedChannels: [] });
+    expect(nobody.effects).toEqual({ emailsStopped: { id: 'pbx', name: '3CX notices', scope: 'ticket' } });
   });
 });
 

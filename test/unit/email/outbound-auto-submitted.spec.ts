@@ -159,6 +159,19 @@ describe('A comment by email', () => {
     expect(to(sent, 'contact')).toHaveLength(0);
   });
 
+  it('an internal note reaches agents only: the customer is never emailed about it', async () => {
+    const { deps, sent } = await world();
+    // Mentioning the customer in a note does not tell them either
+    await handler(deps).handle(event('robot', { internal: true, mentionedUserIds: ['contact'] }));
+
+    const [notice] = to(sent, 'agent');
+    expect(to(sent, 'agent')).toHaveLength(1);
+    expect(to(sent, 'contact')).toHaveLength(0);
+    // The agent sees at a glance that it is a note, and that answering it adds another one
+    expect(notice.subject).toMatch(/^\[Acme\] \[Internal note\] Re: Printer/);
+    expect(notice.html).toContain('Replying to this email adds another internal note');
+  });
+
   it('a machine wrote (an out-of-office reply) reaches the team only, never the customer', async () => {
     const { deps, sent } = await world();
     await handler(deps).handle(event('robot', { automatic: true }));

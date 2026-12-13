@@ -5,6 +5,7 @@ import { NotificationType } from '../enums/notification-type.enum';
 import { DispatchNotifications } from './notification-dispatch';
 import { MutedNotice } from '../../../email/domain/services/email-opt-outs';
 import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
+import { TicketTeamNotice } from '../../../ticket/domain/enums/ticket-team-notice.enum';
 
 interface Props {
   /** Everyone to tell of the comment: the ticket's people and anyone mentioned. */
@@ -17,6 +18,8 @@ interface Props {
   workspaceSlug: string;
   /** The comment's author, when among the users: told as their "my own actions" switches allow, never of a mention. */
   actorId?: string;
+  /** What the comment is for the team (a customer reply), so a silence on the ticket applies to it; a mention never is. */
+  teamNotice?: TicketTeamNotice;
 }
 
 export interface CommentDispatched {
@@ -53,6 +56,7 @@ export class DispatchCommentNotifications {
       workspaceId: props.workspaceId,
       inAppPrefKey: 'inAppMentioned',
       emailPrefKey: 'emailMentioned',
+      teamNotice: TicketTeamNotice.MENTION,
       matrix: { prefKey: 'matrixMentioned', notice: { kind: 'mention', actorName: props.authorName } },
     });
     const comment = await this.dispatch.execute({
@@ -68,6 +72,7 @@ export class DispatchCommentNotifications {
       actorId: props.actorId,
       // For the customer side it is the team's reply
       customerNotice: TicketCustomerNotice.REPLY,
+      teamNotice: props.teamNotice,
       matrix: { prefKey: 'matrixCommentCreated', notice: { kind: 'comment', actorName: props.authorName } },
     });
     return {

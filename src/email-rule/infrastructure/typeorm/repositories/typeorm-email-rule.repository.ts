@@ -5,6 +5,7 @@ import { EmailRule } from '../../../domain/entities/email-rule';
 import { EmailRuleRepository } from '../../../domain/repositories/email-rule.repository';
 import { EmailRuleModel } from '../models/email-rule.model';
 import { conditionSetsFromLegacy, isLegacyConditions } from '../../../domain/email-rule-conditions';
+import { actionsFromLegacy } from '../../../domain/email-rule-actions';
 
 @Injectable()
 export class TypeOrmEmailRuleRepository implements EmailRuleRepository {
@@ -49,7 +50,8 @@ export class TypeOrmEmailRuleRepository implements EmailRuleRepository {
       mailboxIds: model.mailboxIds ?? [],
       // A row the migration somehow missed still reads in the shape the app expects
       conditions: isLegacyConditions(model.conditions) ? conditionSetsFromLegacy(model.conditions) : model.conditions ?? [],
-      actions: model.actions ?? [],
+      // A do-not-email action for only its ticket, as before 1.44, reads as the notifications action it now is
+      actions: actionsFromLegacy(model.actions ?? []),
     });
   }
 

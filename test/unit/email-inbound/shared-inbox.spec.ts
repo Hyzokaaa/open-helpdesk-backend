@@ -1,3 +1,4 @@
+import { processedEmailKey } from '../../../src/email-inbound/domain/processed-email-key';
 import { ImapPollingService } from '../../../src/email-inbound/infrastructure/imap/imap-polling.service';
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
 import { MockAuditLogRepository } from '../../mocks/mock-audit-log.repository';
@@ -54,5 +55,38 @@ describe('Two mailboxes reading the same inbox', () => {
     processed.marks.add('<m1@x.com>|*');
     expect(await handle(mailbox('soporte', 'soporte@x.com'))).toBe('skipped');
     expect(routed).toEqual([]);
+  });
+});
+
+// Scripts and monitors that leave out the Message-ID: each poll used to open the same ticket again
+describe('An email without a Message-ID', () => {
+  const raw = 'From: monitor@x.com\r\nTo: soporte@x.com\r\nSubject: Disk full\r\n\r\nThe disk is at 95%.';
+
+  it('is told apart by a fingerprint of the whole message', () => {
+    expect(processedEmailKey(null, raw)).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(processedEmailKey(undefined, raw)).toBe(processedEmailKey('  ', raw));
+    expect(processedEmailKey(null, raw)).not.toBe(processedEmailKey(null, raw.replace('95', '96')));
+  });
+
+  it('keeps the Message-ID when there is one, and has no key without either', () => {
+    expect(processedEmailKey('<m1@x.com>', raw)).toBe('<m1@x.com>');
+    expect(processedEmailKey(null, '')).toBeNull();
+  });
+
+  it('opens one ticket, not one per poll', async () => {
+    const processed = new InMemoryProcessedEmails();
+    const routed: string[] = [];
+    const service: any = new ImapPollingService(
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, new FakeIdGenerator() as any, {} as any, {} as any,
+      processed as any, {} as any, {} as any, new MockAuditLogRepository() as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, { find: async () => null } as any,
+    );
+    const box = mailbox('soporte', 'soporte@x.com');
+    const message = { uid: 7, envelope: { messageId: undefined, subject: 'Disk full', from: 'monitor@x.com' }, body: raw };
+    const parser = { parse: async () => ({ toAddresses: ['soporte@x.com'], fromAddress: 'monitor@x.com', subject: 'Disk full' }) };
+    const router = { execute: async () => { routed.push('soporte'); return { action: 'ticket-created', ticketId: 't-1' }; } };
+
+    expect(await service.processMessage(message, parser, router, box.getId(), box.workspaceId, box)).toBe('created');
+    expect(await service.processMessage(message, parser, router, box.getId(), box.workspaceId, box)).toBe('skipped');
+    expect(routed).toEqual(['soporte']);
   });
 });

@@ -31,6 +31,10 @@ export class OrganizationModel {
   @Column({ type: 'varchar', nullable: true })
   logo!: string | null;
 
+  /** A square image (storage key). */
+  @Column({ type: 'varchar', nullable: true })
+  icon!: string | null;
+
   @Column({ type: 'jsonb', default: [] })
   domains!: string[];
 

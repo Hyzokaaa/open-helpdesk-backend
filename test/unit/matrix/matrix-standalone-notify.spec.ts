@@ -39,8 +39,8 @@ describe('Sending notices that are not about a ticket to the users\' Matrix chat
     userIds: ['ana'],
     workspaceId: null,
     icon: '👋',
-    headline: { en: 'Leo (agent) joined the Acme team', es: 'Leo (agente) se unió al equipo de Acme' },
-    action: { en: 'See the team', es: 'Ver el equipo' },
+    headline: { en: 'Leo (agent) joined Acme', es: 'Leo (agente) se unió a Acme' },
+    action: { en: 'See the members', es: 'Ver los miembros' },
     path: '/dashboard/workspaces/acme/members',
     ...overrides,
   });
@@ -73,11 +73,11 @@ describe('Sending notices that are not about a ticket to the users\' Matrix chat
     expect((await notify.execute(event({ userIds: ['ana', 'eva'] }))).sent).toBe(2);
 
     expect(bodies()).toEqual([
-      '👋 Leo (agent) joined the Acme team\nhttps://helpdesk.example.org/dashboard/workspaces/acme/members',
-      '👋 Leo (agente) se unió al equipo de Acme\nhttps://helpdesk.example.org/dashboard/workspaces/acme/members',
+      '👋 Leo (agent) joined Acme\nhttps://helpdesk.example.org/dashboard/workspaces/acme/members',
+      '👋 Leo (agente) se unió a Acme\nhttps://helpdesk.example.org/dashboard/workspaces/acme/members',
     ]);
     expect(client.sent[0].content['m.relates_to']).toBeUndefined();
-    expect(String(client.sent[1].content.formatted_body)).toContain('>Ver el equipo</a>');
+    expect(String(client.sent[1].content.formatted_body)).toContain('>Ver los miembros</a>');
   });
 
   it('uses the installation\'s bot for what is about no workspace, and the workspace\'s own when it has one', async () => {

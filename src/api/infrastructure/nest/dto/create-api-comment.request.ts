@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { TicketDiscardReason } from '../../../../ticket/domain/enums/ticket-discard-reason.enum';
 
 export class CreateApiCommentRequest {
   @ApiProperty({
@@ -17,4 +18,21 @@ export class CreateApiCommentRequest {
   @IsString()
   @IsOptional()
   statusId?: string;
+
+  @ApiPropertyOptional({
+    enum: [TicketDiscardReason.DUPLICATE, TicketDiscardReason.SPAM, TicketDiscardReason.NO_RESPONSE, TicketDiscardReason.WONT_FIX],
+    example: TicketDiscardReason.DUPLICATE,
+    description: 'Why, when `statusId` is a discarded status: required there (400 without it), as when changing the status. Ignored otherwise.',
+  })
+  @IsEnum(TicketDiscardReason)
+  @IsOptional()
+  discardReason?: TicketDiscardReason;
+
+  @ApiPropertyOptional({
+    example: false,
+    description: 'An internal note: only members with access to the ticket read it, never the customer side, who gets no email about it. It does not count as a reply (no first response, no status change by itself). It never turns into a reply later.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  internal?: boolean;
 }

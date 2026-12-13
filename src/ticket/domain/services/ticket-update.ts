@@ -1,3 +1,5 @@
+import { TicketAiResultRepository } from '../repositories/ticket-ai-result.repository';
+import { aiSourceHash } from '../ticket-ai-source';
 import { EntityNotFoundError } from '../../../shared/domain/errors';
 import { Ticket } from '../entities/ticket';
 import { TicketPriority } from '../enums/ticket-priority.enum';
@@ -23,6 +25,8 @@ export class UpdateTicket {
   constructor(
     private readonly repository: TicketRepository,
     private readonly editDescription?: EditTicketDescription,
+    /** Given, the AI results of the old description go with it. */
+    private readonly aiResults?: TicketAiResultRepository,
   ) {}
 
   async execute(props: UpdateTicketProps): Promise<Ticket> {
@@ -31,12 +35,14 @@ export class UpdateTicket {
       throw new EntityNotFoundError('Ticket not found');
     }
 
+    let descriptionChanged = false;
     if (props.name !== undefined) ticket.name = props.name;
     if (props.description !== undefined && props.description !== ticket.description) {
       if (this.editDescription && props.editedById) {
         await this.editDescription.execute({ ticket, editedById: props.editedById });
       }
       ticket.description = sanitizeHtml(props.description);
+      descriptionChanged = true;
     }
     if (props.priority !== undefined) ticket.priority = props.priority;
     if (props.categoryId !== undefined) ticket.categoryId = props.categoryId;
@@ -47,6 +53,7 @@ export class UpdateTicket {
     if (props.customFields !== undefined) ticket.customFields = { ...ticket.customFields, ...props.customFields };
 
     await this.repository.update(ticket);
+    if (descriptionChanged && this.aiResults) await this.aiResults.deleteStale(ticket.getId(), aiSourceHash(ticket.description));
     return ticket;
   }
 }

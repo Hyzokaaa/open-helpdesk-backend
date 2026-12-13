@@ -108,6 +108,10 @@ export class TicketModel {
   @Column({ type: 'jsonb', default: { muted: [] } })
   customerNotices!: Record<string, unknown>;
 
+  /** What the team does not hear of it (TeamNotices): the events and the ways that are off. */
+  @Column({ type: 'jsonb', default: { muted: [], mutedChannels: [] } })
+  teamNotices!: Record<string, unknown>;
+
   @Column({ type: 'varchar', nullable: true })
   discardReason!: string | null;
 
@@ -125,9 +129,6 @@ export class TicketModel {
 
   @Column({ default: false })
   excludedFromMetrics!: boolean;
-
-  @Column({ type: 'jsonb', default: {} })
-  aiCache!: Record<string, { source: string; result: string }>;
 
   @ManyToOne(() => UserModel, { nullable: true })
   registeredBy!: UserModel | null;

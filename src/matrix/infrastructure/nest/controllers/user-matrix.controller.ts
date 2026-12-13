@@ -13,6 +13,7 @@ import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure
 import { FindMatrixDirectBot } from '../../../domain/services/matrix-direct-bot-find';
 import { ListMatrixDirectChats } from '../../../domain/services/matrix-direct-chats-list';
 import { ReconnectMatrixDirectChat } from '../../../domain/services/matrix-direct-chat-reconnect';
+import { ReadMatrixDirectChatState } from '../../../domain/services/matrix-direct-chat-state-read';
 import { OpenMatrixDirectRoom } from '../../../domain/services/matrix-direct-room-open';
 import { CloseMatrixDirectRooms } from '../../../domain/services/matrix-direct-rooms-close';
 import { StartMatrixIdentityVerification } from '../../../domain/services/matrix-identity-start';
@@ -31,6 +32,10 @@ import { TypeOrmMatrixBotRepository } from '../../typeorm/repositories/typeorm-m
 import { TypeOrmMatrixIdentityRepository } from '../../typeorm/repositories/typeorm-matrix-identity.repository';
 import { TypeOrmMatrixDirectRoomRepository } from '../../typeorm/repositories/typeorm-matrix-direct-room.repository';
 import { StartMatrixIdentityRequest, VerifyMatrixIdentityRequest } from '../dto/matrix-identity.request';
+import { FindMatrixWorkspacesWithoutBot } from '../../../domain/services/matrix-workspaces-without-bot-find';
+import { ReachMatrixDirectRoom } from '../../../domain/services/matrix-direct-room-reach';
+import { SendMatrixDirectTest } from '../../../domain/services/matrix-direct-test-send';
+import { SendMatrixDirectTestCommand } from '../../../application/commands/send-matrix-direct-test.command';
 
 /** The signed-in user's own Matrix account, where their personal notices go once verified. */
 @Controller('matrix/me')
@@ -51,7 +56,7 @@ export class UserMatrixController {
 
   @Get()
   get(@CurrentUser() user: AuthUser) {
-    return new GetMyMatrixQuery(this.identityRepository, this.findBot(), this.listChats(), new FindMatrixSetup(this.memberRepository, this.workspaceRepository, this.userRepository), this.botRepository).execute({ userId: user.userId, isSystemAdmin: user.isSystemAdmin });
+    return new GetMyMatrixQuery(this.identityRepository, this.findBot(), this.listChats(), new FindMatrixSetup(this.memberRepository, this.workspaceRepository, this.userRepository), this.botRepository, new ReadMatrixDirectChatState(this.client, this.cipher, this.directRoomRepository), new FindMatrixWorkspacesWithoutBot(this.botRepository, this.memberRepository, this.workspaceRepository)).execute({ userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 
   /** Sends a code to that Matrix account; the service spaces codes out and caps them per day. */
@@ -83,7 +88,7 @@ export class UserMatrixController {
     return result;
   }
 
-  /** After the user left or rejected one bot's chat: that bot invites them to a new one. */
+  /** After the user left, rejected or never accepted one bot's chat: that bot invites them to a new one. */
   @Post('chats/:botId/reconnect')
   @HttpCode(204)
   @Throttle({ default: { ttl: 60000, limit: 5 } })
@@ -91,6 +96,17 @@ export class UserMatrixController {
     const me = await this.userRepository.findById(user.userId);
     const service = new ReconnectMatrixDirectChat(this.client, this.cipher, this.identityRepository, this.listChats(), this.openRoom());
     await new ReconnectMatrixDirectChatCommand(service).execute({ userId: user.userId, botId, lang: me?.language ?? null });
+  }
+
+  /** A test notice to the user's chat with one bot, sent as real notices are, with what Matrix answered. */
+  @Post('chats/:botId/test')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60000, limit: 3 } })
+  async test(@CurrentUser() user: AuthUser, @Param('botId') botId: string) {
+    const me = await this.userRepository.findById(user.userId);
+    const reach = new ReachMatrixDirectRoom(this.idGenerator, this.client, this.cipher, this.directRoomRepository, this.auditLogRepository, this.openRoom());
+    const service = new SendMatrixDirectTest(this.cipher, this.client, this.identityRepository, this.listChats(), reach);
+    return new SendMatrixDirectTestCommand(service, this.idGenerator, this.auditLogRepository).execute({ userId: user.userId, botId, lang: me?.language ?? null });
   }
 
   /** Gives up the new ID being verified; the verified one goes on. */

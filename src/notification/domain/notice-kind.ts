@@ -15,7 +15,7 @@ export const NOTICE_CHANNELS: NoticeChannel[] = ['inApp', 'email', 'matrix'];
 export type NoticeAudience = 'workspace-admins' | 'system-admins' | 'given';
 
 /**
- * A kind of notice that is not about a ticket: someone joined the team, someone signed up, a
+ * A kind of notice that is not about a ticket: someone joined a workspace, someone signed up, a
  * payment failed… The core brings its own and an extension (cloud) adds more under NOTICE_KINDS,
  * so the core never knows what they are about. Every channel is on for every kind until the person
  * turns it off in their notification settings (a channel only sends once they set it up), so a new

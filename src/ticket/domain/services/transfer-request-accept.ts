@@ -20,6 +20,10 @@ interface AcceptTransferRequestProps {
 interface AcceptResult {
   request: TransferRequest;
   ticket: Ticket;
+  /** As the ticket was before: who had it and its status, for the assignment to be told */
+  previousAssigneeId: string | null;
+  previousStatus: TicketStatus;
+  previousStatusId: string;
 }
 
 export class AcceptTransferRequest {
@@ -51,6 +55,9 @@ export class AcceptTransferRequest {
       throw new DomainValidationError('Transfer request has expired');
     }
 
+    const previousAssigneeId = ticket.assigneeId;
+    const previousStatus = ticket.status;
+    const previousStatusId = ticket.statusId;
     ticket.assigneeId = request.targetUserId;
     if (isQueueStatus(ticket.status)) {
       applyStatus(ticket, await this.statuses.defaultFor(ticket.workspaceId, TicketStatus.PENDING));
@@ -61,6 +68,6 @@ export class AcceptTransferRequest {
     request.resolvedAt = new Date();
     await this.transferRequestRepository.update(request);
 
-    return { request, ticket };
+    return { request, ticket, previousAssigneeId, previousStatus, previousStatusId };
   }
 }

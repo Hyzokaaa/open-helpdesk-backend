@@ -557,4 +557,13 @@ describe('The Matrix settings of a workspace', () => {
     expect(settings.rooms[0].onlyTicketsWithoutOtherRoom).toBe(true);
     expect(settings.room?.id).toBe('room-1');
   });
+
+  it('shows a workspace admin which installation bot and server write its notices, without the token', async () => {
+    const bots = new MockMatrixBotRepository();
+    await bots.save(installationBot());
+    const settings = await new GetMatrixSettingsQuery(bots, new MockMatrixRoomRepository(), cipher, new FindMatrixRoomScope(new MockDepartmentRepository(), new MockProjectRepository(), new MockOrganizationRepository())).execute({ workspaceId: 'ws-1' });
+
+    expect(settings.ownBot).toBeNull();
+    expect(settings.installationBot).toEqual({ userId: '@helpdesk:example.org', homeserverUrl: 'https://m.example.org' });
+  });
 });

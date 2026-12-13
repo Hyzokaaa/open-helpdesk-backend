@@ -1,3 +1,8 @@
+import { hasInternalNoteTag } from '../../../email/templates/new-comment.template';
+import { User } from '../../../user/domain/entities/user';
+import { ForwardedEmail, isForwardSubject, readForwardedEmail } from '../forwarded-email';
+import { subjectTicketReferences } from '../subject-ticket-references';
+import { IsWorkspaceTeamMember } from '../../../workspace/domain/services/workspace-is-team-member';
 import { TicketReplyRecorder } from '../../../ticket/domain/services/ticket-record-reply';
 import { randomBytes } from 'crypto';
 import { Logger } from '@nestjs/common';
@@ -20,7 +25,7 @@ import { TicketCategoryRepository } from '../../../project/domain/repositories/t
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
 import { TicketCreatedEvent, NewCommentEvent, AutomatedCommentEvent } from '../../../email/domain/events';
 import { ParsedInboundEmail } from '../../infrastructure/imap/imap-email-parser';
-import { EvaluateEmailRules, EmailRuleResult } from '../../../email-rule/domain/services/email-rule-evaluate';
+import { EvaluateEmailRules, EmailRuleResult, MatchedEmailRule } from '../../../email-rule/domain/services/email-rule-evaluate';
 import { OrganizationRepository } from '../../../organization/domain/repositories/organization.repository';
 import { AutoEnrollOrganization } from '../../../organization/domain/services/organization-auto-enroll';
 import { RecordAutoCreated } from '../../../audit-log/domain/services/audit-log-record-auto-created';
@@ -30,6 +35,8 @@ import { ticketReferenceOf } from '../../../ticket/domain/ticket-reference';
 import { KeepEmailQuote } from '../../../ticket/domain/services/email-quote-keep';
 import { ExtractEmailReply } from './email-reply-extract';
 import { ResolveTicketCustomerNotices } from '../../../ticket/domain/services/ticket-customer-notices-resolve';
+import { mutesSomething, newTicketNoticeOff } from '../../../ticket/domain/team-notices';
+import { teamNoticesOnArrival } from '../team-notices-on-arrival';
 import { workspaceLanguage } from '../../../workspace/domain/workspace-language';
 import { ApplyEmailRuleEffects, RuleEffects, TicketFromRules } from './email-rule-effects-apply';
 import { AddressOwner, inboxRivals, receivedAddress, recipientsTaken } from '../../../mailbox/domain/mailbox-address-match';
@@ -47,12 +54,21 @@ export interface RouteInboundEmailResult {
   authorId?: string;
   /** The email rule that rejected the message, if one did. */
   rule?: { id: string | null; name: string | null };
-  /** The email rules that matched and acted on a new ticket, in the order they ran. */
-  appliedRules?: { id: string; name: string }[];
+  /** The email rules that matched and acted on a new ticket, in the order they ran, with what each did. */
+  appliedRules?: MatchedEmailRule[];
+  /** How many email rules were checked against a new ticket's email, so "none matched" can be told. */
+  rulesChecked?: number;
   /** What those rules did beyond the ticket's own fields (followers, people told, emails stopped…). */
   ruleEffects?: RuleEffects;
   /** Why a machine wrote the email (AutomaticEmailReason), when one did: it reached its ticket, and the helpdesk does not answer it. */
   automatic?: string;
+  /**
+   * An agent forwarded it: the ticket is the forwarded email's, filed by them on its sender's behalf.
+   * `reporterEmail` is that sender, as the ticket's activity names whom it was filed for.
+   */
+  forwardedBy?: { id: string; reporterEmail: string };
+  /** The reply was kept as an internal note: it answered the notice of one. */
+  internal?: boolean;
 }
 
 /**
@@ -151,6 +167,33 @@ export class RouteInboundEmail {
     if (parsed.sentByHelpdesk && await this.fromOwnAddress(parsed.fromAddress, [mailbox, ...(pollerMailbox && pollerMailbox !== mailbox && pollerMailbox.workspaceId === workspaceId ? [pollerMailbox] : [])], workspaceId)) {
       this.logger.warn(`Email from one of the helpdesk's own addresses rejected: ${parsed.fromAddress} — ${parsed.subject}`);
       return { action: 'rejected', reason: 'own-address' };
+    }
+
+    // An agent forwarding an email: the ticket is the email they forward, from whoever wrote it, filed
+    // by the agent (registered by them, theirs to work on). Only a new conversation, and only an agent
+    // the receiving server vouches for: anyone can write an agent's address in From. A customer
+    // forwarding someone else's email opens it as their own, as always
+    let forward: { by: User; note: string; assign: boolean } | null = null;
+    const forwardInfo = await this.agentForward(parsed, workspaceId, [mailbox, ...(pollerMailbox && pollerMailbox !== mailbox && pollerMailbox.workspaceId === workspaceId ? [pollerMailbox] : [])]);
+    if (forwardInfo) {
+      const { forwarder, forwarded, assign } = forwardInfo;
+      forward = { by: forwarder, note: forwarded.note, assign };
+      this.logger.log(`Forwarded by ${parsed.fromAddress}: opened for ${forwarded.fromAddress} — ${forwarded.subject}`);
+      // The forwarded email's files: an .eml's own instead of the .eml, never a signature's logos
+      const files = (forwarded.source === 'attachment'
+        ? [...parsed.attachments.filter((a) => a.mimeType !== 'message/rfc822'), ...(parsed.attachedMessage?.attachments ?? [])]
+        : parsed.attachments).filter((a) => !a.inline);
+      parsed = {
+        ...parsed,
+        fromAddress: forwarded.fromAddress,
+        fromName: forwarded.fromName,
+        subject: forwarded.subject || parsed.subject,
+        body: forwarded.body || '(No content)',
+        // The HTML part is the forward as a whole (note, header block and all): the text is the email
+        html: undefined,
+        date: forwarded.date ?? parsed.date,
+        attachments: files,
+      };
     }
 
     // 2. Evaluate email rules (before creating user/member)
@@ -252,12 +295,17 @@ export class RouteInboundEmail {
         }
       }
       if (ticket && !followUpOfId) {
+        // An agent answering by email the notice of an internal note writes a note too: what they
+        // say, and the note it quotes, never reach the customer
+        const agent = await new IsWorkspaceTeamMember(this.memberRepository, this.userRepository).execute({ workspaceId, userId: user.getId() });
+        const internal = agent && (await findReplied.answersInternalNote(parsed.thread, ticket.getId()) || hasInternalNoteTag(parsed.subject));
         // A reply: what the sender wrote becomes the comment, the quote is folded under it
         const extracted = new ExtractEmailReply().execute({ text: parsed.body, html: parsed.html });
         const comment = await this.createComment.execute({
           content: textToHtml(extracted.reply),
           ticketId: ticket.getId(),
           authorId: user.getId(),
+          ...(internal && { internal: true }),
         });
         await this.keepQuote?.execute({ ticketId: ticket.getId(), commentId: comment.getId(), quoted: extracted.quoted, method: extracted.method });
 
@@ -292,12 +340,14 @@ export class RouteInboundEmail {
             mailboxId: mailbox.getId(),
             ...(automatic && { automatic: true }),
             ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
+            ...(internal && { internal: true }),
           };
           this.eventPublisher.emit('comment.created', event);
-          if (!automatic) await this.recordReply?.execute({ ticketId: ticket.getId(), authorId: user.getId(), workspaceName: workspace.name, workspaceSlug: workspace.slug, source: 'email' });
+          // A note is not an answer: no first response, and a ticket waiting on the customer keeps waiting
+          if (!automatic && !internal) await this.recordReply?.execute({ ticketId: ticket.getId(), authorId: user.getId(), workspaceName: workspace.name, workspaceSlug: workspace.slug, source: 'email' });
         }
 
-        return { action: 'comment-added', ticketId: ticket.getId(), authorId: user.getId(), ...(automatic && { automatic }) };
+        return { action: 'comment-added', ticketId: ticket.getId(), authorId: user.getId(), ...(automatic && { automatic }), ...(internal && { internal: true }) };
       }
     }
 
@@ -318,7 +368,7 @@ export class RouteInboundEmail {
     }
 
     // What the rules set, checked against the workspace; the sender flagged before anything is sent
-    let fromRules: TicketFromRules = { assigneeId: ruleResult.assigneeId ?? null, projectId: null, customFields: {}, doNotEmail: ruleResult.doNotEmail ?? null };
+    let fromRules: TicketFromRules = { assigneeId: ruleResult.assigneeId ?? null, projectId: null, customFields: {}, doNotEmail: ruleResult.doNotEmail ?? null, customerMuted: null };
     let effects: RuleEffects = {};
     if (this.ruleEffects && ruleResult.appliedRules.length > 0) {
       ({ ticket: fromRules, effects } = await this.ruleEffects.before(ruleResult, workspaceId, user));
@@ -340,7 +390,9 @@ export class RouteInboundEmail {
       originDate: parsed.date ?? null,
       departmentId: ruleResult.departmentId ?? null,
       organizationId,
-      assigneeId: fromRules.assigneeId,
+      // A forward is the forwarder's to work on, unless a rule says whose it is
+      assigneeId: fromRules.assigneeId ?? (forward?.assign ? forward.by.getId() : null),
+      registeredById: forward?.by.getId() ?? null,
       projectId: fromRules.projectId,
       customFields: fromRules.customFields,
       statusId: ruleResult.statusId ?? null,
@@ -350,7 +402,10 @@ export class RouteInboundEmail {
       // Copied once: a later change of the mailbox leaves this ticket as it was born
       customerNotices: new ResolveTicketCustomerNotices().execute({
         mailbox: { id: mailbox.getId(), address: mailbox.address, customerNotices: mailbox.customerNotices },
-        rule: fromRules.doNotEmail,
+        // The notifications actions say what and by which ways; a plain "do not email" stops every email
+        rule: fromRules.customerMuted
+          ? { ...fromRules.customerMuted.rule, muted: fromRules.customerMuted.muted, mutedChannels: fromRules.customerMuted.mutedChannels }
+          : fromRules.doNotEmail,
         // A machine wrote it: the customer side gets nothing, so the helpdesk never answers a robot
         automaticSender: parsed.automatic ?? null,
       }),
@@ -358,6 +413,17 @@ export class RouteInboundEmail {
     });
 
     await this.keepQuote?.execute({ ticketId: ticket.getId(), commentId: null, quoted: opening.quoted, method: opening.method });
+
+    // What the team does not hear of it, before anyone is told: the rules' notifications, and a
+    // ticket a rule resolved on arrival without asking to tell the team
+    const teamNotices = teamNoticesOnArrival({
+      silence: ruleResult.teamSilenced,
+      resolvedQuietly: ticket.status === TicketStatus.RESOLVED && ruleResult.statusNotifiesTeam !== true ? ruleResult.statusRule : null,
+    });
+    if (mutesSomething(teamNotices)) {
+      ticket.teamNotices = teamNotices;
+      await this.ticketRepository.setTeamNotices(ticket.getId(), teamNotices);
+    }
 
     const ticketEvent: TicketCreatedEvent = {
       ticketId: ticket.getId(),
@@ -374,15 +440,18 @@ export class RouteInboundEmail {
       mailboxId: mailbox.getId(),
       receivedAddress,
       ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
-      // Resolved by a rule on arrival: the team hears of it only when the rule says so
-      ...(ticket.status === TicketStatus.RESOLVED && ruleResult.statusNotifiesTeam !== true && { quietForTeam: true }),
     };
     if (this.ruleEffects && ruleResult.appliedRules.length > 0) {
-      effects = await this.ruleEffects.after(ruleResult, ticket, { id: workspace.getId(), slug: workspace.slug }, effects, unassignedWork);
+      effects = await this.ruleEffects.after(ruleResult, ticket, { id: workspace.getId(), slug: workspace.slug }, effects, unassignedWork, newTicketNoticeOff(ticket.teamNotices));
     }
 
     // Files first, so the notices can carry them
     await this.uploadAttachments(parsed, ticket.getId(), null, user.getId());
+
+    // What the agent wrote above the forward is for the agents only: an internal note, told to nobody
+    if (forward?.note.trim()) {
+      await this.createComment.execute({ content: textToHtml(forward.note), ticketId: ticket.getId(), authorId: forward.by.getId(), internal: true });
+    }
 
     this.eventPublisher.emit('ticket.created', ticketEvent);
 
@@ -417,9 +486,34 @@ export class RouteInboundEmail {
       ticketId: ticket.getId(),
       authorId: user.getId(),
       ...(ruleResult.appliedRules.length > 0 ? { appliedRules: ruleResult.appliedRules } : {}),
+      ...(ruleResult.checked ? { rulesChecked: ruleResult.checked } : {}),
       ...(Object.keys(effects).length > 0 ? { ruleEffects: effects } : {}),
       ...(parsed.automatic ? { automatic: parsed.automatic } : {}),
+      ...(forward && { forwardedBy: { id: forward.by.getId(), reporterEmail: user.email } }),
     };
+  }
+
+  /**
+   * The email an agent forwards, when this is one to open as such: a new conversation, a forward
+   * whose sender can be read, written by an agent of the workspace the receiving server vouches for.
+   * Not when it carries the helpdesk's own email (it would open a ticket for the helpdesk itself), nor
+   * one that already belongs to a ticket (its reference in the subject): that stays the agent's email.
+   * The agent gets it assigned only if they are a member (a system admin may not be).
+   */
+  private async agentForward(parsed: ParsedInboundEmail, workspaceId: string, mailboxes: AddressOwner[]): Promise<{ forwarder: User; forwarded: ForwardedEmail; assign: boolean } | null> {
+    if (parsed.thread.ticketIds.length > 0 || parsed.thread.commentIds.length > 0) return null;
+    if (!parsed.senderAuthenticated || !isForwardSubject(parsed.subject)) return null;
+    // Who writes is checked before the body is read
+    const forwarder = await this.userRepository.findByEmail(parsed.fromAddress);
+    if (!forwarder || !(await new IsWorkspaceTeamMember(this.memberRepository, this.userRepository).execute({ workspaceId, userId: forwarder.getId() }))) return null;
+    const forwarded = readForwardedEmail(parsed);
+    if (!forwarded || forwarded.fromAddress === parsed.fromAddress.toLowerCase()) return null;
+    if (await this.fromOwnAddress(forwarded.fromAddress, mailboxes, workspaceId)) return null;
+    for (const reference of subjectTicketReferences(forwarded.subject)) {
+      if (await this.ticketRepository.findByReference(workspaceId, reference)) return null;
+    }
+    const member = await this.memberRepository.findByWorkspaceAndUser(workspaceId, forwarder.getId());
+    return { forwarder, forwarded, assign: !!member };
   }
 
   /**

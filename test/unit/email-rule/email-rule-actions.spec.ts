@@ -1,7 +1,7 @@
 import { EmailRule, RuleAction } from '../../../src/email-rule/domain/entities/email-rule';
 import { EmailRuleRepository } from '../../../src/email-rule/domain/repositories/email-rule.repository';
 import { EvaluateEmailRules, EmailRuleResult } from '../../../src/email-rule/domain/services/email-rule-evaluate';
-import { cleanActions, parseNotifyTargets } from '../../../src/email-rule/domain/email-rule-actions';
+import { actionsFromLegacy, cleanActions, parseNotifyTargets } from '../../../src/email-rule/domain/email-rule-actions';
 import { ruleCustomFieldValue } from '../../../src/email-rule/domain/email-rule-custom-field-value';
 import { EmailRuleActionType as Act } from '../../../src/email-rule/domain/enums/email-rule-action-type.enum';
 import { CustomFieldType } from '../../../src/custom-field/domain/enums/custom-field-type.enum';
@@ -57,10 +57,63 @@ const member = (userId: string, role: WorkspaceRole, emailsDisabled = false, wor
   new WorkspaceMember({ id: `m-${userId}`, workspaceId, userId, role, emailsDisabled });
 
 describe('New email rule actions: what is saved', () => {
-  it('gives do-not-email the narrow scope by default and refuses anything else', () => {
-    expect(cleanActions([{ type: Act.DO_NOT_EMAIL }])).toEqual([{ type: Act.DO_NOT_EMAIL, value: 'ticket' }]);
+  const notifications = (customerMuted: unknown, teamMuted: unknown, customerChannels: string[] = [], teamChannels: string[] = []) =>
+    ({ type: Act.NOTIFICATIONS, customerMuted, customerChannels, teamMuted, teamChannels });
+  // What the first version did: the customer's emails stopped (never the app), and only the "new ticket" notice kept from the team
+  const NO_EMAILS = [[], [], ['email']] as const;
+  const noEmails = (teamMuted: unknown = []) => notifications(NO_EMAILS[0], teamMuted, [...NO_EMAILS[2]]);
+
+  it('turns do-not-email for only its ticket into notifications that leave the customer out, keeps "sender" and refuses anything else', () => {
+    const teamOnly = [noEmails()];
+    expect(cleanActions([{ type: Act.DO_NOT_EMAIL }])).toEqual(teamOnly);
+    expect(cleanActions([{ type: Act.DO_NOT_EMAIL, value: 'ticket' }])).toEqual(teamOnly);
     expect(cleanActions([{ type: Act.DO_NOT_EMAIL, value: 'sender' }])).toEqual([{ type: Act.DO_NOT_EMAIL, value: 'sender' }]);
     expect(() => cleanActions([{ type: Act.DO_NOT_EMAIL, value: 'everyone' }])).toThrow(DomainValidationError);
+  });
+
+  it('takes the four first values of notifications as the settings they meant, and nothing else without settings', () => {
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, value: 'everyone' }])).toEqual([notifications([], [])]);
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, value: 'team-only' }])).toEqual([noEmails()]);
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, value: 'customer-only' }])).toEqual([notifications([], ['created'])]);
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, value: 'none' }])).toEqual([noEmails(['created'])]);
+    expect(() => cleanActions([{ type: Act.NOTIFICATIONS }])).toThrow(DomainValidationError);
+    expect(() => cleanActions([{ type: Act.NOTIFICATIONS, value: 'agents' }])).toThrow(DomainValidationError);
+  });
+
+  it('takes the events and the ways of each side, each checked and in order', () => {
+    // Only the rooms hear of it, and never of a reply; the customer gets no confirmation
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: ['received'], teamMuted: ['mention', 'customer-reply'], teamChannels: ['email', 'inApp', 'matrix'] }]))
+      .toEqual([notifications(['received'], ['customer-reply', 'mention'], [], ['inApp', 'email', 'matrix'])]);
+    // Every way off is nobody told of anything, on either side
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: [], teamMuted: ['created'], teamChannels: ['rooms', 'matrix', 'email', 'inApp'] }])).toEqual([notifications([], 'all')]);
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: ['reply'], customerChannels: ['email', 'inApp'], teamMuted: [] }])).toEqual([notifications('all', [])]);
+    expect(cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: 'all', customerChannels: ['email'], teamMuted: 'all', teamChannels: ['rooms'] }])).toEqual([notifications('all', 'all')]);
+    expect(() => cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: [], teamMuted: ['paged'] }])).toThrow(DomainValidationError);
+    expect(() => cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: [], teamMuted: [], teamChannels: ['sms'] }])).toThrow(DomainValidationError);
+    expect(() => cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: ['postcard'], teamMuted: [] }])).toThrow(DomainValidationError);
+    expect(() => cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: [], customerChannels: ['fax'], teamMuted: [] }])).toThrow(DomainValidationError);
+  });
+
+  it('reads the shape that only lived on development machines (ways and how long) as the nearest of today\'s settings', () => {
+    expect(actionsFromLegacy([{ type: Act.NOTIFICATIONS, customerMuted: ['received'], teamMuted: 'all', teamUntil: 'handled' } as never])).toEqual([notifications(['received'], 'all')]);
+    expect(actionsFromLegacy([{ type: Act.NOTIFICATIONS, customerMuted: 'all', teamMuted: 'all', teamUntil: 'created' } as never])).toEqual([noEmails(['created'])]);
+    expect(actionsFromLegacy([{ type: Act.NOTIFICATIONS, customerMuted: [], teamMuted: ['email'], teamUntil: 'handled' } as never])).toEqual([notifications([], [], [], ['email'])]);
+  });
+
+  it('reads rules saved before, with do-not-email for its ticket or one of the four values, in today\'s shape', () => {
+    expect(actionsFromLegacy([
+      { type: Act.DO_NOT_EMAIL, value: 'ticket' },
+      { type: Act.DO_NOT_EMAIL },
+      { type: Act.DO_NOT_EMAIL, value: 'sender' },
+      { type: Act.NOTIFICATIONS, value: 'customer-only' },
+      { type: Act.SET_PRIORITY, value: 'high' },
+    ])).toEqual([
+      noEmails(),
+      noEmails(),
+      { type: Act.DO_NOT_EMAIL, value: 'sender' },
+      notifications([], ['created']),
+      { type: Act.SET_PRIORITY, value: 'high' },
+    ]);
   });
 
   it('keeps "counts in the reports" on a status action only when it is asked for', () => {
@@ -148,6 +201,45 @@ describe('New email rule actions: running every matching rule', () => {
     expect(ticketOnly.doNotEmailSender).toBeUndefined();
     const sender = await evaluate(rule('Robots', [{ type: Act.DO_NOT_EMAIL, value: 'sender' }]));
     expect(sender.doNotEmailSender).toEqual({ id: 'Robots', name: 'Robots' });
+  });
+
+  it('silences the customer side, the team, both or neither, as the notifications say', async () => {
+    const run = async (value: string) => {
+      const r = await evaluate(rule('Quiet', [{ type: Act.NOTIFICATIONS, value }]));
+      return [!!r.doNotEmail, r.teamSilenced?.muted ?? null];
+    };
+    expect(await run('everyone')).toEqual([false, null]);
+    expect(await run('team-only')).toEqual([true, null]);
+    expect(await run('customer-only')).toEqual([false, ['created']]);
+    expect(await run('none')).toEqual([true, ['created']]);
+  });
+
+  it('turns off only the confirmation for the customer, and for the team the events and ways named', async () => {
+    const result = await evaluate(rule('Alerts', cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: ['received'], teamMuted: ['customer-reply'], teamChannels: ['inApp', 'email', 'matrix'] }])));
+    expect(result.doNotEmail).toBeUndefined();
+    expect(result.customerMuted).toEqual({ muted: ['received'], mutedChannels: [], rule: { id: 'Alerts', name: 'Alerts' } });
+    expect(result.teamSilenced).toEqual({ id: 'Alerts', name: 'Alerts', muted: ['customer-reply'], mutedChannels: ['inApp', 'email', 'matrix'] });
+  });
+
+  it('adds what every matching rule turns off up: a later rule cannot give back what an earlier one took', async () => {
+    const result = await evaluate(
+      rule('Robots', cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: [], teamMuted: ['created'], teamChannels: ['email'] }])),
+      rule('Everyone', [{ type: Act.NOTIFICATIONS, value: 'everyone' }]),
+      rule('Rooms', cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: ['received'], teamMuted: ['mention'], teamChannels: ['rooms'] }])),
+      rule('Abuse', [{ type: Act.NOTIFICATIONS, value: 'team-only' }]),
+    );
+    // Named after the first rule that turned something off; the events and the ways are everyone's
+    expect(result.teamSilenced).toEqual({ id: 'Robots', name: 'Robots', muted: ['created', 'mention'], mutedChannels: ['email', 'rooms'] });
+    expect(result.customerMuted).toEqual({ muted: ['received'], mutedChannels: ['email'], rule: { id: 'Rooms', name: 'Rooms' } });
+    // No email at all from the rule that turned the email way off
+    expect(result.doNotEmail).toEqual({ id: 'Abuse', name: 'Abuse' });
+  });
+
+  it('tells the customer side of nothing, in the app either, when a rule says nobody', async () => {
+    const result = await evaluate(rule('Silent', cleanActions([{ type: Act.NOTIFICATIONS, customerMuted: 'all', teamMuted: 'all' }])));
+    expect(result.customerMuted).toEqual({ muted: 'all', mutedChannels: [], rule: { id: 'Silent', name: 'Silent' } });
+    expect(result.doNotEmail).toEqual({ id: 'Silent', name: 'Silent' });
+    expect(result.teamSilenced).toEqual({ id: 'Silent', name: 'Silent', muted: 'all', mutedChannels: [] });
   });
 });
 
@@ -254,9 +346,9 @@ describe('What rules do around the ticket', () => {
 
   it('keeps only what belongs to the workspace: the team as assignee, its own projects, valid field values', async () => {
     const { ticket } = await effects.before(result({ assigneeId: 'customer', projectId: 'p-other', customFields: { level: 'high', gone: 'x' } }), 'ws', user('sender'));
-    expect(ticket).toEqual({ assigneeId: null, projectId: null, customFields: {}, doNotEmail: null });
+    expect(ticket).toEqual({ assigneeId: null, projectId: null, customFields: {}, doNotEmail: null, customerMuted: null });
     const ok = await effects.before(result({ assigneeId: 'agent-a', projectId: 'p1', customFields: { level: '3' } }), 'ws', user('sender'));
-    expect(ok.ticket).toEqual({ assigneeId: 'agent-a', projectId: 'p1', customFields: { level: 3 }, doNotEmail: null });
+    expect(ok.ticket).toEqual({ assigneeId: 'agent-a', projectId: 'p1', customFields: { level: 3 }, doNotEmail: null, customerMuted: null });
   });
 
   it('flags the sender only with the "sender" scope, and only a contact', async () => {
@@ -285,5 +377,14 @@ describe('What rules do around the ticket', () => {
     expect(notices[0]).toMatchObject({ kind: 'email-rule-notice', userIds: done.notified, ticket: { id: 't1' }, fromWorkspace: true });
     expect(notices[1]).toMatchObject({ kind: 'email-rule-unassigned', data: { rule: 'Alerts', status: status.name } });
     expect(done.unassignedWork).toEqual({ statusId: status.getId(), statusName: status.name });
+  });
+
+  it('tells the assignee and followers it names when the ticket was born with the team silenced, never the sender', async () => {
+    const ticket = makeTicket({ id: 't2', workspaceId: 'ws', reporterId: 'sender', assigneeId: 'admin' });
+    const rule = result({ participantIds: ['agent-a'], notify: { userIds: ['agent-a', 'admin', 'sender'], departmentIds: [], rules: [{ id: 'r', name: '3CX' }] } });
+    const normal = await effects.after(rule, ticket, { id: 'ws', slug: 'acme' }, {});
+    expect(normal.notified).toBeUndefined();
+    const silenced = await effects.after(rule, ticket, { id: 'ws', slug: 'acme' }, {}, undefined, true);
+    expect(silenced.notified?.sort()).toEqual(['admin', 'agent-a']);
   });
 });

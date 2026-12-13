@@ -1,3 +1,4 @@
+import { stopsEveryEmail } from '../../../../ticket/domain/customer-notices';
 import { publicStatusName } from '../../../../ticket-status/domain/ticket-status-public-name';
 import { RecordTicketReplyCommand } from '../../../../ticket/application/commands/record-ticket-reply.command';
 import { RecordTicketReply } from '../../../../ticket/domain/services/ticket-record-reply';
@@ -57,6 +58,7 @@ import { ReopenTicketCommand } from '../../../../ticket/application/commands/reo
 import { ReopenTicket } from '../../../../ticket/domain/services/ticket-reopen';
 import { ReopenTicketRequest } from '../../../../ticket/infrastructure/nest/dto/reopen-ticket.request';
 import { ListTicketCommentsQuery } from '../../../../comment/application/queries/list-ticket-comments.query';
+import { TypeOrmTicketAiResultRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-ai-result.repository';
 import { TypeOrmTicketRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket.repository';
 import { TypeOrmWorkspaceTicketStatusRepository } from '../../../../ticket-status/infrastructure/typeorm/repositories/typeorm-workspace-ticket-status.repository';
 import { TicketStatusCatalog } from '../../../../ticket-status/domain/ticket-status-catalog';
@@ -165,6 +167,7 @@ export class ApiController {
     @Inject() private readonly tagRepository: TypeOrmTagRepository,
     @Inject() private readonly organizationRepository: TypeOrmOrganizationRepository,
     config: ConfigService,
+    @Inject() private readonly ticketAiResultRepository: TypeOrmTicketAiResultRepository,
   ) {
     this.tokenExchangeTtl = tokenExchangeTtlFromConfig(config);
   }
@@ -250,7 +253,7 @@ export class ApiController {
     const workspaceId = this.resolveWorkspaceId(user);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const ensureAccess = new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository);
-    const query = new GetTicketQuery(this.ticketRepository, ensureAccess, undefined);
+    const query = new GetTicketQuery(this.ticketRepository, ensureAccess);
     const ticket = await query.execute({
       ticketId: id,
       workspaceId,
@@ -258,7 +261,7 @@ export class ApiController {
       isSystemAdmin: user.isSystemAdmin,
     });
     // emailsDisabled stays for integrations written before customerNotices: derived, read-only
-    return { ...withStatusName(ticket, await this.statusNames(workspaceId)), emailsDisabled: ticket.customerNotices.muted === 'all' };
+    return { ...withStatusName(ticket, await this.statusNames(workspaceId)), emailsDisabled: stopsEveryEmail(ticket.customerNotices) };
   }
 
   @Post('tickets')
@@ -428,7 +431,7 @@ export class ApiController {
       body.tagIds !== undefined || body.customFields !== undefined;
 
     if (hasFieldUpdates) {
-      const updateService = new UpdateTicket(this.ticketRepository);
+      const updateService = new UpdateTicket(this.ticketRepository, undefined, this.ticketAiResultRepository);
       const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
       const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
       const updateCommand = new UpdateTicketCommand(updateService, this.ticketRepository, ensurePermission, auditLog, validateCustomFields, this.createEnsureReferences(), this.createResolveLabels(), this.eventPublisher);
@@ -601,6 +604,7 @@ export class ApiController {
         this.eventPublisher,
         auditLog,
       ),
+      new IsWorkspaceTeamMember(this.memberRepository, this.userRepository),
     );
     return command.execute({
       content: body.content,
@@ -610,6 +614,8 @@ export class ApiController {
       isSystemAdmin: user.isSystemAdmin,
       apiKeyId: user.apiKeyId,
       statusId: body.statusId,
+      discardReason: body.discardReason,
+      internal: body.internal,
     });
   }
 
