@@ -1,3 +1,5 @@
+import { TicketAssignee } from '../../domain/ticket-assignees';
+import { EnsureTicketAssignees } from '../../domain/services/ticket-ensure-assignees';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { Command } from '../../../shared/domain/command';
 import { AccessDeniedError } from '../../../shared/domain/errors';
@@ -19,8 +21,8 @@ interface Props extends TicketStatusRequest {
   ticketId: string;
   reason: TicketReopenReason;
   note: string;
-  /** Who takes it; left out, whoever had it. Choosing needs the assign permission. */
-  assigneeId?: string | null;
+  /** Who takes it (agents and teams); left out, whoever had it. Choosing needs the assign permission. */
+  assignees?: TicketAssignee[];
   // status or statusId: where it goes back to (the queue, pending or in progress); left out, In progress
   workspaceId: string;
   workspaceName: string;
@@ -43,7 +45,7 @@ export interface ReopenTicketResponse {
   id: string;
   status: string;
   statusId: string;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
   reopenCount: number;
   lastReopen: TicketReopen;
 }
@@ -55,6 +57,10 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
     private readonly eventPublisher: EventPublisher,
     private readonly createAuditLog: CreateAuditLogEntry,
     private readonly describeUser: DescribeUser = async () => null,
+    /** Checks the teams chosen are of the workspace; left out, teams chosen are not checked here. */
+    private readonly ensureAssignees?: EnsureTicketAssignees,
+    /** Names agents and teams for the audit log; left out, teams show by id. */
+    private readonly describeAssignees?: (list: TicketAssignee[]) => Promise<string | null>,
   ) {}
 
   async execute(props: Props): Promise<ReopenTicketResponse> {
@@ -67,14 +73,18 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
         isSystemAdmin: props.isSystemAdmin,
       });
       // Sending it to the queue is choosing nobody, so it needs the same permission
-      const choosesWho = props.assigneeId !== undefined
+      const choosesWho = props.assignees !== undefined
         || ((!!props.status || !!props.statusId) && isQueueStatus((await this.reopenTicket.target(props.workspaceId, props)).behaviour));
       if (choosesWho && !props.isSystemAdmin && !hasPermission(ctx.role, PERMISSIONS.TICKET_ASSIGN)) {
         throw new AccessDeniedError('Choosing who takes it needs the assign permission');
       }
+      if (props.assignees && this.ensureAssignees) {
+        // Teams must be of the workspace; agents who cannot take tickets drop out in the service, as before
+        await this.ensureAssignees.execute(props.workspaceId, props.assignees.filter((a) => a.type === 'team'));
+      }
     }
 
-    const { ticket, previousStatus, previousStatusId, previousAssigneeId, reopen } = await this.reopenTicket.execute({
+    const { ticket, previousStatus, previousStatusId, previousAssignees, reopen } = await this.reopenTicket.execute({
       ticketId: props.ticketId,
       workspaceId: props.workspaceId,
       userId: props.userId,
@@ -83,7 +93,7 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       windowDays: props.windowDays,
       reason: props.reason,
       note: props.note,
-      assigneeId: byCustomer ? undefined : props.assigneeId,
+      assignees: byCustomer ? undefined : props.assignees,
       status: byCustomer ? undefined : props.status,
       statusId: byCustomer ? undefined : props.statusId,
     });
@@ -114,7 +124,7 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       reason: reopen.reason,
       note: reopen.note,
       previousResolvedById: reopen.previousResolvedById,
-      assigneeId: ticket.assigneeId,
+      assignees: ticket.assignees,
       reopenCount: ticket.reopenCount,
       ...workspace,
       ...(props.withoutCustomerEmails && { withoutCustomerEmails: true }),
@@ -123,6 +133,11 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
 
     // People by name, as the other ticket entries store them: the log reads without lookups
     const label = async (id: string | null) => (id ? await this.describeUser(id) : null);
+    const labels = async (list: TicketAssignee[]) => {
+      if (this.describeAssignees) return this.describeAssignees(list);
+      const names = await Promise.all(list.map((a) => (a.type === 'agent' ? this.describeUser(a.id) : Promise.resolve(`${a.id} (team)`))));
+      return names.filter(Boolean).join(', ') || null;
+    };
     await this.createAuditLog.execute({
       action: AuditAction.TICKET_REOPENED,
       category: AuditCategory.TICKET,
@@ -135,8 +150,8 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       metadata: {
         ...(props.apiKeyId ? { apiKeyId: props.apiKeyId } : {}),
         ticketName: ticket.name,
-        before: { status: previousStatus, assignee: await label(previousAssigneeId) },
-        after: { status: ticket.status, assignee: await label(ticket.assigneeId) },
+        before: { status: previousStatus, assignee: await labels(previousAssignees) },
+        after: { status: ticket.status, assignee: await labels(ticket.assignees) },
         beforeStatusId: previousStatusId,
         afterStatusId: ticket.statusId,
         reason: reopen.reason,
@@ -151,7 +166,7 @@ export class ReopenTicketCommand implements Command<Props, ReopenTicketResponse>
       id: ticket.getId(),
       status: ticket.status,
       statusId: ticket.statusId,
-      assigneeId: ticket.assigneeId,
+      assignees: ticket.assignees,
       reopenCount: ticket.reopenCount,
       lastReopen: reopen,
     };

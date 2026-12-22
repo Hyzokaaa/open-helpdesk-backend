@@ -1,3 +1,4 @@
+import { EnsureCanManageCollaborators } from '../../../../src/ticket/domain/services/ticket-ensure-can-manage-collaborators';
 import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { ParticipantRole } from '../../../../src/ticket/domain/enums/participant-role.enum';
@@ -36,6 +37,16 @@ describe('Ticket followers', () => {
     w.participants.seed(new TicketParticipant({ id: 'p-1', ticketId: 'ticket-a', userId: 'agent-a', role: ParticipantRole.FOLLOWER }));
   });
 
+  it('a contact is never made a collaborator: they would read the notes the day they joined the agents', async () => {
+    const command = new AddTicketParticipantCommand(
+      new AddTicketParticipant(w.ids, w.participants), w.ensureTicketAccess(), w.ensurePermission(), w.members, w.auditLog(),
+      undefined, new EnsureCanManageCollaborators(w.tickets, w.members), w.participants,
+    );
+    const add = (targetUserId: string) => command.execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'admin-a', isSystemAdmin: false, targetUserId, role: ParticipantRole.COLLABORATOR });
+    await expect(add('other-user-a')).rejects.toThrow(DomainValidationError);
+    await expect(add('agent-a')).resolves.toEqual({ added: true });
+  });
+
   describe('listing', () => {
     it('a user who cannot see the ticket does not learn who follows it', async () => {
       await expect(list().execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'other-user-a', isSystemAdmin: false }))
@@ -54,6 +65,14 @@ describe('Ticket followers', () => {
       expect(result).toEqual([{ id: 'p-1', userId: 'agent-a', firstName: 'agent-a', lastName: 'Test', email: null, role: 'follower' }]);
       expect(findByIds).toHaveBeenCalledTimes(1);
       expect(findById).not.toHaveBeenCalled();
+    });
+
+    it('the reporter never sees who collaborates on it: the staff sees everyone', async () => {
+      await w.participants.add(new TicketParticipant({ id: 'p-2', ticketId: 'ticket-a', userId: 'admin-a', role: ParticipantRole.COLLABORATOR }));
+      const forCustomer = await list().execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'reporter-a', isSystemAdmin: false });
+      expect(forCustomer.map((p) => [p.userId, p.role])).toEqual([['agent-a', 'follower']]);
+      const forStaff = await list().execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'agent-a', isSystemAdmin: false });
+      expect(forStaff.map((p) => [p.userId, p.role])).toEqual([['agent-a', 'follower'], ['admin-a', 'collaborator']]);
     });
 
     it('the team sees the followers with their email', async () => {

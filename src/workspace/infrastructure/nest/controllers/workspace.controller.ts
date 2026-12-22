@@ -189,6 +189,8 @@ import { UpdateMemberPreferences } from "../../../domain/services/workspace-memb
 import { GetMemberDetailQuery } from "../../../application/queries/get-member-detail.query";
 import { UpdateMemberPreferencesRequest } from "../dto/update-member-preferences.request";
 import { SetMemberSuspended } from "../../../domain/services/workspace-member-set-suspended";
+import { FindOrCreateOwnerAccount } from "../../../../account/domain/services/account-find-or-create-for-owner";
+import { WORKSPACE_MEMBER_SUSPENSION_CHANGED_EVENT, WorkspaceMemberSuspensionChangedEvent } from "../../../domain/workspace-member-events";
 import { ChangeMemberLoginEmail } from "../../../domain/services/workspace-member-change-email";
 import { EnsureWorkspaceManagesMember } from "../../../domain/services/workspace-member-ensure-managed";
 import { SetMemberCustomerNotices } from "../../../domain/services/workspace-member-set-customer-notices";
@@ -293,6 +295,8 @@ export class WorkspaceController {
       auditLog,
       seedCategories,
       new SeedDefaultTicketStatuses(this.idGenerator, this.ticketStatusRepository),
+      new FindOrCreateOwnerAccount(this.idGenerator, this.accountRepository),
+      this.eventPublisher,
     );
     const creator = await this.userRepository.findById(user.userId);
     return command.execute({
@@ -303,6 +307,7 @@ export class WorkspaceController {
       creatorUserId: user.userId,
       creatorIsSystemAdmin: user.isSystemAdmin,
       accountId: account?.getId(),
+      creatorFirstName: creator?.firstName ?? '',
     });
   }
 
@@ -429,6 +434,7 @@ export class WorkspaceController {
       this.accountRepository,
       this.ticketReferenceRepository,
       this.memberRepository,
+      this.emailSenderRepository,
     );
     const result = await query.execute({
       slug,
@@ -671,13 +677,12 @@ export class WorkspaceController {
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
     const targetUser = await this.userRepository.findById(userId);
-    const targetMember = await this.memberRepository.findByWorkspaceAndUser(workspaceId, userId);
     const service = new ChangeWorkspaceMemberRole(this.memberRepository);
     const auditLog = new CreateAuditLogEntry(
       this.idGenerator,
       this.auditLogRepository,
     );
-    const command = new ChangeMemberRoleCommand(service, auditLog);
+    const command = new ChangeMemberRoleCommand(service, auditLog, this.eventPublisher);
     const result = await command.execute({
       workspaceId,
       targetUserId: userId,
@@ -687,7 +692,6 @@ export class WorkspaceController {
       targetLabel: targetUser
         ? `${targetUser.firstName} ${targetUser.lastName} (${targetUser.email})`
         : userId,
-      previousRole: targetMember?.role,
     });
 
     if (targetUser?.autoCreated && body.role !== "user") {
@@ -771,6 +775,8 @@ export class WorkspaceController {
       actorIsSystemAdmin: user.isSystemAdmin,
     });
     if (changed) {
+      const event: WorkspaceMemberSuspensionChangedEvent = { workspaceId, userId, suspended, actorId: user.userId };
+      this.eventPublisher.emit(WORKSPACE_MEMBER_SUSPENSION_CHANGED_EVENT, event);
       const target = await this.userRepository.findById(userId);
       await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
         action: suspended ? AuditAction.WORKSPACE_MEMBER_SUSPENDED : AuditAction.WORKSPACE_MEMBER_UNSUSPENDED,
@@ -1903,7 +1909,7 @@ export class WorkspaceController {
       // The mailbox it sends as, with that mailbox's server; never its passwords
       mailboxId: sender.mailboxId,
       mailbox: linked
-        ? { id: linked.getId(), address: linked.address, fromName: linked.fromName, smtpHost: linked.smtpHost }
+        ? { id: linked.getId(), address: linked.address, fromName: linked.fromName, fromAddress: linked.fromAddress, smtpHost: linked.smtpHost }
         : null,
     };
   }
@@ -2053,7 +2059,7 @@ export class WorkspaceController {
       // workspace that can be the sender
       const mailbox = await this.mailboxRepository.findById(body.mailboxId);
       ensureCanBeWorkspaceSender(mailbox, workspaceId);
-      const mailboxConfig = mailbox.smtpConfig(null);
+      const mailboxConfig = mailbox.smtpConfig();
       if (!mailboxConfig?.pass) return PASSWORD_REQUIRED;
       config = mailboxConfig;
       mailboxAddress = mailbox.address;

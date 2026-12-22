@@ -5,6 +5,8 @@ import { CreateAuditLogEntry } from '../../../audit-log/domain/services/audit-lo
 import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
+import { EventPublisher } from '../../../shared/domain/event-publisher';
+import { WORKSPACE_MEMBER_ROLE_CHANGED_EVENT, WorkspaceMemberRoleChangedEvent } from '../../domain/workspace-member-events';
 
 interface Props {
   workspaceId: string;
@@ -13,8 +15,6 @@ interface Props {
   requestingUserId: string;
   isSystemAdmin: boolean;
   targetLabel: string;
-  /** The role before the change, read by the caller. */
-  previousRole?: WorkspaceRole;
 }
 
 export interface ChangeMemberRoleResponse {
@@ -26,10 +26,22 @@ export class ChangeMemberRoleCommand implements Command<Props, ChangeMemberRoleR
   constructor(
     private readonly changeRole: ChangeWorkspaceMemberRole,
     private readonly createAuditLog: CreateAuditLogEntry,
+    private readonly eventPublisher: EventPublisher,
   ) {}
 
   async execute(props: Props): Promise<ChangeMemberRoleResponse> {
-    const member = await this.changeRole.execute(props);
+    const { member, previousRole } = await this.changeRole.execute(props);
+
+    if (previousRole !== member.role) {
+      const changed: WorkspaceMemberRoleChangedEvent = {
+        workspaceId: props.workspaceId,
+        userId: member.userId,
+        previousRole,
+        role: member.role,
+        actorId: props.requestingUserId,
+      };
+      this.eventPublisher.emit(WORKSPACE_MEMBER_ROLE_CHANGED_EVENT, changed);
+    }
 
     await this.createAuditLog.execute({
       action: AuditAction.MEMBER_ROLE_CHANGED,
@@ -39,12 +51,12 @@ export class ChangeMemberRoleCommand implements Command<Props, ChangeMemberRoleR
       workspaceId: props.workspaceId,
       metadata: {
         target: props.targetLabel,
-        ...(props.previousRole ? { before: { role: props.previousRole } } : {}),
+        before: { role: previousRole },
         after: { role: props.newRole },
       },
       category: AuditCategory.WORKSPACE,
       // Gaining or losing admin is what matters most in a role change
-      level: props.previousRole === WorkspaceRole.ADMIN || props.newRole === WorkspaceRole.ADMIN
+      level: previousRole === WorkspaceRole.ADMIN || props.newRole === WorkspaceRole.ADMIN
         ? AuditLevel.WARNING
         : AuditLevel.INFO,
       source: 'ui',

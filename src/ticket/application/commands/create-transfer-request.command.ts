@@ -1,4 +1,5 @@
 import { Command } from '../../../shared/domain/command';
+import { isRequesterOnly } from '../../domain/ticket-requester-side';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { CreateTransferRequest } from '../../domain/services/transfer-request-create';
 import { EnsureTicketAccess } from '../../domain/services/ticket-ensure-access';
@@ -104,8 +105,9 @@ export class CreateTransferRequestCommand implements Command<Props, CreateTransf
     };
     this.eventPublisher.emit('transfer-request.created', event);
 
-    // The target follows the ticket so they can read it while deciding.
-    await this.followTicket.execute({
+    // The target follows the ticket so they can read it while deciding; not the agent who asked for
+    // it, who reads it already as its requester
+    if (!isRequesterOnly(ticket, props.targetUserId)) await this.followTicket.execute({
       ticketId: props.ticketId,
       workspaceId: props.workspaceId,
       userId: props.targetUserId,

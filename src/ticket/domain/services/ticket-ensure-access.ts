@@ -1,4 +1,7 @@
-import { AccessDeniedError, EntityNotFoundError } from '../../../shared/domain/errors';
+import { TicketTeamParticipantRepository } from '../repositories/ticket-team-participant.repository';
+import { isDirectAssignee } from '../ticket-assignees';
+import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
+import { isRequesterOnly } from '../ticket-requester-side';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS, hasPermission } from '../../../workspace/domain/permissions';
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
@@ -17,11 +20,15 @@ export type TicketAccessLevel = 'full' | 'readonly';
 export interface TicketViewer {
   level: TicketAccessLevel;
   isTeam: boolean;
+  /** Of the workspace's staff (or a system admin), whatever their part in this ticket: who works on it is not hidden from them. */
+  isStaff: boolean;
+  /** An agent who sees it as its requester: they do not make themselves follow it (somebody else can). */
+  asRequester?: boolean;
 }
 
 /**
- * The one place a participant's role becomes access. Collaborators are not assigned anywhere yet,
- * so they get what followers get until it is decided what more they may do.
+ * The one place a participant's role becomes access. Neither edits the ticket: a collaborator reads
+ * and writes its internal notes besides, which `isTeam` says.
  */
 const PARTICIPANT_ACCESS: Record<ParticipantRole, TicketAccessLevel> = {
   [ParticipantRole.FOLLOWER]: 'readonly',
@@ -40,6 +47,8 @@ export class EnsureTicketAccess {
     private readonly ticketRepository: TicketRepository,
     private readonly ensurePermission: EnsureWorkspacePermission,
     private readonly participantRepository: TicketParticipantRepository,
+    /** Teams following or collaborating; left out, only people count. */
+    private readonly teamParticipants?: TicketTeamParticipantRepository,
   ) {}
 
   /**
@@ -67,20 +76,47 @@ export class EnsureTicketAccess {
       throw new EntityNotFoundError('Ticket not found');
     }
 
-    if (!ctx || hasPermission(ctx.role, PERMISSIONS.TICKET_VIEW)) return { level: 'full', isTeam: isTeam(ctx) };
+    if (!ctx || hasPermission(ctx.role, PERMISSIONS.TICKET_VIEW)) return { level: 'full', isTeam: isTeam(ctx), isStaff: isTeam(ctx) };
 
     const isAgent = ctx.role === WorkspaceRole.AGENT;
+    const participants = await this.participantRepository.findByTicketId(props.ticketId);
+    // Their own part, or the one a team of theirs has: collaborating beats following
+    const direct = participants.find((p) => p.userId === props.userId)?.role ?? null;
+    const throughTeams = this.teamParticipants && isAgent ? await this.teamParticipants.roleThroughTeams(props.ticketId, props.userId) : null;
+    const role = direct === ParticipantRole.COLLABORATOR || throughTeams === ParticipantRole.COLLABORATOR
+      ? ParticipantRole.COLLABORATOR
+      : direct ?? throughTeams;
+
+    // An agent who asked for it sees it as anyone who asks: they read and answer it, never its
+    // internal notes (following it does not change that: following is not working on it), unless
+    // they themselves collaborate on it (a team of theirs doing so is not enough). While it waits in the queue they can take it like any other; once it
+    // is theirs they are the team on it.
+    if (isAgent && isRequesterOnly(ticket, props.userId)) {
+      const level: TicketAccessLevel = isQueueStatus(ticket.status) ? 'full' : 'readonly';
+      return { level, isTeam: direct === ParticipantRole.COLLABORATOR, isStaff: true, asRequester: true };
+    }
+
     const hasDirectAccess = isAgent
-      ? (ticket.assigneeId === props.userId || isQueueStatus(ticket.status))
+      // Assigned directly or through a team of theirs: it is their work
+      ? (isQueueStatus(ticket.status) || isDirectAssignee(ticket, props.userId) || (await this.ticketRepository.isAssignedTo(ticket.getId(), props.userId)))
       : ticket.reporterId === props.userId;
 
-    if (hasDirectAccess) return { level: 'full', isTeam: isTeam(ctx) };
+    if (hasDirectAccess) return { level: 'full', isTeam: isTeam(ctx), isStaff: isTeam(ctx) };
 
-    const participants = await this.participantRepository.findByTicketId(props.ticketId);
-    const participant = participants.find((p) => p.userId === props.userId);
-    if (participant) return { level: PARTICIPANT_ACCESS[participant.role], isTeam: isTeam(ctx) };
+    // Following is not working on it: an agent who only follows it reads it without its internal notes
+    if (role) return { level: PARTICIPANT_ACCESS[role], isTeam: isAgent ? role === ParticipantRole.COLLABORATOR : isTeam(ctx), isStaff: isTeam(ctx) };
 
     throw new AccessDeniedError('You do not have access to this ticket');
+  }
+
+  /**
+   * Following it oneself: anyone who can see it, except an agent who asked for it and does not have
+   * it: they hear of it as its requester already. Somebody else may still add them.
+   */
+  async ensureCanFollowThemselves(props: Props): Promise<void> {
+    if ((await this.viewer(props)).asRequester) {
+      throw new DomainValidationError('You asked for this ticket: somebody else can add you as a follower', 'requester-cannot-follow');
+    }
   }
 
   /** Commenting and adding files: open to everyone who can see the ticket, participants included. */

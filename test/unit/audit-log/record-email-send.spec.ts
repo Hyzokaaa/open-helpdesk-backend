@@ -49,6 +49,14 @@ describe('Recording an email send', () => {
     expect(entry.metadata).not.toHaveProperty('via');
   });
 
+  it('records an email its mailbox could not send as not sent, with why, as a setting to fix', async () => {
+    await record({ success: false, cannotSend: 'no-workspace-sender', via: 'mailbox', mailboxId: 'mb-1' });
+    const entry = repository.entries[0];
+    expect(entry.action).toBe(AuditAction.EMAIL_SEND_FAILED);
+    expect(entry.level).toBe(AuditLevel.WARNING);
+    expect(entry.metadata).toMatchObject({ reason: 'no-workspace-sender', mailboxId: 'mb-1' });
+  });
+
   it('files an email about another record under that record and its actor', async () => {
     await record({ success: true }, { ticketId: null, entityType: 'invitation', entityId: 'inv-1', userId: 'u-1', source: 'ui' });
     const entry = repository.entries[0];

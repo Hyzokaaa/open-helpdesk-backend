@@ -4,7 +4,7 @@ import { TicketDiscardReason } from '../../../../ticket/domain/enums/ticket-disc
 
 export class CreateApiCommentRequest {
   @ApiProperty({
-    description: 'Comment body. HTML is accepted and sanitized on the server.',
+    description: 'Comment body. HTML is accepted and sanitized on the server. Mention a person with `@[Name](<user id>)` and a team with `@[Name](team:<team id>)` (a `]` or `\\` in the name is written `\\]` or `\\\\`): in a reply they follow the ticket, in an internal note they collaborate on it (they read its internal notes); every agent of a team mentioned is told.',
     example: '<p>We have reset your password, please try again.</p>',
   })
   @IsString()

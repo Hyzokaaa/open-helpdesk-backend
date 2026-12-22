@@ -5,7 +5,7 @@ import { TeamNoticeChannel, TicketTeamNotice } from '../../../ticket/domain/enum
 import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
 import { isTeamNoticeMuted, mutesSomething } from '../../../ticket/domain/team-notices';
 import { CustomerNoticeChannel, isCustomerNoticeMuted } from '../../../ticket/domain/customer-notices';
-import { isCustomerSide } from '../../../email/domain/services/email-opt-outs';
+import { isCustomerSideOf } from '../../../email/domain/services/email-opt-outs';
 
 /** A person's own ways of being told. */
 export type PersonalChannel = 'inApp' | 'email' | 'matrix';
@@ -46,9 +46,10 @@ export class TicketNoticeSilence {
     if (!teamOff && !customerOff) return null;
 
     const members = new Map((await this.memberRepository.findByWorkspaceId(props.workspaceId)).map((m) => [m.userId, m]));
-    const customers = new Set(props.users.filter((u) => isCustomerSide(members.get(u.getId()), u)).map((u) => u.getId()));
+    const customers = new Set(props.users.filter((u) => isCustomerSideOf(ticket, members.get(u.getId()), u)).map((u) => u.getId()));
     return (channel, userId) => {
-      if (customers.has(userId)) return customerOff && channel === 'inApp';
+      // A customer's personal chat (an agent who asked for it) goes with its notices in the app
+      if (customers.has(userId)) return customerOff && (channel === 'inApp' || channel === 'matrix');
       return teamOff && isTeamNoticeMuted(ticket.teamNotices, TEAM_CHANNELS[channel], props.teamNotice!);
     };
   }

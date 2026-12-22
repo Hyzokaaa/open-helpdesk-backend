@@ -6,8 +6,9 @@ interface Props {
   workspaceId: string;
   /** The room's ID (!…), never an alias: aliases are resolved when the room is saved. */
   roomId: string;
-  /** At most one of the three is set: the room hears of that department's, project's or organization's tickets; none for every ticket of the workspace. */
+  /** At most one of the four is set: the room hears of that department's, team's, project's or organization's tickets; none for every ticket of the workspace. */
   departmentId: string | null;
+  teamId?: string | null;
   projectId?: string | null;
   organizationId?: string | null;
   /** A room for the whole workspace may leave out the tickets another room already hears of. */
@@ -29,6 +30,7 @@ export class MatrixRoom {
   workspaceId: string;
   roomId: string;
   departmentId: string | null;
+  teamId: string | null;
   projectId: string | null;
   organizationId: string | null;
   onlyTicketsWithoutOtherRoom: boolean;
@@ -44,6 +46,7 @@ export class MatrixRoom {
     this.workspaceId = props.workspaceId;
     this.roomId = props.roomId;
     this.departmentId = props.departmentId;
+    this.teamId = props.teamId ?? null;
     this.projectId = props.projectId ?? null;
     this.organizationId = props.organizationId ?? null;
     this.onlyTicketsWithoutOtherRoom = props.onlyTicketsWithoutOtherRoom ?? false;

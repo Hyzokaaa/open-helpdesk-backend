@@ -1,3 +1,4 @@
+import { WRONG_CURRENT_PASSWORD } from '../../../domain/services/user-change-password';
 import { SetUserEmails } from '../../../domain/services/user-set-emails';
 import {
   BadRequestException,
@@ -18,7 +19,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { InvalidCredentialsError } from '../../../../shared/domain/errors';
+import { DomainValidationError } from '../../../../shared/domain/errors';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../../../../shared/nest/decorators/current-user.decorator';
 import { SkipEmailVerification } from '../../../../shared/nest/decorators/skip-email-verification.decorator';
@@ -300,7 +301,7 @@ export class UserController {
       });
     } catch (error) {
       // A wrong current password from inside a session can be someone at an unlocked computer
-      if (error instanceof InvalidCredentialsError) {
+      if (error instanceof DomainValidationError && error.code === WRONG_CURRENT_PASSWORD) {
         await new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository).execute({
           action: AuditAction.USER_PASSWORD_CHANGE_FAILED,
           entityType: 'user',

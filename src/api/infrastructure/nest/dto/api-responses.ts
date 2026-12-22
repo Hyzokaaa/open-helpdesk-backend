@@ -15,6 +15,15 @@ import { WorkspaceRole } from '../../../../workspace/domain/enums/workspace-role
 const ULID = '01JABCDEF0123456789ABCDEFG';
 
 /** Mirrors TicketListItem (list-tickets.query.ts). */
+/** An agent or a team a ticket is assigned to. */
+export class ApiTicketAssignee {
+  @ApiProperty({ enum: ['agent', 'team'], description: '`agent`: a user id; `team`: a team id.' })
+  type!: 'agent' | 'team';
+
+  @ApiProperty({ example: ULID })
+  id!: string;
+}
+
 export class ApiTicketListItem {
   @ApiProperty({ example: ULID })
   id!: string;
@@ -43,8 +52,8 @@ export class ApiTicketListItem {
   @ApiProperty({ description: 'User who opened the ticket.' })
   reporterId!: string;
 
-  @ApiProperty({ type: String, nullable: true })
-  assigneeId!: string | null;
+  @ApiProperty({ type: () => [ApiTicketAssignee], description: 'Who it is assigned to: agents and teams, in the order they were added. Empty while it waits in the queue (`open`).' })
+  assignees!: ApiTicketAssignee[];
 
   @ApiProperty({ example: 'TK-000042', description: 'Ticket reference, unique per workspace, in its format (sequential like TK-000042 or random like TK-7QX4M2K, with the reference of its organization after the prefix when the workspace adds it: TK-ACME-000042). Opaque: show it, do not parse it.' })
   ticketNumber!: string;
@@ -133,8 +142,8 @@ export class ApiTicketDetail {
   @ApiProperty({ type: String, nullable: true, description: 'User who registered the ticket on behalf of the reporter.' })
   registeredById!: string | null;
 
-  @ApiProperty({ type: String, nullable: true })
-  assigneeId!: string | null;
+  @ApiProperty({ type: () => [ApiTicketAssignee], description: 'Who it is assigned to: agents and teams, in the order they were added. Empty while it waits in the queue (`open`).' })
+  assignees!: ApiTicketAssignee[];
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   firstResponseAt!: string | null;
@@ -190,6 +199,14 @@ export class ApiTicketDetail {
   @ApiProperty({ enum: ['full', 'readonly'], description: 'What the key creator may do with this ticket.' })
   accessLevel!: 'full' | 'readonly';
 
+  @ApiProperty({ description: 'Whether the key creator is the team on this ticket and sees its internal notes. False for an agent who asked for the ticket and does not have it assigned, unless they follow it.' })
+  viewerIsTeam!: boolean;
+
+  @ApiPropertyOptional({ enum: [true], description: 'Present when the key creator is an agent who asked for this ticket: they see it as its requester and cannot follow it themselves.' })
+  viewerIsRequester?: true;
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true, description: 'For that requester, while the ticket is resolved: until when they can reopen it themselves; null once the window has passed.' })
+  requesterReopenUntil?: string | null;
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   descriptionEditedAt!: string | null;
@@ -238,8 +255,8 @@ export class ApiReopenedTicket {
   @ApiProperty({ example: ULID, description: 'The workspace status it went back to.' })
   statusId!: string;
 
-  @ApiProperty({ type: String, nullable: true, example: ULID })
-  assigneeId!: string | null;
+  @ApiProperty({ type: () => [ApiTicketAssignee], description: 'Who it is assigned to: agents and teams, in the order they were added. Empty while it waits in the queue (`open`).' })
+  assignees!: ApiTicketAssignee[];
 
   @ApiProperty({ description: 'How many times it has been reopened, this one included.', example: 1 })
   reopenCount!: number;
@@ -314,7 +331,7 @@ export class ApiComment {
   @ApiProperty({ type: ApiCommentAutomation, nullable: true, description: 'The email rule that added an automatic message; null for a comment somebody wrote.' })
   automatedBy!: ApiCommentAutomation | null;
 
-  @ApiProperty({ type: [String] })
+  @ApiProperty({ type: [String], description: 'The people the comment mentions by name (teams mentioned are in its text as `team:<id>`).' })
   mentionedUserIds!: string[];
 
   @ApiProperty({ description: 'An internal note, for agents only: the customer side never reads it.' })

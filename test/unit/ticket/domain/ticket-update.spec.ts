@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { UpdateTicket } from '../../../../src/ticket/domain/services/ticket-update';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -21,7 +22,7 @@ describe('UpdateTicket', () => {
       categoryId: 'cat-bug',
       workspaceId: 'ws-1',
       reporterId: 'user-1',
-      assigneeId: null,
+      assignees: agentAssignees(null),
       resolvedAt: null,
       createdAt: new Date(),
       deletedAt: null,

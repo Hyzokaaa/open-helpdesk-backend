@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { Comment } from '../../../../src/comment/domain/entities/comment';
 import { CommentEdit } from '../../../../src/comment/domain/entities/comment-edit';
 import { CommentEditRepository } from '../../../../src/comment/domain/repositories/comment-edit.repository';
@@ -36,7 +37,7 @@ class InMemoryCommentEditRepository implements CommentEditRepository {
 function makeTicket(id: string, workspaceId: string) {
   return new Ticket({
     id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING, statusId: 'status-seeded',
-    categoryId: 'cat', workspaceId, reporterId: 'reporter', assigneeId: null, ticketNumber: 1,
+    categoryId: 'cat', workspaceId, reporterId: 'reporter', assignees: agentAssignees(null), ticketNumber: 1,
     tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
     createdAt: null, deletedAt: null,
   });

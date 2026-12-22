@@ -226,13 +226,32 @@ export class ExportWorkspace {
       `, [workspaceId]);
 
       const departments = await qr.query(`
-        SELECT id, name, description, "createdAt"
+        SELECT id, name, description, "newTicketAssignees", "createdAt"
         FROM departments WHERE "workspaceId" = $1 AND "deletedAt" IS NULL
       `, [workspaceId]);
       const departmentMembers = await qr.query(`
         SELECT dm."departmentId", dm."userId"
         FROM department_members dm JOIN departments d ON d.id = dm."departmentId"
         WHERE d."workspaceId" = $1 AND d."deletedAt" IS NULL
+      `, [workspaceId]);
+      const teams = await qr.query(`
+        SELECT id, name, description, "createdAt"
+        FROM teams WHERE "workspaceId" = $1 AND "deletedAt" IS NULL
+      `, [workspaceId]);
+      const teamMembers = await qr.query(`
+        SELECT tm."teamId", tm."userId"
+        FROM team_members tm JOIN teams t ON t.id = tm."teamId"
+        WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL
+      `, [workspaceId]);
+      const ticketAssignees = await qr.query(`
+        SELECT ta."ticketId", ta."userId", ta."teamId"
+        FROM ticket_assignees ta JOIN tickets t ON t.id = ta."ticketId"
+        WHERE t."workspaceId" = $1 ORDER BY ta."ticketId", ta.position
+      `, [workspaceId]);
+      const departmentTeams = await qr.query(`
+        SELECT dt."departmentId", dt."teamId"
+        FROM department_teams dt JOIN teams t ON t.id = dt."teamId"
+        WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL
       `, [workspaceId]);
 
       const tags = await qr.query(
@@ -257,7 +276,7 @@ export class ExportWorkspace {
       // slug so older files and newer ones describe the category the same way.
       const tickets = await qr.query(`
         SELECT t.id, t.name, t.description, t.priority, t.status, tc.slug AS category,
-          t."reporterId", t."assigneeId", t."ticketNumber", t.reference, t."customFields",
+          t."reporterId", t."ticketNumber", t.reference, t."customFields",
           t."discardReason", t."firstResponseAt", t."resolvedAt",
           t."resolvedById", t."firstResponseBreached", t."resolutionBreached",
           t."organizationId", t."departmentId", t."projectId", t.source, t."registeredById", t."mailboxId",
@@ -305,6 +324,12 @@ export class ExportWorkspace {
         SELECT tp."ticketId", tp."userId", tp.role
         FROM ticket_participants tp JOIN tickets t ON tp."ticketId" = t.id
         WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL
+      `, [workspaceId]);
+
+      const teamParticipants = await qr.query(`
+        SELECT ttp."ticketId", ttp."teamId", ttp.role
+        FROM ticket_team_participants ttp JOIN tickets t ON ttp."ticketId" = t.id JOIN teams tm ON tm.id = ttp."teamId"
+        WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL AND tm."deletedAt" IS NULL
       `, [workspaceId]);
 
       const emailQuotes = await qr.query(`
@@ -355,7 +380,7 @@ export class ExportWorkspace {
       const mailboxes = await qr.query(`
         SELECT id, address, type, "imapHost", "imapPort", "imapUser", ${includeCredentials ? '"imapPass", ' : ''}encryption,
           "imapFolder", "pollInterval", "addressMode", "acceptedAddresses", "customerNotices", "readFrom", "postProcessAction", "postProcessFolder",
-          "sendMode", "smtpHost", "smtpPort", "smtpUser", ${includeCredentials ? '"smtpPass", ' : ''}"smtpEncryption", "fromName",
+          "sendMode", "smtpHost", "smtpPort", "smtpUser", ${includeCredentials ? '"smtpPass", ' : ''}"smtpEncryption", "fromName", "fromAddress",
           "saveSentCopy", "sentFolder"
         FROM mailboxes WHERE "workspaceId" = $1 ORDER BY "createdAt", id
       `, [workspaceId]);
@@ -415,7 +440,7 @@ export class ExportWorkspace {
       const referenced = new Set<string>();
       const refer = (id: string | null | undefined) => { if (id && !users.has(id)) referenced.add(id); };
       for (const t of tickets) {
-        refer(t.reporterId); refer(t.assigneeId); refer(t.resolvedById); refer(t.registeredById);
+        refer(t.reporterId); refer(t.resolvedById); refer(t.registeredById);
         refer(t.lastReopen?.byId); refer(t.lastReopen?.previousResolvedById);
       }
       for (const c of comments) {
@@ -425,6 +450,9 @@ export class ExportWorkspace {
       }
       for (const a of attachments) refer(a.uploadedById);
       for (const dm of departmentMembers) refer(dm.userId);
+      for (const d of departments) for (const a of d.newTicketAssignees ?? []) if (a.type === 'agent') refer(a.id);
+      for (const tm of teamMembers) refer(tm.userId);
+      for (const ta of ticketAssignees) if (ta.userId) refer(ta.userId);
       for (const e of [...descriptionEdits, ...commentEdits]) refer(e.editedById);
       for (const p of participants) refer(p.userId);
       for (const r of aiResults) refer(r.userId);
@@ -470,7 +498,24 @@ export class ExportWorkspace {
             .filter((dm: any) => dm.departmentId === d.id)
             .map((dm: any) => emailFor(dm.userId))
             .filter((email: string | null): email is string => !!email),
+          teamIds: departmentTeams.filter((dt: any) => dt.departmentId === d.id).map((dt: any) => dt.teamId),
+          newTicketAssignees: (d.newTicketAssignees ?? []).flatMap((a: any) => {
+            if (a.type === 'team') return teams.some((t: any) => t.id === a.id) ? [{ type: 'team' as const, teamId: a.id }] : [];
+            const email = emailFor(a.id);
+            return email ? [{ type: 'agent' as const, email }] : [];
+          }),
           createdAt: d.createdAt?.toISOString(),
+        })),
+        teams: teams.map((t: any) => ({
+          id: t.id,
+          originId: originOf(LINK.team, t.id),
+          name: t.name,
+          description: t.description ?? null,
+          memberEmails: teamMembers
+            .filter((tm: any) => tm.teamId === t.id)
+            .map((tm: any) => emailFor(tm.userId))
+            .filter((email: string | null): email is string => !!email),
+          createdAt: t.createdAt?.toISOString(),
         })),
         organizations: organizations.map((o: any) => ({
           id: o.id,
@@ -518,7 +563,11 @@ export class ExportWorkspace {
           status: t.status,
           category: t.category ?? null,
           reporterEmail: emailFor(t.reporterId)!,
-          assigneeEmail: emailFor(t.assigneeId),
+          assignees: ticketAssignees.filter((a: any) => a.ticketId === t.id).flatMap((a: any) => {
+            if (a.teamId) return [{ type: 'team' as const, teamId: a.teamId }];
+            const email = emailFor(a.userId);
+            return email ? [{ type: 'agent' as const, email }] : [];
+          }),
           ticketNumber: t.ticketNumber,
           reference: t.reference ?? formatTicketReference(t.ticketNumber, referenceFormat),
           customFields: t.customFields ?? {},
@@ -615,6 +664,7 @@ export class ExportWorkspace {
           userEmail: emailFor(p.userId),
           role: p.role,
         })),
+        teamParticipants: teamParticipants.map((p: any) => ({ ticketId: p.ticketId, teamId: p.teamId, role: p.role })),
         emailQuotes: emailQuotes.map((q: any) => ({
           ticketId: q.ticketId,
           commentId: q.commentId,
@@ -712,6 +762,7 @@ export class ExportWorkspace {
           ...(includeCredentials ? { smtpPass: this.plain(m.smtpPass) } : {}),
           smtpEncryption: m.smtpEncryption ?? null,
           fromName: m.fromName ?? null,
+          fromAddress: m.fromAddress ?? null,
           saveSentCopy: m.saveSentCopy === true,
           sentFolder: m.sentFolder ?? null,
         })),

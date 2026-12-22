@@ -1,3 +1,4 @@
+import { TicketAssignee, agentAssignee, directAgentIds, normalizeAssignees, teamAssignee } from '../../ticket/domain/ticket-assignees';
 import { DomainValidationError } from '../../shared/domain/errors';
 import { EmailRuleActionType } from './enums/email-rule-action-type.enum';
 import { EmailRuleNotifications, LEGACY_NOTIFICATIONS, NotificationSettings } from './enums/email-rule-notifications.enum';
@@ -11,6 +12,7 @@ export const MAX_ACTIONS = 20;
 const TYPES = Object.values(EmailRuleActionType) as string[];
 
 /** Actions that carry no value: they only say something happens. */
+const TEAM_PREFIX = 'team:';
 const WITHOUT_VALUE = new Set<string>([EmailRuleActionType.REJECT]);
 
 const LEGACY_VALUES = Object.values(EmailRuleNotifications) as string[];
@@ -100,28 +102,40 @@ function cleanNotifications(item: Record<string, unknown>, value: string): RuleA
   return notificationsAction({ customerMuted: customer.muted, customerChannels: customer.mutedChannels, teamMuted: team.muted, teamChannels: team.mutedChannels });
 }
 
-/** The targets of a notify action: team members and departments. */
+/** The targets of a notify action: agents, teams and departments. */
 export interface NotifyTargets {
   userIds: string[];
+  teamIds: string[];
   departmentIds: string[];
 }
 
-/** "user:<id>,department:<id>" read back; unknown prefixes are left out. */
+/** "user:<id>,team:<id>,department:<id>" read back; unknown prefixes are left out. */
 export function parseNotifyTargets(value: string | undefined): NotifyTargets {
-  const targets: NotifyTargets = { userIds: [], departmentIds: [] };
+  const targets: NotifyTargets = { userIds: [], teamIds: [], departmentIds: [] };
   for (const item of (value ?? '').split(',').map((v) => v.trim()).filter(Boolean)) {
     const [kind, id] = [item.slice(0, item.indexOf(':')), item.slice(item.indexOf(':') + 1)];
     if (!id) continue;
     if (kind === 'user' && !targets.userIds.includes(id)) targets.userIds.push(id);
+    if (kind === 'team' && !targets.teamIds.includes(id)) targets.teamIds.push(id);
     if (kind === 'department' && !targets.departmentIds.includes(id)) targets.departmentIds.push(id);
   }
   return targets;
 }
 
-/** The people the actions point at: the assignee, the followers and those told. */
+/** Who an assign action gives the ticket to: agents by their bare id (as rules always saved them) and "team:<id>". */
+export function parseAssignTargets(value: string | undefined): TicketAssignee[] {
+  return normalizeAssignees(idList(value).map((item) => (item.startsWith(TEAM_PREFIX) ? teamAssignee(item.slice(TEAM_PREFIX.length)) : agentAssignee(item))).filter((a) => !!a.id));
+}
+
+/** The same, as the action stores it. */
+export function assignValue(assignees: readonly TicketAssignee[]): string {
+  return assignees.map((a) => (a.type === 'team' ? `${TEAM_PREFIX}${a.id}` : a.id)).join(',');
+}
+
+/** The people the actions point at: the agents assigned, the followers and those told. */
 export function actionPeople(actions: RuleAction[]): string[] {
   return actions.flatMap((a) => {
-    if (a.type === EmailRuleActionType.ASSIGN_TO) return a.value ? [a.value] : [];
+    if (a.type === EmailRuleActionType.ASSIGN_TO) return directAgentIds({ assignees: parseAssignTargets(a.value) });
     if (a.type === EmailRuleActionType.ADD_PARTICIPANTS) return idList(a.value);
     if (a.type === EmailRuleActionType.NOTIFY) return parseNotifyTargets(a.value).userIds;
     return [];
@@ -169,7 +183,7 @@ export function cleanActions(raw: unknown): RuleAction[] {
     }
     if (type === EmailRuleActionType.NOTIFY) {
       const targets = parseNotifyTargets(action.value);
-      if (targets.userIds.length + targets.departmentIds.length === 0) throw new DomainValidationError('A notify action needs somebody to tell');
+      if (targets.userIds.length + targets.teamIds.length + targets.departmentIds.length === 0) throw new DomainValidationError('A notify action needs somebody to tell');
     }
     return action;
   });

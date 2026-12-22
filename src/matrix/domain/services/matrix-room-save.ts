@@ -38,7 +38,7 @@ export interface SavedMatrixRoom {
 /**
  * Adds or edits one of the workspace's rooms: the bot joins it (accepting the invitation) so a
  * wrong room or a missing invitation shows now, not at the first ticket. One room per scope (the
- * whole workspace, or one department, project or organization), and a Matrix room only once per
+ * whole workspace, or one department, team, project or organization), and a Matrix room only once per
  * workspace, so no ticket is told twice in the same room. A room for the bot to create is created
  * only once everything else is right, so a refused setting does not leave an unused room behind.
  */

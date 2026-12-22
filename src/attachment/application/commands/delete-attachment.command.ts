@@ -5,6 +5,7 @@ import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.en
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { DeleteAttachment } from '../../domain/services/attachment-delete';
 import { EnsureAttachmentAccess } from '../../domain/services/attachment-ensure-access';
+import { EnsureWorkspaceWritable } from '../../../workspace/domain/services/workspace-ensure-writable';
 
 interface Props {
   attachmentId: string;
@@ -17,10 +18,13 @@ export class DeleteAttachmentCommand implements Command<Props, void> {
     private readonly deleteAttachment: DeleteAttachment,
     private readonly ensureAttachmentAccess: EnsureAttachmentAccess,
     private readonly createAuditLog: CreateAuditLogEntry,
+    /** Absent where no installation gate applies (tests built by hand). */
+    private readonly ensureWritable?: EnsureWorkspaceWritable,
   ) {}
 
   async execute(props: Props): Promise<void> {
     const { attachment, workspaceId } = await this.ensureAttachmentAccess.ensureCanDelete(props);
+    await this.ensureWritable?.execute(workspaceId);
 
     await this.deleteAttachment.execute({ attachmentId: props.attachmentId });
 

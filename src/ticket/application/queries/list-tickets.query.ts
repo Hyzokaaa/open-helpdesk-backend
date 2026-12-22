@@ -1,5 +1,6 @@
+import { TicketAssignee } from '../../domain/ticket-assignees';
+import { TicketAssigneeView, ViewTicketAssignees } from '../../domain/services/ticket-assignees-view';
 import { Query } from '../../../shared/domain/query';
-import { SummarizeUsersWithPhoto, UserSummaryWithPhoto } from '../../../user/domain/services/user-summarize-with-photo';
 import { PaginatedResult } from '../../../shared/domain/paginated-result';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS, hasPermission } from '../../../workspace/domain/permissions';
@@ -36,7 +37,6 @@ export interface TicketListItem {
   categoryId: string | null;
   projectId: string | null;
   reporterId: string;
-  assigneeId: string | null;
   ticketNumber: string;
   createdAt: Date | null;
   /** When a person last acted on it (opened, answered, edited, moved…). */
@@ -49,8 +49,8 @@ export interface TicketListItem {
   resolutionBreached: boolean;
   /** How many times it was reopened. */
   reopenCount: number;
-  /** Name and photo of the assignee, for the team (the board shows them without loading every member). */
-  assignee?: UserSummaryWithPhoto | null;
+  /** Who it is assigned to, named, for the agents (the board shows them without loading every member); never for a customer. */
+  assignees?: (TicketAssigneeView | TicketAssignee)[];
 }
 
 export class ListTicketsQuery
@@ -61,7 +61,7 @@ export class ListTicketsQuery
     private readonly ensurePermission: EnsureWorkspacePermission,
     private readonly referenceFormats?: TicketReferenceFormats,
     private readonly findOrganization?: FindOrganizationByReference,
-    private readonly summarizeAssignees?: SummarizeUsersWithPhoto,
+    private readonly viewAssignees?: ViewTicketAssignees,
   ) {}
 
   async execute(props: Props): Promise<PaginatedResult<TicketListItem>> {
@@ -103,12 +103,15 @@ export class ListTicketsQuery
     );
 
     // One lookup for the page, and only for the team: a customer's list does not show who works on it
-    const assignees = this.summarizeAssignees && ctx.role !== WorkspaceRole.USER
-      ? await this.summarizeAssignees.execute(result.items.map((ticket) => ticket.assigneeId))
-      : null;
+    // Named when the query can name them; otherwise as references (the public API). Never for a customer.
+    const forTeam = ctx.role !== WorkspaceRole.USER;
+    const assignees: TicketAssigneeView[][] | TicketAssignee[][] | null = !forTeam ? null
+      : this.viewAssignees
+        ? await this.viewAssignees.execute(props.workspaceId, result.items.map((ticket) => ticket.assignees))
+        : result.items.map((ticket) => ticket.assignees);
 
     return {
-      items: result.items.map((ticket) => ({
+      items: result.items.map((ticket, index) => ({
         id: ticket.getId(),
         name: ticket.name,
         priority: ticket.priority,
@@ -117,7 +120,6 @@ export class ListTicketsQuery
         categoryId: ticket.categoryId,
         projectId: ticket.projectId,
         reporterId: ticket.reporterId,
-        assigneeId: ticket.assigneeId,
         ticketNumber: ticketReferenceOf(ticket),
         createdAt: ticket.createdAt,
         lastActivityAt: ticket.lastActivityAt ?? ticket.createdAt,
@@ -128,7 +130,7 @@ export class ListTicketsQuery
         firstResponseBreached: ticket.firstResponseBreached,
         resolutionBreached: ticket.resolutionBreached,
         reopenCount: ticket.reopenCount,
-        ...(assignees && { assignee: ticket.assigneeId ? assignees.get(ticket.assigneeId) ?? null : null }),
+        ...(assignees && { assignees: assignees[index] }),
       })),
       total: result.total,
       page: result.page,

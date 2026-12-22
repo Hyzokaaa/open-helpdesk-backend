@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { UploadAttachmentCommand } from '../../../../src/attachment/application/commands/upload-attachment.command';
 import { CreateAttachment } from '../../../../src/attachment/domain/services/attachment-create';
 import { IsWorkspaceTeamMember } from '../../../../src/workspace/domain/services/workspace-is-team-member';
@@ -68,7 +69,7 @@ describe('Internal notes', () => {
     }
     await tickets.create(new Ticket({
       id: 'ticket-1', name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.WAITING, statusId: 'waiting',
-      categoryId: 'cat', workspaceId: WS, reporterId: 'reporter', assigneeId: 'agent', ticketNumber: 1,
+      categoryId: 'cat', workspaceId: WS, reporterId: 'reporter', assignees: agentAssignees('agent'), ticketNumber: 1,
       tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null, createdAt: null, deletedAt: null,
     }));
     await comments.create(new Comment({ id: 'reply', content: 'We are on it', ticketId: 'ticket-1', authorId: 'agent' }));
@@ -122,8 +123,33 @@ describe('Internal notes', () => {
       const mention = (id: string) => `@[${id}](${id})`;
       await command.execute({ content: `<p>${mention('admin')} ${mention('reporter')} look</p>`, ticketId: 'ticket-1', authorId: 'agent', workspaceSlug: 'acme', isSystemAdmin: false, internal: true });
 
-      const mentioned = follow.execute.mock.calls.map(([p]) => p).filter((p: { reason: string }) => p.reason === 'mention').map((p: { userId: string }) => p.userId);
-      expect(mentioned).toEqual(['admin']);
+      // In a note the agent mentioned collaborates (they read the notes); a customer named is left alone
+      const calls = follow.execute.mock.calls.map(([p]) => p).filter((p: { reason: string }) => p.reason === 'note-mention');
+      expect(calls.map((p: { userId: string }) => p.userId)).toEqual(['admin']);
+      expect(calls[0].role).toBe('collaborator');
+    });
+
+    it('tells the staff of a team mentioned in a note, except who asked for the ticket; of a team it cannot add, nobody', async () => {
+      Object.assign((await tickets.findById('ticket-1'))!, { reporterId: 'agent', assignees: agentAssignees('admin') });
+      const events = { emit: jest.fn() };
+      const staff: Record<string, string[]> = { l2: ['agent', 'admin'], deleted: ['ghost'] };
+      const teams = {
+        participate: { execute: async ({ teamId }: { teamId: string }) => { if (teamId === 'deleted') throw new Error('no such team'); return true; } },
+        people: { execute: async (list: { id: string }[]) => list.flatMap((t) => staff[t.id]) },
+      };
+      const command = new CreateCommentCommand(
+        new CreateComment(new FakeIdGenerator('c'), comments), ensureTicketAccess(), tickets, workspaces, users, events,
+        new CreateAuditLogEntry(new FakeIdGenerator(), { create: async () => {} } as never),
+        undefined, undefined, undefined, { execute: jest.fn() } as never, new IsWorkspaceTeamMember(members, users), teams as never,
+      );
+      members.seed(new WorkspaceMember({ id: 'm-boss', workspaceId: WS, userId: 'boss', role: WorkspaceRole.ADMIN }));
+      await users.create(makeUser('boss'));
+      const told = async (content: string, internal: boolean) => {
+        await command.execute({ content, ticketId: 'ticket-1', authorId: 'boss', workspaceSlug: 'acme', isSystemAdmin: false, internal });
+        return events.emit.mock.calls.filter(([name]) => name === 'comment.created').pop()![1].mentionedUserIds;
+      };
+      expect(await told('@[L2](team:l2) @[Old](team:deleted)', true)).toEqual(['admin']);
+      expect(await told('@[L2](team:l2)', false)).toEqual(['agent', 'admin']);
     });
   });
 

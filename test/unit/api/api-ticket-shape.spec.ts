@@ -1,3 +1,6 @@
+import { MockDepartmentRepository } from '../../mocks/mock-department.repository';
+import { MockTicketTeamParticipantRepository } from '../../mocks/mock-ticket-participant.repository';
+import { MockTeamMemberRepository, MockTeamRepository } from '../../mocks/mock-team.repository';
 import { MockTicketAiResultRepository } from '../../mocks/mock-ticket-ai-result.repository';
 import { ApiController } from '../../../src/api/infrastructure/nest/controllers/api.controller';
 import { Workspace } from '../../../src/workspace/domain/entities/workspace';
@@ -44,6 +47,10 @@ describe('Public API: the shape of a ticket', () => {
       { findByWorkspaceId: async () => [] } as any, stub, new FakePasswordHasher() as any, w.participants as any,
       stub, stub, new MockOrganizationRepository() as any, { get: () => undefined } as any,
       new MockTicketAiResultRepository() as any,
+      new MockTeamRepository() as any,
+      new MockTeamMemberRepository() as any,
+      new MockTicketTeamParticipantRepository() as any,
+      new MockDepartmentRepository() as any,
     );
   });
 
@@ -51,6 +58,15 @@ describe('Public API: the shape of a ticket', () => {
     const ticket = await api.getTicket('ticket-a', key);
     expect(ticket).toMatchObject({ status: TicketStatus.OPEN, statusName: 'Triage', slaPausedAt: null, slaPausedSeconds: 0 });
     expect(ticket.statusId).toBe((await w.statuses().defaultFor(WS_A, TicketStatus.OPEN)).getId());
+  });
+
+  it('a ticket and the list carry who it is assigned to, agents and teams, as references', async () => {
+    const stored = (await w.tickets.findById('ticket-a'))!;
+    stored.assignees = [{ type: 'agent', id: 'admin-a' }, { type: 'team', id: 'level-1' }];
+    await w.tickets.update(stored);
+    expect((await api.getTicket('ticket-a', key)).assignees).toEqual([{ type: 'agent', id: 'admin-a' }, { type: 'team', id: 'level-1' }]);
+    const page = await api.listTickets({ page: 1, limit: 20 } as any, key);
+    expect(page.items[0].assignees).toEqual([{ type: 'agent', id: 'admin-a' }, { type: 'team', id: 'level-1' }]);
   });
 
   it('so does a ticket of the list', async () => {

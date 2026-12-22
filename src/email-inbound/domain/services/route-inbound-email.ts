@@ -1,4 +1,6 @@
+import { agentAssignees, isDirectAssignee } from '../../../ticket/domain/ticket-assignees';
 import { hasInternalNoteTag } from '../../../email/templates/new-comment.template';
+import { isRequesterOnly } from '../../../ticket/domain/ticket-requester-side';
 import { User } from '../../../user/domain/entities/user';
 import { ForwardedEmail, isForwardSubject, readForwardedEmail } from '../forwarded-email';
 import { subjectTicketReferences } from '../subject-ticket-references';
@@ -269,8 +271,9 @@ export class RouteInboundEmail {
         senderId: user.getId(),
       });
       // A machine's answer (an out-of-office reply, a bounce) never reopens anything: it is only kept
-      // The team writing by email to a closed ticket does not reopen it either: only its customers do
-      const sender = ticket && isClosedStatus(ticket.status) && !parsed.automatic
+      // The team writing by email to a closed ticket does not reopen it either: only its customers do,
+      // and its requester also when on the team (they write as anyone who asks)
+      const sender = ticket && isClosedStatus(ticket.status) && !parsed.automatic && !isRequesterOnly(ticket, user.getId())
         ? await this.memberRepository.findByWorkspaceAndUser(workspaceId, user.getId())
         : null;
       const fromTeam = !!sender && [WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT].includes(sender.role);
@@ -298,7 +301,10 @@ export class RouteInboundEmail {
         // An agent answering by email the notice of an internal note writes a note too: what they
         // say, and the note it quotes, never reach the customer
         const agent = await new IsWorkspaceTeamMember(this.memberRepository, this.userRepository).execute({ workspaceId, userId: user.getId() });
-        const internal = agent && (await findReplied.answersInternalNote(parsed.thread, ticket.getId()) || hasInternalNoteTag(parsed.subject));
+        // The note tag in the subject alone is not enough for its requester: they only write notes on
+        // it when they answer one they were sent (because they follow it or were mentioned)
+        const internal = agent && (await findReplied.answersInternalNote(parsed.thread, ticket.getId())
+          || (hasInternalNoteTag(parsed.subject) && !isRequesterOnly(ticket, user.getId())));
         // A reply: what the sender wrote becomes the comment, the quote is folded under it
         const extracted = new ExtractEmailReply().execute({ text: parsed.body, html: parsed.html });
         const comment = await this.createComment.execute({
@@ -314,8 +320,9 @@ export class RouteInboundEmail {
         // customer answering (a ticket waiting on them keeps waiting)
         const automatic = parsed.automatic ?? null;
 
-        // As in the app: whoever joins the conversation by email follows it from then on
-        if (!automatic && this.followTicket && user.getId() !== ticket.reporterId && user.getId() !== ticket.assigneeId) {
+        // As in the app: whoever joins the conversation by email follows it from then on, unless they have it (by name or through a team)
+        if (!automatic && this.followTicket && user.getId() !== ticket.reporterId && !isDirectAssignee(ticket, user.getId())
+          && !(await this.ticketRepository.isAssignedTo(ticket.getId(), user.getId()))) {
           await this.followTicket.execute({ ticketId: ticket.getId(), workspaceId, userId: user.getId(), actorId: user.getId(), reason: 'comment', source: 'email' });
         }
 
@@ -332,7 +339,7 @@ export class RouteInboundEmail {
             authorId: user.getId(),
             authorName: `${user.firstName} ${user.lastName}`.trim(),
             commentContent: comment.content,
-            assigneeId: ticket.assigneeId,
+            assignees: ticket.assignees,
             mentionedUserIds: [],
             workspaceId: workspace.getId(),
             workspaceName: workspace.name,
@@ -368,7 +375,7 @@ export class RouteInboundEmail {
     }
 
     // What the rules set, checked against the workspace; the sender flagged before anything is sent
-    let fromRules: TicketFromRules = { assigneeId: ruleResult.assigneeId ?? null, projectId: null, customFields: {}, doNotEmail: ruleResult.doNotEmail ?? null, customerMuted: null };
+    let fromRules: TicketFromRules = { assignees: ruleResult.assignees ?? [], projectId: null, customFields: {}, doNotEmail: ruleResult.doNotEmail ?? null, customerMuted: null };
     let effects: RuleEffects = {};
     if (this.ruleEffects && ruleResult.appliedRules.length > 0) {
       ({ ticket: fromRules, effects } = await this.ruleEffects.before(ruleResult, workspaceId, user));
@@ -376,7 +383,7 @@ export class RouteInboundEmail {
 
     // The email that opens a ticket is taken whole (a forward is its content); only its signature is folded
     const opening = new ExtractEmailReply().keepWhole(parsed.body);
-    const { ticket, reporterAccess, unassignedWork } = await this.createTicket.execute({
+    const { ticket, reporterAccess, unassignedWork, assignedByDepartment, departmentSkipped } = await this.createTicket.execute({
       name: parsed.subject,
       description: textToHtml(opening.reply),
       priority: ruleResult.priority ?? TicketPriority.MEDIUM,
@@ -391,7 +398,7 @@ export class RouteInboundEmail {
       departmentId: ruleResult.departmentId ?? null,
       organizationId,
       // A forward is the forwarder's to work on, unless a rule says whose it is
-      assigneeId: fromRules.assigneeId ?? (forward?.assign ? forward.by.getId() : null),
+      assignees: fromRules.assignees.length ? fromRules.assignees : agentAssignees(forward?.assign ? forward.by.getId() : null),
       registeredById: forward?.by.getId() ?? null,
       projectId: fromRules.projectId,
       customFields: fromRules.customFields,
@@ -440,6 +447,8 @@ export class RouteInboundEmail {
       mailboxId: mailbox.getId(),
       receivedAddress,
       ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
+      ...(assignedByDepartment && { assignedByDepartment }),
+      ...(departmentSkipped && { departmentSkipped }),
     };
     if (this.ruleEffects && ruleResult.appliedRules.length > 0) {
       effects = await this.ruleEffects.after(ruleResult, ticket, { id: workspace.getId(), slug: workspace.slug }, effects, unassignedWork, newTicketNoticeOff(ticket.teamNotices));
@@ -471,7 +480,7 @@ export class RouteInboundEmail {
         ticketNumber: ticketReferenceOf(ticket),
         commentId: comment.getId(),
         commentContent: comment.content,
-        assigneeId: ticket.assigneeId,
+        assignees: ticket.assignees,
         workspaceId: workspace.getId(),
         workspaceName: workspace.name,
         workspaceSlug: workspace.slug,
@@ -525,7 +534,9 @@ export class RouteInboundEmail {
   private async fromOwnAddress(fromAddress: string, mailboxes: AddressOwner[], workspaceId: string): Promise<boolean> {
     const sender = await this.senders?.findByWorkspaceId(workspaceId);
     const senderFrom = sender?.hasServer() ? sender.getSmtpConfig().from : null;
-    return ownAddressMatch(fromAddress, mailboxes, senderFrom) === 'exact';
+    // What any of its mailboxes sends as, when not its own address: replies come back to that one too
+    const sendsAs = (await this.mailboxRepository.findAllByWorkspaceId(workspaceId)).flatMap((m) => (m.fromAddress ? [m.fromAddress] : []));
+    return ownAddressMatch(fromAddress, mailboxes, senderFrom, sendsAs) === 'exact';
   }
 
   private extractNameFromEmail(

@@ -1,3 +1,6 @@
+import { MockDepartmentRepository } from '../../mocks/mock-department.repository';
+import { MockTicketTeamParticipantRepository } from '../../mocks/mock-ticket-participant.repository';
+import { MockTeamMemberRepository, MockTeamRepository } from '../../mocks/mock-team.repository';
 import { MockTicketAiResultRepository } from '../../mocks/mock-ticket-ai-result.repository';
 import { ApiController } from '../../../src/api/infrastructure/nest/controllers/api.controller';
 import { Organization } from '../../../src/organization/domain/entities/organization';
@@ -48,6 +51,10 @@ describe('Public API: the organization of a new ticket', () => {
       new MockSystemLanguageSettingsRepository() as any, w.ids as any, new FakeEventPublisher() as any, w.audit as any,
       { findByWorkspaceId: async () => [] } as any, stub, new FakePasswordHasher() as any, w.participants as any,
       stub, stub, organizations as any, { get: () => undefined } as any, new MockTicketAiResultRepository() as any,
+      new MockTeamRepository() as any,
+      new MockTeamMemberRepository() as any,
+      new MockTicketTeamParticipantRepository() as any,
+      new MockDepartmentRepository() as any,
     );
   });
 

@@ -1,3 +1,4 @@
+import { TypeOrmTeamRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team.repository';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { StorageService } from '../../../../shared/domain/storage-service';
@@ -56,6 +57,7 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly attachmentRepository: TypeOrmAttachmentRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
     @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
+    @Inject() private readonly teamRepository: TypeOrmTeamRepository,
   ) {}
 
   onModuleInit(): void {
@@ -78,7 +80,9 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
   async onTicketAssigned(event: TicketAssignedEvent): Promise<void> {
     // The status change that caused it tells both in one notice
     if (event.followsStatusChange) return;
-    await this.notify({ event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: event.newAssigneeId, statusChange: event.statusChange && { ...event.statusChange, ...(await this.statusNames(event.statusChange)) }, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `${event.newAssigneeId ?? 'none'}-${Date.now()}` });
+    // A deleted team leaving its tickets is not told ticket by ticket in the rooms
+    if (event.fromTeamDeletion) return;
+    await this.notify({ event: MatrixNoticeEvent.TICKET_ASSIGNED, assignees: event.assignees, previousAssignees: event.previousAssignees, statusChange: event.statusChange && { ...event.statusChange, ...(await this.statusNames(event.statusChange)) }, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: `${event.assignees.map((a) => a.id).join('+') || 'none'}-${Date.now()}` });
   }
 
   @OnEvent('ticket.statusChanged')
@@ -94,7 +98,7 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
 
   @OnEvent('comment.created')
   async onComment(event: NewCommentEvent): Promise<void> {
-    await this.notify({ event: MatrixNoticeEvent.CUSTOMER_REPLY, authorId: event.authorId, commentId: event.commentId, commentText: event.commentContent, workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: event.commentId });
+    await this.notify({ event: MatrixNoticeEvent.CUSTOMER_REPLY, authorId: event.authorId, commentId: event.commentId, commentText: event.commentContent, ...(event.internal && { internal: true }), workspaceId: event.workspaceId, ticketId: event.ticketId, occurrence: event.commentId });
   }
 
   @OnEvent('ticket.slaBreached')
@@ -122,6 +126,7 @@ export class MatrixNoticeService implements OnModuleInit, OnModuleDestroy {
         this.throttle,
         this.deliver(),
         new AttachmentMatrixFileSource(this.attachmentRepository, this.storage),
+        this.teamRepository,
       ).execute(props);
     } catch (error) {
       this.logger.warn(`Matrix notice (${props.event}) for ticket ${props.ticketId} failed: ${(error as Error).message}`);

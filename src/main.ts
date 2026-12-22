@@ -10,8 +10,10 @@ import { AccessDeniedAuditRecorder } from "./audit-log/infrastructure/nest/acces
 import { setupApiDocs } from "./api/infrastructure/nest/openapi/api-docs";
 import { resolveBackendVersion } from "./config/infrastructure/nest/resolve-backend-version";
 import { enableAppCors } from "./shared/infrastructure/nest/cors";
+import { applyNetworkDefaults } from "./shared/infrastructure/network-defaults";
 
 async function bootstrap() {
+  applyNetworkDefaults();
   await ensureDatabase();
   const app = await NestFactory.create(AppModule);
 

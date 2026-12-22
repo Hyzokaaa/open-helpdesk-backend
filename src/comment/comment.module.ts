@@ -1,3 +1,4 @@
+import { TeamModule } from '../team/team.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SharedModule } from '../shared/shared.module';
@@ -18,6 +19,7 @@ import { CommentController } from './infrastructure/nest/controllers/comment.con
     UserModule,
     WorkspaceModule,
     TicketModule,
+    TeamModule,
     AuditLogModule,
     AttachmentModule,
     TypeOrmModule.forFeature([CommentModel, CommentEditModel]),

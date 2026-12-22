@@ -1,3 +1,4 @@
+import { directAgentIds } from '../../../ticket/domain/ticket-assignees';
 import { Query } from '../../../shared/domain/query';
 import { EntityNotFoundError } from '../../../shared/domain/errors';
 import { TicketRepository } from '../../../ticket/domain/repositories/ticket.repository';
@@ -22,7 +23,7 @@ export interface DeletedTicketResponse {
   deletedAt: string;
   deletedBy: UserSummary | null;
   reporter: UserSummary | null;
-  assignee: UserSummary | null;
+  assignees: UserSummary[];
   workspace: { id: string; name: string; slug: string };
   comments: { id: string; content: string; author: UserSummary | null; createdAt: string | null }[];
   attachments: { id: string; originalName: string; mimeType: string; size: number; commentId: string | null }[];
@@ -47,7 +48,7 @@ export class GetDeletedTicketQuery implements Query<{ ticketId: string }, Delete
     const comments = (await this.comments.findByTicketId(ticket.getId(), 1, MAX_COMMENTS, { includeInternal: true })).items;
     const attachments = (await this.attachments.findByTicketId(ticket.getId())).filter((a) => !a.stagedAt);
     const deletedBy = (await this.deletedItems.deletedBy(DeletedItemKind.TICKET, [ticket.getId()])).get(ticket.getId());
-    const users = await this.summarizeUsers.execute([ticket.reporterId, ticket.assigneeId, deletedBy, ...comments.map((c) => c.authorId)]);
+    const users = await this.summarizeUsers.execute([ticket.reporterId, ...directAgentIds(ticket), deletedBy, ...comments.map((c) => c.authorId)]);
     const user = (id: string | null | undefined) => (id && users.get(id)) || null;
 
     return {
@@ -61,7 +62,8 @@ export class GetDeletedTicketQuery implements Query<{ ticketId: string }, Delete
       deletedAt: item.deletedAt.toISOString(),
       deletedBy: user(deletedBy),
       reporter: user(ticket.reporterId),
-      assignee: user(ticket.assigneeId),
+      /** The agents it was assigned to directly (its teams are not shown here). */
+      assignees: directAgentIds(ticket).map(user).filter((u): u is UserSummary => !!u),
       workspace: { id: item.workspaceId, name: item.workspaceName, slug: item.workspaceSlug },
       comments: comments
         .slice()

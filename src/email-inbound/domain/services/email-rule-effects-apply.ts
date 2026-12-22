@@ -1,8 +1,11 @@
+import { TeamRepository } from '../../../team/domain/repositories/team.repository';
+import { ResolveAssigneePeople } from '../../../ticket/domain/services/ticket-assignee-people-resolve';
+import { TicketAssignee, directAgentIds, isDirectAssignee, teamAssignee } from '../../../ticket/domain/ticket-assignees';
 import { IdGenerator } from '../../../shared/domain/id-generator';
 import { User } from '../../../user/domain/entities/user';
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
 import { WorkspaceMemberRepository } from '../../../workspace/domain/repositories/workspace-member.repository';
-import { DepartmentMemberRepository } from '../../../department/domain/repositories/department-member.repository';
+import { FindDepartmentAgents } from '../../../department/domain/services/department-agents-find';
 import { CustomFieldDefinitionRepository } from '../../../custom-field/domain/repositories/custom-field-definition.repository';
 import { ProjectRepository } from '../../../project/domain/repositories/project.repository';
 import { TicketParticipantRepository } from '../../../ticket/domain/repositories/ticket-participant.repository';
@@ -20,7 +23,8 @@ const TEAM_ROLES = new Set<string>([WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISO
 
 /** What the rules decided that the new ticket is born with, checked against the workspace. */
 export interface TicketFromRules {
-  assigneeId: string | null;
+  /** Agents and teams that can take it; none when no rule assigns, or nobody it names still can. */
+  assignees: TicketAssignee[];
   projectId: string | null;
   customFields: Record<string, unknown>;
   /** The rule that said no email about it goes to the customer side, if one did. */
@@ -52,11 +56,15 @@ export class ApplyEmailRuleEffects {
   constructor(
     private readonly idGenerator: IdGenerator,
     private readonly members: WorkspaceMemberRepository,
-    private readonly departmentMembers: DepartmentMemberRepository,
+    private readonly departmentAgents: FindDepartmentAgents,
     private readonly customFields: CustomFieldDefinitionRepository,
     private readonly projects: ProjectRepository,
     private readonly participants: TicketParticipantRepository,
     private readonly notices: NoticeSender,
+    /** Who has a ticket through a team (its department may assign one); left out, only the agents assigned by name. */
+    private readonly people?: ResolveAssigneePeople,
+    /** The workspace's teams; left out, a rule reaches no team. */
+    private readonly teams?: TeamRepository,
   ) {}
 
   /** The values the ticket is born with, and the sender flagged when a rule says so. Call before the ticket exists. */
@@ -65,7 +73,11 @@ export class ApplyEmailRuleEffects {
     const workspaceMembers = await this.members.findByWorkspaceId(workspaceId);
     const roleOf = new Map(workspaceMembers.map((m) => [m.userId, m.role as string]));
 
-    const assigneeId = result.assigneeId && TEAM_ROLES.has(roleOf.get(result.assigneeId) ?? '') ? result.assigneeId : null;
+    const assignees: TicketAssignee[] = [];
+    for (const a of result.assignees ?? []) {
+      const usable = a.type === 'agent' ? TEAM_ROLES.has(roleOf.get(a.id) ?? '') : (await this.teamAgents(a.id, workspaceId)).length > 0;
+      if (usable) assignees.push(a);
+    }
 
     let projectId: string | null = null;
     if (result.projectId) {
@@ -101,7 +113,7 @@ export class ApplyEmailRuleEffects {
       }
     }
 
-    return { ticket: { assigneeId, projectId, customFields, doNotEmail: result.doNotEmail ?? null, customerMuted: result.customerMuted ?? null }, effects };
+    return { ticket: { assignees, projectId, customFields, doNotEmail: result.doNotEmail ?? null, customerMuted: result.customerMuted ?? null }, effects };
   }
 
   /** Followers, the people to tell and the admins' warning. Call once the ticket exists, before it is announced. */
@@ -120,7 +132,7 @@ export class ApplyEmailRuleEffects {
     const roleOf = new Map(workspaceMembers.map((m) => [m.userId, m.role as string]));
 
     // Followers: members of the workspace only, never the reporter or the assignee, who already are in it
-    const followers = (result.participantIds ?? []).filter((id) => roleOf.has(id) && id !== ticket.reporterId && id !== ticket.assigneeId);
+    const followers = (result.participantIds ?? []).filter((id) => roleOf.has(id) && id !== ticket.reporterId && !isDirectAssignee(ticket, id));
     for (const userId of followers) {
       if (await this.participants.exists(ticket.getId(), userId)) continue;
       await this.participants.add(new TicketParticipant({ id: this.idGenerator.create(), ticketId: ticket.getId(), userId, role: ParticipantRole.FOLLOWER }));
@@ -131,10 +143,14 @@ export class ApplyEmailRuleEffects {
     // anyway, but not when its notices are silenced: everyone the rule names gets exactly one notice
     if (result.notify) {
       const ids = new Set(result.notify.userIds);
-      for (const departmentId of result.notify.departmentIds) {
-        for (const member of await this.departmentMembers.findByDepartmentId(departmentId)) ids.add(member.userId);
+      for (const teamId of result.notify.teamIds) {
+        for (const userId of await this.teamAgents(teamId, ticket.workspaceId)) ids.add(userId);
       }
-      const hearsAnyway = (id: string) => !teamSilenced && (id === ticket.assigneeId || followers.includes(id));
+      for (const departmentId of result.notify.departmentIds) {
+        for (const userId of await this.departmentAgents.execute(departmentId)) ids.add(userId);
+      }
+      const have = new Set(this.people ? await this.people.execute(ticket.assignees, ticket.workspaceId) : directAgentIds(ticket));
+      const hearsAnyway = (id: string) => !teamSilenced && (have.has(id) || followers.includes(id));
       const told = [...ids].filter((id) => TEAM_ROLES.has(roleOf.get(id) ?? '') && id !== ticket.reporterId && !hearsAnyway(id));
       if (told.length > 0) {
         await this.notices.send({
@@ -162,5 +178,12 @@ export class ApplyEmailRuleEffects {
       effects.unassignedWork = { statusId: unassignedWork.getId(), statusName: unassignedWork.name };
     }
     return effects;
+  }
+
+  /** The agents a team stands for in this workspace; nobody for one that is another's or was deleted. */
+  private async teamAgents(teamId: string, workspaceId: string): Promise<string[]> {
+    const team = this.teams ? await this.teams.findById(teamId) : null;
+    if (!team || team.workspaceId !== workspaceId || !this.people) return [];
+    return this.people.execute([teamAssignee(teamId)], workspaceId);
   }
 }

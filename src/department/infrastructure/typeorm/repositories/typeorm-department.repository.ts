@@ -42,6 +42,7 @@ export class TypeOrmDepartmentRepository implements DepartmentRepository {
       name: model.name,
       description: model.description,
       workspaceId: model.workspaceId,
+      newTicketAssignees: Array.isArray(model.newTicketAssignees) ? model.newTicketAssignees : [],
     });
   }
 
@@ -51,6 +52,7 @@ export class TypeOrmDepartmentRepository implements DepartmentRepository {
     model.name = department.name;
     model.description = department.description;
     model.workspaceId = department.workspaceId;
+    model.newTicketAssignees = department.newTicketAssignees;
     return model;
   }
 }

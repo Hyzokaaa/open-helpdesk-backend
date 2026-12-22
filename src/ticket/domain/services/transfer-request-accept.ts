@@ -1,3 +1,4 @@
+import { TicketAssignee, isDirectAssignee, transferAssignees } from '../ticket-assignees';
 import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
 import { TransferRequest } from '../entities/transfer-request';
 import { Ticket } from '../entities/ticket';
@@ -21,7 +22,7 @@ interface AcceptResult {
   request: TransferRequest;
   ticket: Ticket;
   /** As the ticket was before: who had it and its status, for the assignment to be told */
-  previousAssigneeId: string | null;
+  previousAssignees: TicketAssignee[];
   previousStatus: TicketStatus;
   previousStatusId: string;
 }
@@ -55,10 +56,18 @@ export class AcceptTransferRequest {
       throw new DomainValidationError('Transfer request has expired');
     }
 
-    const previousAssigneeId = ticket.assigneeId;
+    // Offered by someone who no longer has it by name, nor created it: the offer is out of date
+    if (!isDirectAssignee(ticket, request.requesterId) && ticket.reporterId !== request.requesterId) {
+      request.status = TransferRequestStatus.CANCELLED;
+      request.resolvedAt = new Date();
+      await this.transferRequestRepository.update(request);
+      throw new DomainValidationError('Whoever offered this ticket no longer has it: the transfer was cancelled');
+    }
+
+    const previousAssignees = ticket.assignees;
     const previousStatus = ticket.status;
     const previousStatusId = ticket.statusId;
-    ticket.assigneeId = request.targetUserId;
+    ticket.assignees = transferAssignees(ticket.assignees, request.requesterId, request.targetUserId);
     if (isQueueStatus(ticket.status)) {
       applyStatus(ticket, await this.statuses.defaultFor(ticket.workspaceId, TicketStatus.PENDING));
     }
@@ -68,6 +77,6 @@ export class AcceptTransferRequest {
     request.resolvedAt = new Date();
     await this.transferRequestRepository.update(request);
 
-    return { request, ticket, previousAssigneeId, previousStatus, previousStatusId };
+    return { request, ticket, previousAssignees, previousStatus, previousStatusId };
   }
 }

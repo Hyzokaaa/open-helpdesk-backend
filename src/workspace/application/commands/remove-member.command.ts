@@ -7,7 +7,7 @@ import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
-import { WorkspaceMemberRemovedEvent } from '../../domain/workspace-member-events';
+import { WORKSPACE_MEMBER_REMOVED_EVENT, WorkspaceMemberRemovedEvent } from '../../domain/workspace-member-events';
 
 interface Props {
   workspaceId: string;
@@ -33,13 +33,13 @@ export class RemoveMemberCommand implements Command<Props, void> {
       isSystemAdmin: props.isSystemAdmin,
     });
 
-    await this.removeMember.execute({
+    const member = await this.removeMember.execute({
       workspaceId: props.workspaceId,
       userId: props.userId,
     });
     // What the person still had in the workspace goes with them (their portal links, for one)
-    const removed: WorkspaceMemberRemovedEvent = { workspaceId: props.workspaceId, userId: props.userId };
-    this.eventPublisher.emit('workspace.member.removed', removed);
+    const removed: WorkspaceMemberRemovedEvent = { workspaceId: props.workspaceId, userId: props.userId, role: member.role };
+    this.eventPublisher.emit(WORKSPACE_MEMBER_REMOVED_EVENT, removed);
 
     await this.createAuditLog.execute({
       action: AuditAction.MEMBER_REMOVED,

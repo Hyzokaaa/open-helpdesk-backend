@@ -1,3 +1,4 @@
+import { directAgentIds , agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import 'reflect-metadata';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
 import { TicketDiscardReason } from '../../../../src/ticket/domain/enums/ticket-discard-reason.enum';
@@ -139,7 +140,7 @@ describe('Moving a ticket to a concrete workspace status', () => {
     await seedTicket(TicketStatus.OPEN);
     const { ticket } = await new PickupTicket(w.tickets, w.statuses())
       .execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'agent-a', statusId: 'testing' });
-    expect(ticket).toMatchObject({ status: TicketStatus.IN_PROGRESS, statusId: 'testing', assigneeId: 'agent-a' });
+    expect(ticket).toMatchObject({ status: TicketStatus.IN_PROGRESS, statusId: 'testing', assignees: agentAssignees('agent-a') });
   });
 
   it('a pickup refuses a status it cannot go to', async () => {
@@ -159,10 +160,10 @@ describe('Moving a ticket to a concrete workspace status', () => {
     // Resolved again, and its assignee leaves the team: there is nobody for the status chosen
     reopened.status = TicketStatus.RESOLVED;
     reopened.statusId = await defaultOf(TicketStatus.RESOLVED);
-    reopened.assigneeId = 'gone';
+    reopened.assignees = agentAssignees('gone');
     reopened.resolvedById = 'gone';
     const { ticket: queued } = await reopen.execute({ ...props, statusId: 'testing' });
-    expect(queued).toMatchObject({ status: TicketStatus.OPEN, statusId: await defaultOf(TicketStatus.OPEN), assigneeId: null });
+    expect(queued).toMatchObject({ status: TicketStatus.OPEN, statusId: await defaultOf(TicketStatus.OPEN), assignees: [] });
   });
 
   it('the list filters by workspace statuses', () => {
@@ -232,7 +233,7 @@ describe('Moving a ticket to a concrete workspace status', () => {
     it('a queued ticket sent as work goes to whoever answers it, when they may move it', async () => {
       await seedTicket(TicketStatus.OPEN);
       await send('testing', new FakeEventPublisher(), 'admin-a');
-      expect(await stored()).toMatchObject({ statusId: 'testing', assigneeId: 'admin-a' });
+      expect(await stored()).toMatchObject({ statusId: 'testing', assignees: agentAssignees('admin-a') });
     });
 
     it('an agent who only sees their own tickets picks a queued one up instead: the comment is refused, not saved', async () => {

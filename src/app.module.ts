@@ -17,6 +17,8 @@ import { WorkspaceSuspensionGuard } from "./workspace/infrastructure/nest/guards
 import { RealtimeModule } from "./realtime/realtime.module";
 import { TagModule } from "./tag/tag.module";
 import { DepartmentModule } from "./department/department.module";
+import { TeamModule } from "./team/team.module";
+import { TicketNoticesModule } from "./ticket/ticket-notices.module";
 import { OrganizationModule } from "./organization/organization.module";
 import { ProjectModule } from "./project/project.module";
 import { TicketModule } from "./ticket/ticket.module";
@@ -91,6 +93,8 @@ import { WidgetController } from "./shared/infrastructure/nest/controllers/widge
     RealtimeModule,
     TagModule,
     DepartmentModule,
+    TeamModule,
+    TicketNoticesModule,
     OrganizationModule,
     ProjectModule,
     TicketModule,

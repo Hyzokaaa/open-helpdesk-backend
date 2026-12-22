@@ -1,3 +1,4 @@
+import { agentAssignees, directAgentIds } from '../../../../src/ticket/domain/ticket-assignees';
 import { ChangeTicketStatus } from '../../../../src/ticket/domain/services/ticket-change-status';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -23,7 +24,7 @@ describe('ChangeTicketStatus', () => {
       categoryId: 'cat-bug',
       workspaceId: 'ws-1',
       reporterId: 'user-1',
-      assigneeId: null,
+      assignees: agentAssignees(null),
       resolvedAt: null,
       createdAt: new Date(),
       deletedAt: null,
@@ -40,7 +41,7 @@ describe('ChangeTicketStatus', () => {
   });
 
   it('should change status from pending to in-progress', async () => {
-    await repository.create(createTicket({ assigneeId: 'agent-1' }));
+    await repository.create(createTicket({ assignees: agentAssignees('agent-1') }));
 
     const result = await service.execute({ ticketId: 'ticket-1', status: TicketStatus.IN_PROGRESS, userId: 'user-1' });
 
@@ -97,7 +98,7 @@ describe('ChangeTicketStatus', () => {
     });
 
     expect(result.status).toBe(TicketStatus.OPEN);
-    expect(result.assigneeId).toBeNull();
+    expect(directAgentIds(result)[0] ?? null).toBeNull();
   });
 
   it('work with nobody assigned takes whoever moved it, as a pickup would', async () => {
@@ -110,7 +111,7 @@ describe('ChangeTicketStatus', () => {
       takerId: 'user-2',
     });
 
-    expect(result.assigneeId).toBe('user-2');
+    expect(directAgentIds(result)[0] ?? null).toBe('user-2');
   });
 
   it('work with nobody assigned and nobody to take it is refused', async () => {
@@ -121,12 +122,12 @@ describe('ChangeTicketStatus', () => {
   });
 
   it('keeps whoever had it, and the queue lets go of them', async () => {
-    await repository.create(createTicket({ assigneeId: 'agent-1' }));
+    await repository.create(createTicket({ assignees: agentAssignees('agent-1') }));
     const kept = await service.execute({ ticketId: 'ticket-1', status: TicketStatus.IN_PROGRESS, userId: 'user-2', takerId: 'user-2' });
-    expect(kept.assigneeId).toBe('agent-1');
+    expect(directAgentIds(kept)[0] ?? null).toBe('agent-1');
 
     const queued = await service.execute({ ticketId: 'ticket-1', status: TicketStatus.OPEN, userId: 'user-2', canMoveToOpen: true });
-    expect(queued.assigneeId).toBeNull();
+    expect(directAgentIds(queued)[0] ?? null).toBeNull();
   });
 
   it('should require discard reason when discarding', async () => {

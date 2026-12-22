@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThanOrEqual, Repository } from 'typeorm';
+import { EntityManager, MoreThanOrEqual, Repository } from 'typeorm';
+import { TicketAssignee } from '../../../domain/ticket-assignees';
 import { PaginatedResult } from '../../../../shared/domain/paginated-result';
 import { Ticket } from '../../../domain/entities/ticket';
 import { TicketPriority } from '../../../domain/enums/ticket-priority.enum';
@@ -26,8 +27,21 @@ import { TagModel } from '../../../../tag/infrastructure/typeorm/models/tag.mode
 const FOLLOWS_MAILBOX_SQL = (column: string) =>
   `COALESCE(${column}->'setBy'->>'by', 'mailbox') = 'mailbox'`;
 
+/**
+ * The ticket's assignee rows that make it this person's: assigned to them, or to a live team of
+ * theirs while they are staff of the workspace. Alias `a` names the rows; `person` is the parameter.
+ */
+const ASSIGNED_TO_PERSON_SQL = (a: string, person: string) => `SELECT 1 FROM ticket_assignees ${a}
+  LEFT JOIN teams ${a}t ON ${a}t.id = ${a}."teamId" AND ${a}t."deletedAt" IS NULL
+  LEFT JOIN team_members ${a}m ON ${a}m."teamId" = ${a}t.id
+  LEFT JOIN workspace_members ${a}w ON ${a}w."userId" = ${a}m."userId" AND ${a}w."workspaceId" = ${a}t."workspaceId" AND ${a}w.role IN ('admin', 'supervisor', 'agent')
+  WHERE ${a}."ticketId" = ticket.id AND (${a}."userId" = ${person} OR (${a}m."userId" = ${person} AND ${a}w.id IS NOT NULL))`;
+
 @Injectable()
 export class TypeOrmTicketRepository implements TicketRepository {
+  /** The assignees each loaded ticket had when read: a save writes them only when they changed. */
+  private readonly loadedAssignees = new WeakMap<Ticket, string>();
+
   constructor(
     @InjectRepository(TicketModel)
     private readonly repository: Repository<TicketModel>,
@@ -86,19 +100,20 @@ export class TypeOrmTicketRepository implements TicketRepository {
         return tag;
       });
       await manager.save(model);
+      await this.writeAssignees(manager, ticket);
     });
   }
 
   async findById(id: string): Promise<Ticket | null> {
     const model = await this.repository.findOne({
       where: { id },
-      relations: ['tags'],
+      relations: ['tags', 'assignees'],
     });
     return model ? this.toDomain(model) : null;
   }
 
   async findByIdIncludingDeleted(id: string): Promise<Ticket | null> {
-    const model = await this.repository.findOne({ where: { id }, relations: ['tags'], withDeleted: true });
+    const model = await this.repository.findOne({ where: { id }, relations: ['tags', 'assignees'], withDeleted: true });
     return model ? this.toDomain(model) : null;
   }
 
@@ -111,6 +126,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
     const qb = this.repository
       .createQueryBuilder('ticket')
       .leftJoinAndSelect('ticket.tags', 'tag')
+      .leftJoinAndSelect('ticket.assignees', 'assignee')
       .where('ticket.workspaceId = :workspaceId', { workspaceId });
 
     if (filters.search) {
@@ -136,10 +152,29 @@ export class TypeOrmTicketRepository implements TicketRepository {
       qb.andWhere('ticket.status NOT IN (:...excluded)', { excluded });
     }
     inList('ticket.priority', filters.priorities, 'priorities');
-    if (filters.assigneeId) {
-      qb.andWhere('ticket.assigneeId = :assigneeId', {
-        assigneeId: filters.assigneeId,
+    // The teams chosen and, with "mine", those of the person: either matches
+    const teamConditions = [
+      ...(filters.assignedTeamIds?.length ? ['ft."teamId" IN (:...assignedTeamIds)'] : []),
+      ...(filters.teamsOfUserId ? ['ft."teamId" IN (SELECT mt."teamId" FROM team_members mt WHERE mt."userId" = :teamsOfUserId)'] : []),
+    ];
+    if (teamConditions.length) {
+      qb.andWhere(`EXISTS (SELECT 1 FROM ticket_assignees ft WHERE ft."ticketId" = ticket.id AND (${teamConditions.join(' OR ')}))`, {
+        ...(filters.assignedTeamIds?.length && { assignedTeamIds: filters.assignedTeamIds }),
+        ...(filters.teamsOfUserId && { teamsOfUserId: filters.teamsOfUserId }),
       });
+    }
+    // Who has it: this person (directly or through a team of theirs, as assigneeId), or nobody
+    if (filters.assigned?.toUserId || filters.assigned?.nobody) {
+      const who = [
+        ...(filters.assigned.toUserId ? [`EXISTS (${ASSIGNED_TO_PERSON_SQL('wa', ':assignedToUserId')})`] : []),
+        ...(filters.assigned.nobody ? ['NOT EXISTS (SELECT 1 FROM ticket_assignees na WHERE na."ticketId" = ticket.id)'] : []),
+      ];
+      qb.andWhere(`(${who.join(' OR ')})`, filters.assigned.toUserId ? { assignedToUserId: filters.assigned.toUserId } : {});
+    }
+    if (filters.assigneeId && filters.assignedDirectly) {
+      qb.andWhere('EXISTS (SELECT 1 FROM ticket_assignees fa WHERE fa."ticketId" = ticket.id AND fa."userId" = :assigneeId)', { assigneeId: filters.assigneeId });
+    } else if (filters.assigneeId) {
+      qb.andWhere(`EXISTS (${ASSIGNED_TO_PERSON_SQL('fa', ':assigneeId')})`, { assigneeId: filters.assigneeId });
     }
     if (filters.reporterId) {
       qb.andWhere('ticket.reporterId = :reporterId', {
@@ -153,15 +188,22 @@ export class TypeOrmTicketRepository implements TicketRepository {
     }
     if (filters.agentUserId) {
       qb.andWhere(
-        '(ticket.assigneeId = :agentUserId OR ticket.status IN (:...queueStatuses) OR ticket.id IN ' +
-        '(SELECT tp."ticketId" FROM ticket_participants tp WHERE tp."userId" = :agentUserId))',
-        { agentUserId: filters.agentUserId, queueStatuses: QUEUE_STATUSES },
+        '(EXISTS (SELECT 1 FROM ticket_assignees sa LEFT JOIN teams sat ON sat.id = sa."teamId" AND sat."deletedAt" IS NULL LEFT JOIN team_members sam ON sam."teamId" = sat.id LEFT JOIN workspace_members saw ON saw."userId" = sam."userId" AND saw."workspaceId" = sat."workspaceId" AND saw.role IN (\'admin\', \'supervisor\', \'agent\') WHERE sa."ticketId" = ticket.id AND (sa."userId" = :agentUserId OR (sam."userId" = :agentUserId AND saw.id IS NOT NULL))) OR ticket.status IN (:...queueStatuses) OR ticket.id IN ' +
+        '(SELECT tp."ticketId" FROM ticket_participants tp WHERE tp."userId" = :agentUserId)' +
+        // Those a team of theirs follows or collaborates on, as roleThroughTeams reads them
+        ' OR ticket.id IN (SELECT ttp."ticketId" FROM ticket_team_participants ttp JOIN teams tpt ON tpt.id = ttp."teamId" AND tpt."deletedAt" IS NULL JOIN team_members tpm ON tpm."teamId" = tpt.id AND tpm."userId" = :agentUserId JOIN workspace_members tpw ON tpw."userId" = tpm."userId" AND tpw."workspaceId" = tpt."workspaceId" AND tpw.role IN (\'admin\', \'supervisor\', \'agent\'))' +
+        // The tickets they asked for, which they can always open (not those an integration registered through their API key)
+        ' OR (ticket.reporterId = :agentUserId AND ticket.source <> :apiSource))',
+        { agentUserId: filters.agentUserId, queueStatuses: QUEUE_STATUSES, apiSource: TicketSource.API },
       );
     }
     // Departments: the ones chosen, those without one, and the caller's own, any of them
     const departments = inListCondition('ticket.departmentId', filters.departmentIds, 'departmentIds');
     const mine = filters.departmentsOfUserId
-      ? 'ticket.departmentId IN (SELECT dm."departmentId" FROM department_members dm WHERE dm."userId" = :departmentsOfUserId)'
+      // In it directly or through one of its teams (a deleted team counts for nobody)
+      ? `ticket.departmentId IN (SELECT dm."departmentId" FROM department_members dm WHERE dm."userId" = :departmentsOfUserId
+          UNION SELECT dt."departmentId" FROM department_teams dt JOIN teams t ON t.id = dt."teamId" AND t."deletedAt" IS NULL
+            JOIN team_members tm ON tm."teamId" = t.id WHERE tm."userId" = :departmentsOfUserId)`
       : null;
     if (departments || mine) {
       qb.andWhere(`(${[departments?.sql, mine].filter(Boolean).join(' OR ')})`, {
@@ -232,7 +274,7 @@ export class TypeOrmTicketRepository implements TicketRepository {
   async findByReference(workspaceId: string, reference: string): Promise<Ticket | null> {
     const model = await this.repository.findOne({
       where: { workspaceId, reference },
-      relations: ['tags'],
+      relations: ['tags', 'assignees'],
     });
     return model ? this.toDomain(model) : null;
   }
@@ -297,10 +339,53 @@ export class TypeOrmTicketRepository implements TicketRepository {
       tag.id = id;
       return tag;
     });
-    await this.repository.save(model);
+    await this.repository.manager.transaction(async (manager) => {
+      // One writer at a time per ticket, so two changes of its assignees never interleave
+      await manager.query(`SELECT id FROM tickets WHERE id = $1 FOR UPDATE`, [ticket.getId()]);
+      await manager.save(model);
+      // Only when this change touched them: a copy read before someone else's assignment keeps theirs
+      if (this.loadedAssignees.get(ticket) !== assigneesKey(ticket.assignees)) {
+        await this.writeAssignees(manager, ticket);
+      }
+    });
+    this.loadedAssignees.set(ticket, assigneesKey(ticket.assignees));
+  }
+
+  async isAssignedTo(ticketId: string, userId: string): Promise<boolean> {
+    const [row] = await this.repository.query(
+      `SELECT 1 FROM ticket_assignees ta
+        LEFT JOIN teams t ON t.id = ta."teamId" AND t."deletedAt" IS NULL
+        LEFT JOIN team_members tm ON tm."teamId" = t.id
+        LEFT JOIN workspace_members wm ON wm."userId" = tm."userId" AND wm."workspaceId" = t."workspaceId" AND wm.role IN ('admin', 'supervisor', 'agent')
+       WHERE ta."ticketId" = $1 AND (ta."userId" = $2 OR (tm."userId" = $2 AND wm.id IS NOT NULL)) LIMIT 1`,
+      [ticketId, userId],
+    );
+    return !!row;
+  }
+
+  async findIdsAssignedToTeam(teamId: string): Promise<string[]> {
+    const rows: { ticketId: string }[] = await this.repository.query(`SELECT "ticketId" FROM ticket_assignees WHERE "teamId" = $1`, [teamId]);
+    return rows.map((r) => r.ticketId);
+  }
+
+  /** The ticket's assignees as its list says, in its order: the rows are replaced. */
+  private async writeAssignees(manager: EntityManager, ticket: Ticket): Promise<void> {
+    await manager.query(`DELETE FROM ticket_assignees WHERE "ticketId" = $1`, [ticket.getId()]);
+    for (const [position, assignee] of ticket.assignees.entries()) {
+      await manager.query(
+        `INSERT INTO ticket_assignees ("ticketId", "userId", "teamId", position) VALUES ($1, $2, $3, $4)`,
+        [ticket.getId(), assignee.type === 'agent' ? assignee.id : null, assignee.type === 'team' ? assignee.id : null, position],
+      );
+    }
   }
 
   private toDomain(model: TicketModel): Ticket {
+    const ticket = this.buildTicket(model);
+    this.loadedAssignees.set(ticket, assigneesKey(ticket.assignees));
+    return ticket;
+  }
+
+  private buildTicket(model: TicketModel): Ticket {
     return new Ticket({
       id: model.id,
       name: model.name,
@@ -311,7 +396,9 @@ export class TypeOrmTicketRepository implements TicketRepository {
       categoryId: model.categoryId ?? '',
       workspaceId: model.workspaceId,
       reporterId: model.reporterId,
-      assigneeId: model.assigneeId,
+      assignees: [...(model.assignees ?? [])]
+        .sort((a, b) => a.position - b.position)
+        .map((a): TicketAssignee => (a.userId ? { type: 'agent', id: a.userId } : { type: 'team', id: a.teamId! })),
       firstResponseAt: model.firstResponseAt,
       resolvedAt: model.resolvedAt,
       resolvedById: model.resolvedById,
@@ -357,7 +444,6 @@ export class TypeOrmTicketRepository implements TicketRepository {
     model.categoryId = ticket.categoryId;
     model.workspaceId = ticket.workspaceId;
     model.reporterId = ticket.reporterId;
-    model.assigneeId = ticket.assigneeId;
     model.firstResponseAt = ticket.firstResponseAt;
     model.resolvedAt = ticket.resolvedAt;
     model.resolvedById = ticket.resolvedById;
@@ -387,4 +473,9 @@ export class TypeOrmTicketRepository implements TicketRepository {
     model.followUpOfId = ticket.followUpOfId;
     return model;
   }
+}
+
+/** A list of assignees as one comparable value, in its order. */
+function assigneesKey(assignees: TicketAssignee[]): string {
+  return assignees.map((a) => `${a.type}:${a.id}`).join(',');
 }

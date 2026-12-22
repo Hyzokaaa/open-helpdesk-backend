@@ -4,7 +4,22 @@ import { WorkspaceRole } from './enums/workspace-role.enum';
 export interface WorkspaceMemberRemovedEvent {
   workspaceId: string;
   userId: string;
+  /** The role they had until they left. */
+  role: WorkspaceRole;
 }
+
+/** Published as 'workspace.member.role-changed' when a member's role really changes (not when set to the same one). */
+export interface WorkspaceMemberRoleChangedEvent {
+  workspaceId: string;
+  userId: string;
+  previousRole: WorkspaceRole;
+  role: WorkspaceRole;
+  /** Who changed it. */
+  actorId: string;
+}
+
+export const WORKSPACE_MEMBER_REMOVED_EVENT = 'workspace.member.removed';
+export const WORKSPACE_MEMBER_ROLE_CHANGED_EVENT = 'workspace.member.role-changed';
 
 /** Published as 'workspace.members.joined' when people come into a workspace: by invitation, added or imported. */
 export interface WorkspaceMembersJoinedEvent {
@@ -15,3 +30,14 @@ export interface WorkspaceMembersJoinedEvent {
 }
 
 export const WORKSPACE_MEMBERS_JOINED_EVENT = 'workspace.members.joined';
+
+/** Published as 'workspace.member.suspension-changed' when a member is suspended in a workspace or let back in. */
+export interface WorkspaceMemberSuspensionChangedEvent {
+  workspaceId: string;
+  userId: string;
+  suspended: boolean;
+  /** Who changed it. */
+  actorId: string;
+}
+
+export const WORKSPACE_MEMBER_SUSPENSION_CHANGED_EVENT = 'workspace.member.suspension-changed';

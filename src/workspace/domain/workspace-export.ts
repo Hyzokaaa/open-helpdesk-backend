@@ -61,6 +61,23 @@ export interface WorkspaceExportDepartment {
   name: string;
   description: string | null;
   memberEmails: string[];
+  /** Source team ids, resolved against `teams`: their agents count as the department's. Since 1.45. */
+  teamIds?: string[];
+  /** Who its new tickets go to, named as a ticket's assignees are. Since 1.45. */
+  newTicketAssignees?: WorkspaceExportTicketAssignee[];
+  createdAt: string;
+}
+
+export type WorkspaceExportTicketAssignee = { type: 'agent'; email: string } | { type: 'team'; teamId: string };
+
+/** Since 1.45. Soft-deleted teams are not exported. */
+export interface WorkspaceExportTeam {
+  id: string;
+  /** Identity across workspaces: the id this entity had where it was first created. */
+  originId?: string;
+  name: string;
+  description: string | null;
+  memberEmails: string[];
   createdAt: string;
 }
 
@@ -109,7 +126,10 @@ export interface WorkspaceExportTicket {
   /** Slug of the ticket's category, resolved against `categories` (and the target workspace) on import. */
   category: string | null;
   reporterEmail: string;
-  assigneeEmail: string | null;
+  /** Before 1.45 its one assignee; newer files carry `assignees` and leave this out. */
+  assigneeEmail?: string | null;
+  /** Who it is assigned to: agents by email, teams by their id in `teams`. Since 1.45. */
+  assignees?: WorkspaceExportTicketAssignee[];
   ticketNumber: number;
   /** The reference the ticket shows in the source (1.21+); kept on import unless the target already uses it. */
   reference: string;
@@ -286,6 +306,12 @@ export interface WorkspaceExportAttachment {
   createdAt: string;
 }
 
+export interface WorkspaceExportTeamParticipant {
+  ticketId: string;
+  teamId: string;
+  role: string;
+}
+
 export interface WorkspaceExportParticipant {
   ticketId: string;
   userEmail: string | null;
@@ -404,6 +430,8 @@ export interface WorkspaceExportMailbox {
   smtpPass?: string | null;
   smtpEncryption?: string | null;
   fromName?: string | null;
+  /** Since 1.45: the address it sends as when not its own; null or absent: its own. */
+  fromAddress?: string | null;
   /** Since 1.41: it saves a copy of what it sends in its Sent folder; absent means it does not. */
   saveSentCopy?: boolean;
   /** Since 1.41: the folder those copies go to; null or absent detects it. */
@@ -521,6 +549,8 @@ export interface WorkspaceExportData {
   users: WorkspaceExportUser[];
   organizations: WorkspaceExportOrganization[];
   departments: WorkspaceExportDepartment[];
+  /** Since 1.45; absent in older files, read as none. */
+  teams: WorkspaceExportTeam[];
   tags: WorkspaceExportTag[];
   categories: WorkspaceExportCategory[];
   projects: WorkspaceExportProject[];
@@ -530,6 +560,8 @@ export interface WorkspaceExportData {
   commentEdits: WorkspaceExportCommentEdit[];
   attachments: WorkspaceExportAttachment[];
   participants: WorkspaceExportParticipant[];
+  /** Teams following or collaborating on a ticket; empty in files from before 1.45. */
+  teamParticipants: WorkspaceExportTeamParticipant[];
   /** Since 1.22; older files carry none. */
   emailQuotes: WorkspaceExportEmailQuote[];
   /** Since 1.23; older files carry none. */

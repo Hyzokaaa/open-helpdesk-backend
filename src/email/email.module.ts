@@ -1,3 +1,4 @@
+import { TeamModule } from '../team/team.module';
 import { Global, Module } from '@nestjs/common';
 import { EmailTemplateModule } from '../email-template/email-template.module';
 import { ConfigService } from '@nestjs/config';
@@ -33,7 +34,7 @@ import { CustomDomainCheckHandler } from './handlers/custom-domain-check.handler
 import { AttachmentModule } from '../attachment/attachment.module';
 @Global()
 @Module({
-  imports: [EmailTemplateModule, UserModule, WorkspaceModule, NotificationModule, SharedModule, CsatModule, TicketModule, MailboxModule, AuditLogModule, CoreConfigModule, ProjectModule, AttachmentModule],
+  imports: [EmailTemplateModule, UserModule, WorkspaceModule, NotificationModule, SharedModule, CsatModule, TicketModule, MailboxModule, AuditLogModule, CoreConfigModule, ProjectModule, AttachmentModule, TeamModule],
   controllers: [AdminEmailController],
   providers: [
     {

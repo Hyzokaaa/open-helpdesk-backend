@@ -1,3 +1,6 @@
+import { TypeOrmTicketTeamParticipantRepository } from '../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
+import { ResolveAssigneePeople } from '../../ticket/domain/services/ticket-assignee-people-resolve';
+import { TypeOrmTeamMemberRepository } from '../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
 import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
@@ -5,7 +8,8 @@ import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
 import { SaveSentCopy } from '../../mailbox/domain/services/mailbox-save-sent-copy';
 import { CreateAuditLogEntry } from '../../audit-log/domain/services/audit-log-create';
-import { EmailOptOuts, recordOptedOut } from '../domain/services/email-opt-outs';
+import { EmailOptOuts, isCustomerSideOf, recordOptedOut } from '../domain/services/email-opt-outs';
+import { isRequesterOnly } from '../../ticket/domain/ticket-requester-side';
 import { Inject, Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { EmailService } from '../domain/email.service';
@@ -33,7 +37,6 @@ import { NestEventPublisher } from '../../shared/infrastructure/nest-event-publi
 import { NotificationType } from '../../notification/domain/enums/notification-type.enum';
 import { WorkspaceFrontendResolver } from '../../shared/infrastructure/workspace-frontend-resolver';
 import { TypeOrmWorkspaceMemberRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
-import { WorkspaceRole } from '../../workspace/domain/enums/workspace-role.enum';
 import { ticketThreadHeaders } from '../domain/ticket-email-thread';
 import { eachEmailRecipient } from '../domain/each-email-recipient';
 import { RecordEmailSend } from '../../audit-log/domain/services/audit-log-record-email-send';
@@ -78,6 +81,10 @@ export class TicketReopenedHandler {
     private readonly sentCopyStore?: ImapSentCopyStore,
     /** Absent in tests that build the handler by hand: the app's own wording. */
     private readonly customerEmailText?: CustomerEmailTextService,
+    /** Members of the teams a ticket is assigned to; absent in tests that build the handler by hand. */
+    private readonly teamMemberRepository?: TypeOrmTeamMemberRepository,
+    /** Teams following or collaborating; absent in tests that build the handler by hand. */
+    private readonly ticketTeamParticipantRepository?: TypeOrmTicketTeamParticipantRepository,
   ) {}
 
   /** The workspace's wording and footer for a customer's email, or the app's text. */
@@ -92,21 +99,24 @@ export class TicketReopenedHandler {
     const ticket = await this.ticketRepository.findById(event.ticketId);
     if (!ticket || ticket.workspaceId !== event.workspaceId) return;
 
-    const stakeholders = await new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository)
+    const stakeholders = await new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository), this.ticketTeamParticipantRepository)
       .execute({ ticketId: event.ticketId, excludeUserId: event.reopenedById });
     const extra = event.previousResolvedById && event.previousResolvedById !== event.reopenedById
       && !stakeholders.some((u) => u.getId() === event.previousResolvedById)
       ? await this.userRepository.findByIds([event.previousResolvedById])
       : [];
-    // Whoever reopened it, when on the team, as their "my own actions" switches allow
-    const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...stakeholders, ...extra], actorId: event.reopenedById, workspaceId: event.workspaceId });
+    // Whoever reopened it, when on the team, as their "my own actions" switches allow; its requester
+    // never hears of reopening it themselves, as a customer does not
+    const users = isRequesterOnly(ticket, event.reopenedById)
+      ? [...stakeholders, ...extra]
+      : await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...stakeholders, ...extra], actorId: event.reopenedById, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
-    // The requester (and customers following it) never see the team's note
+    // The requester (and customers following it) never see the team's note; a requester who is
+    // also its assignee is the team on it, and gets the reason and the note
     const isTeam = async (u: User) => {
-      if (u.getId() === ticket.reporterId) return false;
       const member = await this.memberRepository.findByWorkspaceAndUser(event.workspaceId, u.getId());
-      return member ? member.role !== WorkspaceRole.USER : u.isSystemAdmin;
+      return !isCustomerSideOf(ticket, member, u);
     };
     const team: User[] = [];
     const customers: User[] = [];
@@ -167,7 +177,7 @@ export class TicketReopenedHandler {
     const links = await this.frontendResolver.links(event.workspaceId, event.workspaceSlug);
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
-    const mailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository).execute({
+    const mailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository, this.emailSenderRepository).execute({
       ticketMailboxId: ticket?.mailboxId,
       workspaceId: event.workspaceId,
     });
@@ -212,7 +222,7 @@ export class TicketReopenedHandler {
         html: template.html(data),
         ...(emailDomain && ticketThreadHeaders(event.ticketId, emailDomain, `reopen-${event.ticketId}-${Date.now()}`)),
         ...(mailbox && { replyTo: mailbox.address }),
-      });
+      }, { toTeam: !!team });
       await new RecordEmailSend(this.idGenerator, this.auditLogRepository).execute({
         result, type: 'ticket-reopened', to: emails, subject, workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName,
       });

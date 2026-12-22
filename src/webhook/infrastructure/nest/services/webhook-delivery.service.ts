@@ -36,8 +36,9 @@ export class WebhookDeliveryService {
   ) {}
 
   @OnEvent('ticket.created')
-  async onTicketCreated(event: BaseEvent): Promise<void> {
-    await this.deliver('ticket.created', event);
+  async onTicketCreated(event: BaseEvent & { assignedByDepartment?: true; departmentSkipped?: unknown }): Promise<void> {
+    const { assignedByDepartment: _assignedByDepartment, departmentSkipped: _departmentSkipped, ...data } = event;
+    await this.deliver('ticket.created', data);
   }
 
   @OnEvent('ticket.statusChanged')
@@ -65,9 +66,9 @@ export class WebhookDeliveryService {
   }
 
   @OnEvent('ticket.assigned')
-  async onTicketAssigned(event: BaseEvent & { statusChange?: unknown; followsStatusChange?: boolean; fromTransfer?: boolean }): Promise<void> {
+  async onTicketAssigned(event: BaseEvent & { statusChange?: unknown; followsStatusChange?: boolean; fromTransfer?: boolean; fromTeamDeletion?: boolean }): Promise<void> {
     // These only steer our own notifications; they are not part of the webhook payload
-    const { statusChange: _statusChange, followsStatusChange: _follows, fromTransfer: _fromTransfer, ...data } = event;
+    const { statusChange: _statusChange, followsStatusChange: _follows, fromTransfer: _fromTransfer, fromTeamDeletion: _fromTeamDeletion, ...data } = event;
     await this.deliver('ticket.assigned', data);
   }
 

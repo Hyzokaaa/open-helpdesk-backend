@@ -38,6 +38,7 @@ interface Props {
   smtpPassUnreadable?: boolean;
   smtpEncryption?: string | null;
   fromName?: string | null;
+  fromAddress?: string | null;
   lastSendError?: string | null;
   lastSendErrorAt?: Date | null;
   catchAllRemoved?: boolean;
@@ -58,6 +59,9 @@ export function ensureAcceptMode(mode: string | undefined): void {
 }
 
 /** Two server names that are the same one (case and spaces aside). */
+/** Why a mailbox's replies cannot go out (see Mailbox.sendingProblem). */
+export type MailboxSendingProblem = 'mailbox-sending-incomplete' | 'no-workspace-sender';
+
 export function sameHost(a: string | null | undefined, b: string | null | undefined): boolean {
   return !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 }
@@ -102,6 +106,12 @@ export class Mailbox {
   smtpEncryption: string | null;
   /** The name replies show next to its address ("Abuse desk"); empty, the address alone. */
   fromName: string | null;
+  /**
+   * The address its replies go out as, through its own server, when it is not its own (a noreply,
+   * another department's): null, its own address. Replies still ask the customer to answer to
+   * this mailbox, and that address counts as one of the helpdesk's own (no loops).
+   */
+  fromAddress: string | null;
   /** The last time sending from it failed, and why: shown on the mailbox until a send works. */
   lastSendError: string | null;
   lastSendErrorAt: Date | null;
@@ -150,6 +160,7 @@ export class Mailbox {
     this.smtpPassUnreadable = props.smtpPassUnreadable ?? false;
     this.smtpEncryption = props.smtpEncryption ?? null;
     this.fromName = props.fromName ?? null;
+    this.fromAddress = props.fromAddress ?? null;
     this.lastSendError = props.lastSendError ?? null;
     this.lastSendErrorAt = props.lastSendErrorAt ?? null;
     this.catchAllRemoved = props.catchAllRemoved ?? false;
@@ -170,10 +181,11 @@ export class Mailbox {
 
   /**
    * The From of replies sent as this mailbox: "Name <address>", or the address alone. The address is
-   * the alias the customer wrote to when the mailbox replies from aliases and that one is its own.
+   * the one set to send as, when there is one; else the alias the customer wrote to when the mailbox
+   * replies from aliases and that one is its own; else its own address.
    */
   fromHeader(receivedAddress?: string | null): string {
-    const address = this.replyAddress(receivedAddress);
+    const address = this.fromAddress ?? this.replyAddress(receivedAddress);
     return this.fromName ? `${this.fromName} <${address}>` : address;
   }
 
@@ -190,26 +202,30 @@ export class Mailbox {
   }
 
   /**
-   * The SMTP settings replies to its tickets are sent with, or null when it sends as the workspace
-   * does (its mode is WORKSPACE, or it borrows the workspace's server and the workspace has none).
+   * The SMTP settings replies to its tickets are sent with, as itself: null when it replies as the
+   * workspace sender (WORKSPACE), or when its own server is not complete (see sendingProblem).
    */
-  smtpConfig(workspaceSender: WorkspaceEmailSender | null, receivedAddress?: string | null): SmtpConfig | null {
-    if (this.sendMode === MailboxSendMode.OWN_SMTP && this.smtpHost && this.smtpPort) {
-      const encryption = this.smtpEncryption ?? 'tls';
-      return {
-        host: this.smtpHost,
-        port: this.smtpPort,
-        user: this.smtpUser || this.imapUser || this.address,
-        pass: this.smtpPass || (this.reusesImapPassword() ? this.imapPass ?? '' : ''),
-        from: this.fromHeader(receivedAddress),
-        secure: this.smtpPort === 465,
-        encryption,
-      };
-    }
-    if (this.sendMode === MailboxSendMode.WORKSPACE_AS_ADDRESS && workspaceSender?.hasServer()) {
-      return { ...workspaceSender.getSmtpConfig(), from: this.fromHeader(receivedAddress) };
-    }
-    return null;
+  smtpConfig(receivedAddress?: string | null): SmtpConfig | null {
+    if (this.sendMode !== MailboxSendMode.OWN_SMTP || !this.smtpHost?.trim() || !this.smtpPort) return null;
+    return {
+      host: this.smtpHost,
+      port: this.smtpPort,
+      user: this.smtpUser || this.imapUser || this.address,
+      pass: this.smtpPass || (this.reusesImapPassword() ? this.imapPass ?? '' : ''),
+      from: this.fromHeader(receivedAddress),
+      secure: this.smtpPort === 465,
+      encryption: this.smtpEncryption ?? 'tls',
+    };
+  }
+
+  /**
+   * Why replies to its tickets cannot go out, or null when they can. A mailbox never borrows
+   * another sender: one with its own server that is not complete, or one replying as a workspace
+   * sender that does not exist, sends nothing (never the installation's address), and says so.
+   */
+  sendingProblem(workspaceSender: WorkspaceEmailSender | null): MailboxSendingProblem | null {
+    if (this.sendMode === MailboxSendMode.OWN_SMTP) return this.smtpConfig() ? null : 'mailbox-sending-incomplete';
+    return workspaceSender?.hasServer() ? null : 'no-workspace-sender';
   }
 
   getId(): string {

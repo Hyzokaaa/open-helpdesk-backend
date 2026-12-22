@@ -16,13 +16,16 @@ export function addressOfFromHeader(from: string): string {
 /**
  * Whether the sender is the helpdesk itself: what it sent coming back (a copy, a loop between two
  * of its own addresses) must never become a ticket or a reply. The mailboxes are the ones that read
- * the email; the sender's From is the workspace sender's, when it has one. The mailbox's own sends
- * go out from its main address or an exact alias (never from a wildcard), both covered here.
+ * the email; the sender's From is the workspace sender's, when it has one; `sendsAs` are the
+ * addresses the workspace's mailboxes send as when not their own. The mailbox's own sends go out
+ * from its main address or an exact alias (never from a wildcard), all covered here.
  */
-export function ownAddressMatch(fromAddress: string, mailboxes: AddressOwner[], workspaceSenderFrom?: string | null): OwnAddressMatch | null {
+export function ownAddressMatch(fromAddress: string, mailboxes: AddressOwner[], workspaceSenderFrom?: string | null, sendsAs: string[] = []): OwnAddressMatch | null {
   const from = fromAddress.trim().toLowerCase();
   if (!from) return null;
   if (workspaceSenderFrom && addressOfFromHeader(workspaceSenderFrom) === from) return 'exact';
+  // The addresses the workspace's mailboxes send as, when not their own (a noreply…)
+  if (sendsAs.some((a) => a.trim().toLowerCase() === from)) return 'exact';
   let match: OwnAddressMatch | null = null;
   for (const mailbox of mailboxes) {
     const specificity = mailboxSpecificity(mailbox, from);

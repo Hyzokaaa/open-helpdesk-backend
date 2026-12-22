@@ -1,3 +1,4 @@
+import { directAgentIds , agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { RouteInboundEmail } from '../../../../src/email-inbound/domain/services/route-inbound-email';
 import { ParsedInboundEmail } from '../../../../src/email-inbound/infrastructure/imap/imap-email-parser';
 import { AutomaticEmailReason } from '../../../../src/email-inbound/domain/enums/automatic-email-reason.enum';
@@ -180,6 +181,38 @@ describe('The customer emailing a closed ticket', () => {
     await reply(id, { fromAddress: 'agent@acme.example' });
 
     expect(reopener.execute).not.toHaveBeenCalled();
+  });
+
+  it('its requester writing reopens it, also when on the team: they write as anyone who asks', async () => {
+    const { closedTicket, reply, reopener, members, users, tickets } = setup(14);
+    const id = await closedTicket(TicketStatus.RESOLVED, 3);
+    // The one who asked for it is (now) an agent of the workspace, and someone else has it
+    const requester = (await users.findByEmail('customer@isp.example'))!;
+    (await members.findByWorkspaceAndUser(WS, requester.getId()))!.role = WorkspaceRole.AGENT;
+    const ticket = (await tickets.findById(id))!;
+    ticket.assignees = agentAssignees('agent-2');
+    await tickets.update(ticket);
+
+    await reply(id);
+
+    expect(reopener.execute).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('The note tag in an email subject', () => {
+  it('does not make the reply of an agent who asked for the ticket an internal note they could not read', async () => {
+    const { closedTicket, reply, members, users, tickets, comments } = setup(14);
+    const id = await closedTicket(TicketStatus.IN_PROGRESS, 0);
+    const requester = (await users.findByEmail('customer@isp.example'))!;
+    (await members.findByWorkspaceAndUser(WS, requester.getId()))!.role = WorkspaceRole.AGENT;
+    const ticket = (await tickets.findById(id))!;
+    ticket.assignees = agentAssignees('agent-2');
+    await tickets.update(ticket);
+
+    await reply(id, { subject: '[Internal note] Re: Printer broken' });
+
+    const written = comments.getAll().filter((c) => c.ticketId === id && c.authorId === requester.getId());
+    expect(written.at(-1)?.internal).toBeFalsy();
   });
 });
 

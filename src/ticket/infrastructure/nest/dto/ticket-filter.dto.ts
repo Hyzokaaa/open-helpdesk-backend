@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { PaginationDto } from '../../../../shared/nest/dto/pagination.dto';
 import { TicketPriority } from '../../../domain/enums/ticket-priority.enum';
@@ -61,6 +61,20 @@ export class TicketFilterDto extends PaginationDto {
   @Transform(toList)
   departmentId?: string[];
 
+  /** Team ids, comma-separated: the tickets assigned to any of these teams; `mine` adds the caller's. */
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  @Transform(toList)
+  teamId?: string[];
+
+  /** Who has it: `mine` (the caller, directly or through a team of theirs) and/or `none` (nobody: the queue). */
+  @IsArray()
+  @IsIn([FILTER_MINE, FILTER_NONE], { each: true })
+  @IsOptional()
+  @Transform(toList)
+  assigned?: string[];
+
   /** Organization ids, comma-separated; `none` matches the tickets without one. */
   @IsArray()
   @IsString({ each: true })
@@ -89,6 +103,12 @@ export class TicketFilterDto extends PaginationDto {
   @IsOptional()
   assigneeId?: string;
 
+  /** With assigneeId: only the tickets assigned to them directly, not through a team (their statistics count those). */
+  @IsBoolean()
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value))
+  assignedDirectly?: boolean;
+
   @IsString()
   @IsOptional()
   reporterId?: string;
@@ -111,6 +131,10 @@ const withNone = (ids?: string[]) => ids?.map((id) => (id === FILTER_NONE ? null
 /** The list filters a request asks for, with `none` read as "has none" and `mine` as the caller's departments. */
 export function ticketFiltersOf(dto: TicketFilterDto, userId?: string): TicketFilters {
   const mine = !!userId && !!dto.departmentId?.includes(FILTER_MINE);
+  const teamIds = dto.teamId?.filter((id) => id !== FILTER_MINE) ?? [];
+  const myTeams = !!userId && !!dto.teamId?.includes(FILTER_MINE);
+  const assignedToMe = !!userId && !!dto.assigned?.includes(FILTER_MINE);
+  const unassigned = !!dto.assigned?.includes(FILTER_NONE);
   return {
     search: dto.search,
     statuses: dto.status,
@@ -119,12 +143,16 @@ export function ticketFiltersOf(dto: TicketFilterDto, userId?: string): TicketFi
     priorities: dto.priority,
     tagIds: dto.tagIds,
     departmentIds: withNone(dto.departmentId?.filter((id) => id !== FILTER_MINE)),
+    ...(teamIds.length ? { assignedTeamIds: teamIds } : {}),
+    ...(myTeams ? { teamsOfUserId: userId } : {}),
+    ...(assignedToMe || unassigned ? { assigned: { ...(assignedToMe && { toUserId: userId }), ...(unassigned && { nobody: true }) } } : {}),
     ...(mine ? { departmentsOfUserId: userId } : {}),
     organizationIds: withNone(dto.organizationId),
     projectId: dto.projectId,
     categoryIds: withNone(dto.categoryId),
     reopened: dto.reopened,
     assigneeId: dto.assigneeId,
+    ...(dto.assignedDirectly && { assignedDirectly: true }),
     reporterId: dto.reporterId,
     sortBy: dto.sortBy,
     sortOrder: dto.sortOrder,

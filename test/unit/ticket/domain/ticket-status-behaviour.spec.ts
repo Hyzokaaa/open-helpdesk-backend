@@ -1,8 +1,9 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
 import {
   isClosedStatus, isDiscardedStatus, isDoneStatus, isQueueStatus, isWorkStatus, pausesSla,
 } from '../../../../src/ticket/domain/ticket-status-behaviour';
-import { assigneeForStatus, settleAssignment, statusForAssignee } from '../../../../src/ticket/domain/ticket-assignment-rule';
+import { assigneesForStatus, settleAssignment, statusForAssignee } from '../../../../src/ticket/domain/ticket-assignment-rule';
 
 describe('Ticket status behaviours', () => {
   const table: [TicketStatus, { queue: boolean; work: boolean; closed: boolean; done: boolean; discarded: boolean; pauses: boolean }][] = [
@@ -31,15 +32,15 @@ describe('Ticket status behaviours', () => {
 
   describe('waiting is work: it needs somebody', () => {
     it('left with nobody, it goes back to the queue', () => {
-      expect(statusForAssignee(TicketStatus.WAITING, null)).toBe(TicketStatus.OPEN);
-      expect(settleAssignment(TicketStatus.WAITING, null)).toBe(TicketStatus.OPEN);
+      expect(statusForAssignee(TicketStatus.WAITING, agentAssignees())).toBe(TicketStatus.OPEN);
+      expect(settleAssignment(TicketStatus.WAITING, agentAssignees())).toBe(TicketStatus.OPEN);
     });
 
     it('keeps whoever has it, and takes whoever moves it there with nobody', () => {
-      expect(statusForAssignee(TicketStatus.WAITING, 'ana')).toBe(TicketStatus.WAITING);
-      expect(assigneeForStatus(TicketStatus.WAITING, 'ana', 'bob')).toBe('ana');
-      expect(assigneeForStatus(TicketStatus.WAITING, null, 'bob')).toBe('bob');
-      expect(() => assigneeForStatus(TicketStatus.WAITING, null, null)).toThrow();
+      expect(statusForAssignee(TicketStatus.WAITING, agentAssignees('ana'))).toBe(TicketStatus.WAITING);
+      expect(assigneesForStatus(TicketStatus.WAITING, agentAssignees('ana'), 'bob')).toEqual(agentAssignees('ana'));
+      expect(assigneesForStatus(TicketStatus.WAITING, agentAssignees(), 'bob')).toEqual(agentAssignees('bob'));
+      expect(() => assigneesForStatus(TicketStatus.WAITING, agentAssignees(), null)).toThrow();
     });
   });
 });

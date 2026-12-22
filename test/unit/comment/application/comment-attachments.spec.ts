@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { CreateComment } from '../../../../src/comment/domain/services/comment-create';
 import { CreateCommentCommand } from '../../../../src/comment/application/commands/create-comment.command';
 import { CreateAuditLogEntry } from '../../../../src/audit-log/domain/services/audit-log-create';
@@ -48,7 +49,7 @@ describe('Attachments on a new comment', () => {
     members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-1', userId: 'author', role: WorkspaceRole.ADMIN }));
     await tickets.create(new Ticket({
       id: 'ticket-1', name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING, statusId: 'status-seeded',
-      categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'author', assigneeId: null, ticketNumber: 1,
+      categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'author', assignees: agentAssignees(null), ticketNumber: 1,
       tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null, createdAt: null, deletedAt: null,
     }));
     await attachments.create(staged('a-1', 'tok-1', 'author'));

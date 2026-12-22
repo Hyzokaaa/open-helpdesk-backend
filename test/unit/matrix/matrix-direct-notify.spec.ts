@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../src/ticket/domain/ticket-assignees';
 import { MatrixBot } from '../../../src/matrix/domain/entities/matrix-bot';
 import { MatrixIdentity } from '../../../src/matrix/domain/entities/matrix-identity';
 import { MatrixApiError } from '../../../src/matrix/domain/matrix-client';
@@ -73,7 +74,7 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
     await workspaces.create(new Workspace({ id: 'ws-1', name: 'Acme', slug: 'acme', description: '' }));
     await tickets.create(new Ticket({
       id: 'ticket-1', name: 'Printer on fire', description: '<p>secret</p>', priority: TicketPriority.HIGH, status: TicketStatus.PENDING, statusId: 'status-seeded',
-      categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'bob', assigneeId: 'ana', ticketNumber: 7, tagIds: [], customFields: {},
+      categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'bob', assignees: agentAssignees('ana'), ticketNumber: 7, tagIds: [], customFields: {},
       discardReason: null, resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null,
     }));
     for (const [id, lang] of [['ana', 'en'], ['eva', 'es'], ['bob', 'en'], ['pau', 'en']]) users.seed(user(id, lang));
@@ -92,7 +93,7 @@ describe('Sending personal notices to the users\' Matrix chats', () => {
     await workspaces.create(new Workspace({ id: 'ws-2', name: 'Globex', slug: 'globex', description: '' }));
     await tickets.create(new Ticket({
       id: 'ticket-2', name: 'VPN down', description: '', priority: TicketPriority.LOW, status: TicketStatus.OPEN, statusId: 'status-seeded',
-      categoryId: 'cat', workspaceId: 'ws-2', reporterId: 'bob', assigneeId: null, ticketNumber: 3, tagIds: [], customFields: {},
+      categoryId: 'cat', workspaceId: 'ws-2', reporterId: 'bob', assignees: agentAssignees(null), ticketNumber: 3, tagIds: [], customFields: {},
       discardReason: null, resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null,
     }));
     members.seed(new WorkspaceMember({ id: 'm-5', workspaceId: 'ws-2', userId: 'ana', role: WorkspaceRole.AGENT }));

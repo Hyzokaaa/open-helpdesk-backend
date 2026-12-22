@@ -64,6 +64,26 @@ describe('Deleted items', () => {
       expect(repository.restored).toHaveLength(0);
     });
 
+    it('brings a team back as "Name (2)" when another took its name meanwhile, and says so in the log', async () => {
+      repository.add({ kind: DeletedItemKind.TEAM, id: 'team-old', name: 'Level 1', deletedAt: daysAgo(2) });
+      repository.live.push({ kind: DeletedItemKind.TEAM, workspaceId: 'ws-1', name: 'level 1 ' }, { kind: DeletedItemKind.TEAM, workspaceId: 'ws-1', name: 'Level 1 (2)' });
+      const audit = new MockAuditLogRepository();
+      const command = new RestoreDeletedItemCommand(new RestoreDeletedItem(repository, organizations), new CreateAuditLogEntry(new FakeIdGenerator(), audit));
+
+      await command.execute({ kind: DeletedItemKind.TEAM, id: 'team-old', userId: 'admin-1' });
+
+      expect(repository.restored.map((i) => i.name)).toEqual(['Level 1 (3)']);
+      expect(audit.entries[0].metadata).toMatchObject({ name: 'Level 1 (3)', renamedFrom: 'Level 1' });
+    });
+
+    it('keeps the name of a department nobody else uses, and ignores other workspaces', async () => {
+      repository.add({ kind: DeletedItemKind.DEPARTMENT, id: 'dep-old', name: 'Support', deletedAt: daysAgo(2) });
+      repository.live.push({ kind: DeletedItemKind.DEPARTMENT, workspaceId: 'ws-2', name: 'Support' }, { kind: DeletedItemKind.TEAM, workspaceId: 'ws-1', name: 'Support' });
+      const { renamedFrom } = await new RestoreDeletedItem(repository, organizations).execute({ kind: DeletedItemKind.DEPARTMENT, id: 'dep-old' });
+      expect(renamedFrom).toBeNull();
+      expect(repository.restored.map((i) => i.name)).toEqual(['Support']);
+    });
+
     it('restores an organization whose reference is free', async () => {
       repository.add({ kind: DeletedItemKind.ORGANIZATION, id: 'o-old', reference: 'AVM', deletedAt: daysAgo(5) });
       await new RestoreDeletedItem(repository, organizations).execute({ kind: DeletedItemKind.ORGANIZATION, id: 'o-old' });
@@ -94,7 +114,7 @@ describe('Deleted items', () => {
 
       expect(repository.purged.map((i) => i.id).sort()).toEqual(['o-old', 'p-old', 't-old']);
       expect(repository.items.map((i) => i.id)).toEqual(['t-new']);
-      expect(result.counts).toEqual({ ticket: 1, project: 1, department: 0, organization: 1 });
+      expect(result.counts).toEqual({ ticket: 1, project: 1, department: 0, team: 0, organization: 1 });
       // A file that fails to go does not stop the purge
       expect(result.filesDeleted).toBe(2);
     });

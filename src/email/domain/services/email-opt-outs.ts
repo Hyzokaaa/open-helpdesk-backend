@@ -6,6 +6,8 @@ import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.en
 import { TicketRepository } from '../../../ticket/domain/repositories/ticket.repository';
 import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
 import { CustomerNotices, CustomerNoticesSetBy, isCustomerNoticeMuted } from '../../../ticket/domain/customer-notices';
+import { Ticket } from '../../../ticket/domain/entities/ticket';
+import { isRequesterOnly } from '../../../ticket/domain/ticket-requester-side';
 
 /**
  * The customer side of a ticket: a contact of the workspace, or someone with no membership. The
@@ -15,6 +17,18 @@ import { CustomerNotices, CustomerNoticesSetBy, isCustomerNoticeMuted } from '..
 export function isCustomerSide(member: Pick<WorkspaceMember, 'role'> | null | undefined, user: Pick<User, 'isSystemAdmin'>): boolean {
   if (user.isSystemAdmin) return false;
   return !member || member.role === WorkspaceRole.USER;
+}
+
+/**
+ * The customer side of this ticket: its requester when not also its assignee, whatever their role
+ * (an agent who asked for something hears of it as anyone who asks), and otherwise as `isCustomerSide`.
+ */
+export function isCustomerSideOf(
+  ticket: Pick<Ticket, 'reporterId' | 'assignees' | 'source'> | null | undefined,
+  member: Pick<WorkspaceMember, 'role'> | null | undefined,
+  user: Pick<User, 'isSystemAdmin' | 'getId'>,
+): boolean {
+  return isRequesterOnly(ticket, user.getId()) || isCustomerSide(member, user);
 }
 
 /** Why an email to someone is left out: the person must not be emailed, or the ticket mutes that kind. */
@@ -51,7 +65,8 @@ export class EmailOptOuts {
     for (const u of users) if (u.emailsDisabled) reasons.set(u.getId(), 'opted-out');
     if (!workspaceId || users.length === 0) return { reasons, customerNotices: null };
     const members = new Map((await this.memberRepository.findByWorkspaceId(workspaceId)).map((m) => [m.userId, m]));
-    const customerNotices = await this.ticketNotices(workspaceId, ticketId);
+    const ticket = await this.ticketOf(workspaceId, ticketId);
+    const customerNotices = ticket?.customerNotices ?? null;
     const muted = isCustomerNoticeMuted(customerNotices, notice);
     for (const user of users) {
       if (reasons.has(user.getId())) continue;
@@ -59,8 +74,8 @@ export class EmailOptOuts {
       // Stopped by hand or by a rule, or suspended: this workspace writes them nothing
       if (member?.emailsDisabled || member?.suspended) reasons.set(user.getId(), 'opted-out');
       // The workspace stopped this kind for the contact
-      else if (notice && member && isCustomerSide(member, user) && member.mutedCustomerNotices.includes(notice)) reasons.set(user.getId(), 'opted-out');
-      else if (muted && isCustomerSide(member, user)) reasons.set(user.getId(), 'customer-notice-muted');
+      else if (notice && member && isCustomerSideOf(ticket, member, user) && member.mutedCustomerNotices.includes(notice)) reasons.set(user.getId(), 'opted-out');
+      else if (muted && isCustomerSideOf(ticket, member, user)) reasons.set(user.getId(), 'customer-notice-muted');
     }
     return { reasons, customerNotices };
   }
@@ -70,10 +85,10 @@ export class EmailOptOuts {
     return new Set((await this.check(workspaceId, users, ticketId, notice)).reasons.keys());
   }
 
-  private async ticketNotices(workspaceId: string, ticketId: string | null | undefined): Promise<CustomerNotices | null> {
+  private async ticketOf(workspaceId: string, ticketId: string | null | undefined): Promise<Ticket | null> {
     if (!ticketId || !this.ticketRepository) return null;
     const ticket = await this.ticketRepository.findById(ticketId);
-    return ticket && ticket.workspaceId === workspaceId ? ticket.customerNotices : null;
+    return ticket && ticket.workspaceId === workspaceId ? ticket : null;
   }
 
   /** Whether this one user can be emailed from the workspace (this kind of email, about this ticket). */

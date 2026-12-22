@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { UpdateTicketCommand } from '../../../../src/ticket/application/commands/update-ticket.command';
 import { UpdateTicket } from '../../../../src/ticket/domain/services/ticket-update';
 import { EnsureWorkspacePermission } from '../../../../src/workspace/domain/services/workspace-ensure-permission';
@@ -30,7 +31,7 @@ describe('UpdateTicketCommand', () => {
       categoryId: 'cat-bug',
       workspaceId: 'ws-1',
       reporterId: 'creator-1',
-      assigneeId: null,
+      assignees: agentAssignees(null),
       resolvedAt: null,
       createdAt: new Date(),
       deletedAt: null,

@@ -1,3 +1,9 @@
+import { isRequesterOnly } from '../../../ticket/domain/ticket-requester-side';
+import { TicketTeamParticipate } from '../../../ticket/domain/services/ticket-team-participate';
+import { ResolveAssigneePeople } from '../../../ticket/domain/services/ticket-assignee-people-resolve';
+import { ParticipantRole } from '../../../ticket/domain/enums/participant-role.enum';
+import { TEAM_MENTION } from '../../domain/services/comment-extract-mentions';
+import { isDirectAssignee } from '../../../ticket/domain/ticket-assignees';
 import { IsWorkspaceTeamMember } from '../../../workspace/domain/services/workspace-is-team-member';
 import { TicketDiscardReason } from '../../../ticket/domain/enums/ticket-discard-reason.enum';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
@@ -78,6 +84,8 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
     private readonly recordReply?: RecordTicketReplyCommand,
     /** Tells agents apart: a note makes only the agents it mentions follow the ticket. Left out, a note makes nobody follow it. */
     private readonly isTeamMember?: IsWorkspaceTeamMember,
+    /** Teams mentioned: they follow it (a comment) or collaborate (a note), and their staff are told. Left out, team mentions do nothing. */
+    private readonly teams?: { participate: TicketTeamParticipate; people: ResolveAssigneePeople },
   ) {}
 
   async execute(props: Props): Promise<CreateCommentResponse> {
@@ -133,8 +141,10 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
       await this.sendAs.check(statusChange);
     }
 
-    const extractMentions = new ExtractMentions();
-    const mentionedUserIds = extractMentions.execute(props.content);
+    // People by their id, teams as "team:<id>"
+    const mentions = new ExtractMentions().execute(props.content);
+    const mentionedTeamIds = [...new Set(mentions.filter((id) => id.startsWith(TEAM_MENTION)).map((id) => id.slice(TEAM_MENTION.length)))];
+    const mentionedUserIds = [...new Set(mentions.filter((id) => !id.startsWith(TEAM_MENTION)))];
 
     const comment = await this.createComment.execute({
       content: props.content,
@@ -156,7 +166,9 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
     // Whoever joins the conversation follows it, so the answer to their comment reaches them
     // even when the ticket is not assigned to them
     const source = props.apiKeyId ? 'api' : 'ui';
-    if (this.followTicket && props.authorId !== ticket.reporterId && props.authorId !== ticket.assigneeId) {
+    // Who has it (by name or through a team) does not need to follow it: they would keep it after the team is taken off
+    if (this.followTicket && props.authorId !== ticket.reporterId && !isDirectAssignee(ticket, props.authorId)
+      && !(await this.ticketRepository.isAssignedTo(ticket.getId(), props.authorId))) {
       await this.followTicket.execute({ ticketId: props.ticketId, workspaceId: workspace.getId(), userId: props.authorId, actorId: props.authorId, reason: 'comment', source });
     }
 
@@ -173,6 +185,41 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
 
     if (author) {
 
+      // A customer mentioned in a note is not told of it, nor made to follow a ticket for something they cannot see
+      // Nor does anyone follow it by mentioning themselves: someone else has to bring them in (an agent
+      // who asked for the ticket would otherwise reach its internal notes on their own)
+      const others = mentionedUserIds.filter((id) => id !== props.authorId);
+      // In a note an agent mentioned collaborates (they read the notes); in a comment they follow it
+      // The one who asked for it and who has it already hear of everything: a reply does not make them follow it too
+      const followers = internal
+        ? await this.agentsAmong(others, workspace.getId())
+        : others.filter((id) => id !== ticket.reporterId && !isDirectAssignee(ticket, id));
+      if (this.followTicket && followers.length > 0) {
+        for (const userId of followers) {
+          await this.followTicket.execute({
+            ticketId: props.ticketId, workspaceId: workspace.getId(), userId, actorId: props.authorId,
+            reason: internal ? 'note-mention' : 'mention', source,
+            ...(internal && { role: ParticipantRole.COLLABORATOR }),
+          });
+        }
+      }
+      // A team mentioned does the same, as a team. One that is not (deleted, or of another workspace) is
+      // left out whole: its people are not told either
+      const teamsOnIt: string[] = [];
+      for (const teamId of this.teams ? mentionedTeamIds : []) {
+        await this.teams!.participate.execute({
+          ticketId: props.ticketId, workspaceId: workspace.getId(), teamId, actorId: props.authorId,
+          role: internal ? ParticipantRole.COLLABORATOR : ParticipantRole.FOLLOWER,
+          reason: internal ? 'note-mention' : 'mention', source,
+        }).then(() => teamsOnIt.push(teamId), () => undefined);
+      }
+      // Their staff hear of it as mentioned people do; of a note, not the one who asked for the ticket:
+      // their team working on it does not let them read its notes
+      const teamPeople = (teamsOnIt.length
+        ? await this.teams!.people.execute(teamsOnIt.map((id) => ({ type: 'team' as const, id })), workspace.getId())
+        : []).filter((id) => !internal || !isRequesterOnly(ticket, id));
+
+      // Told after they are on it, so a note reaches who it made a collaborator
       const event: NewCommentEvent = {
         ticketId: props.ticketId,
         ticketName: ticket.name,
@@ -181,8 +228,9 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
         authorId: props.authorId,
         authorName: `${author.firstName} ${author.lastName}`,
         commentContent: props.content,
-        assigneeId: ticket.assigneeId,
-        mentionedUserIds,
+        assignees: ticket.assignees,
+        // The people mentioned, and the staff of the teams mentioned, each once: all are told
+        mentionedUserIds: [...new Set([...mentionedUserIds, ...teamPeople])].filter((id) => id !== props.authorId),
         workspaceId: workspace.getId(),
         workspaceName: workspace.name,
         workspaceSlug: workspace.slug,
@@ -191,15 +239,6 @@ export class CreateCommentCommand implements Command<Props, CreateCommentRespons
       };
       this.eventPublisher.emit('comment.created', event);
 
-      // A customer mentioned in a note is not told of it, nor made to follow a ticket for something they cannot see
-      const followers = internal
-        ? await this.agentsAmong(mentionedUserIds, workspace.getId())
-        : mentionedUserIds;
-      if (this.followTicket && followers.length > 0) {
-        for (const userId of followers) {
-          await this.followTicket.execute({ ticketId: props.ticketId, workspaceId: workspace.getId(), userId, actorId: props.authorId, reason: 'mention', source });
-        }
-      }
     }
 
     await this.createAuditLog.execute({

@@ -65,7 +65,7 @@ describe('ResolveTicketEmailLink', () => {
 });
 
 describe('ResolveTicketReplyMailbox', () => {
-  const mailbox = (id: string, isActive: boolean, type = MailboxType.IMAP, workspaceId = 'ws') => ({ id, address: `${id}@x.com`, isActive, type, workspaceId }) as any;
+  const mailbox = (id: string, isActive: boolean, type = MailboxType.IMAP, workspaceId = 'ws') => ({ id, address: `${id}@x.com`, isActive, type, workspaceId, getId: () => id }) as any;
   const repo = (byId: Record<string, any>, all: any[]) => ({
     findById: async (id: string) => byId[id] ?? null,
     findAllByWorkspaceId: async () => all,
@@ -92,6 +92,28 @@ describe('ResolveTicketReplyMailbox', () => {
     const resolve = new ResolveTicketReplyMailbox(repo({ foreign: mailbox('foreign', true, MailboxType.IMAP, 'other') }, [imap]));
     expect(await resolve.execute({ ticketMailboxId: 'foreign', workspaceId: 'ws' })).toBe(imap);
     expect(await resolve.execute({ ticketMailboxId: 'gone', workspaceId: 'ws' })).toBe(imap);
+  });
+
+  it('is always the same mailbox, the oldest active one, whatever order the database lists them in', async () => {
+    const older = mailbox('01A', true);
+    const newer = mailbox('01B', true);
+    expect(await new ResolveTicketReplyMailbox(repo({}, [newer, older])).execute({ workspaceId: 'ws' })).toBe(older);
+    expect(await new ResolveTicketReplyMailbox(repo({}, [older, newer])).execute({ workspaceId: 'ws' })).toBe(older);
+  });
+
+  it('for a ticket without a mailbox, is the one the workspace sender is linked to: replies go where the email came from', async () => {
+    const older = mailbox('01A', true);
+    const linked = mailbox('01B', true);
+    const senders = { findByWorkspaceId: async () => ({ mailboxId: '01B' }) } as any;
+    expect(await new ResolveTicketReplyMailbox(repo({}, [older, linked]), senders).execute({ workspaceId: 'ws' })).toBe(linked);
+  });
+
+  it("keeps the ticket's own mailbox over the linked one, and skips a linked one that is not active", async () => {
+    const own = mailbox('own', true);
+    const older = mailbox('01A', true);
+    const senders = { findByWorkspaceId: async () => ({ mailboxId: '01B' }) } as any;
+    expect(await new ResolveTicketReplyMailbox(repo({ own }, [own, older]), senders).execute({ ticketMailboxId: 'own', workspaceId: 'ws' })).toBe(own);
+    expect(await new ResolveTicketReplyMailbox(repo({}, [older, mailbox('01B', false)]), senders).execute({ workspaceId: 'ws' })).toBe(older);
   });
 
   it('is null when the workspace reads no mailbox', async () => {

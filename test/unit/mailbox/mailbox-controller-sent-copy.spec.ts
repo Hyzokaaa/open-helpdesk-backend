@@ -39,7 +39,7 @@ describe('MailboxController: the copy of what a mailbox sends', () => {
     mailboxes.seed(new Mailbox({
       id: MAILBOX, address: 'abuse@example.com', workspaceId: WS, isActive: true, type: MailboxType.IMAP,
       imapHost: 'imap.example.com', imapPort: 993, imapUser: 'u', imapPass: 'p', imapFolder: 'INBOX',
-      sendMode: MailboxSendMode.WORKSPACE_AS_ADDRESS, saveSentCopy: true, sentFolder: 'Sent Items',
+      sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'imap.example.com', smtpPort: 465, saveSentCopy: true, sentFolder: 'Sent Items',
       lastSentCopyError: 'No Sent folder found: choose one', lastSentCopyErrorAt: failedAt,
     }));
     const workspaces = new MockWorkspaceRepository();
@@ -65,10 +65,10 @@ describe('MailboxController: the copy of what a mailbox sends', () => {
 
   it('creates a mailbox with the default when it is not said, and with the choice when it is', async () => {
     const base = { address: 'billing@example.com', imapHost: 'imap.example.com', imapPort: 993, imapUser: 'b', imapPass: 'p' };
-    const byDefault = await controller.create('acme', { ...base, sendMode: 'workspace-as-address' }, admin);
+    const byDefault = await controller.create('acme', { ...base, sendMode: 'own-smtp', smtpHost: 'imap.example.com', smtpPort: 465 }, admin);
     expect((await mailboxes.findById(byDefault.id))!.saveSentCopy).toBe(true);
 
-    const chosen = await controller.create('acme', { ...base, address: 'sales@example.com', sendMode: 'workspace-as-address', saveSentCopy: false, sentFolder: 'Sent' }, admin);
+    const chosen = await controller.create('acme', { ...base, address: 'sales@example.com', sendMode: 'own-smtp', smtpHost: 'imap.example.com', smtpPort: 465, saveSentCopy: false, sentFolder: 'Sent' }, admin);
     const saved = (await mailboxes.findById(chosen.id))!;
     expect(saved.saveSentCopy).toBe(false);
     expect(saved.sentFolder).toBe('Sent');

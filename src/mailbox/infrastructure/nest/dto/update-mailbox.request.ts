@@ -130,6 +130,11 @@ export class UpdateMailboxRequest {
   @IsString()
   fromName?: string | null;
 
+  /** The address replies go out as, through its own server; null or its own address: its own */
+  @IsOptional()
+  @IsString()
+  fromAddress?: string | null;
+
   @IsOptional()
   @IsBoolean()
   replyFromAlias?: boolean;

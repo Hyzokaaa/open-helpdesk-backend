@@ -28,6 +28,8 @@ export interface ReportResult {
   ticketsByPriority: { priority: string; count: number }[];
   ticketsByCategory: { category: string; count: number }[];
   topAgents: { resolvedById: string; name: string; resolved: number }[];
+  /** Each team's tickets: open now, and resolved in the period. One with several teams counts for each of them. */
+  ticketsByTeam: { teamId: string; name: string; open: number; resolved: number }[];
   ticketsByOrganization: { organizationId: string; name: string; count: number }[];
   csatBreakdown: { rating: string; count: number }[];
 }
@@ -55,6 +57,7 @@ export class GetWorkspaceReportQuery {
       ticketsByCategory,
       topAgents,
       ticketsByOrganization,
+      ticketsByTeam,
       csatData,
       slaMetrics,
     ] = await Promise.all([
@@ -65,6 +68,7 @@ export class GetWorkspaceReportQuery {
       this.getTicketsByCategory(props),
       this.getTopAgents(props),
       this.getTicketsByOrganization(props),
+      this.getTicketsByTeam(props),
       this.getCsatData(props),
       this.getSlaMetrics(props),
     ]);
@@ -77,7 +81,7 @@ export class GetWorkspaceReportQuery {
         slaFirstResponseMet: slaMetrics.firstResponseMet,
         slaResolutionMet: slaMetrics.resolutionMet,
       },
-      ticketsOverTime, ticketsByStatus, ticketsByPriority, ticketsByCategory, topAgents, ticketsByOrganization,
+      ticketsOverTime, ticketsByStatus, ticketsByPriority, ticketsByCategory, topAgents, ticketsByOrganization, ticketsByTeam,
       csatBreakdown: csatData.breakdown,
     };
   }
@@ -221,6 +225,24 @@ export class GetWorkspaceReportQuery {
       name: r.name,
       resolved: parseInt(r.resolved, 10),
     }));
+  }
+
+  private async getTicketsByTeam(props: Props): Promise<ReportResult['ticketsByTeam']> {
+    const dc = this.dateClause('t."resolvedAt"', 2, props);
+    const rows = await this.dataSource.query(
+      `SELECT tm.id AS "teamId", tm.name,
+         COUNT(*) FILTER (WHERE t.status NOT IN ('resolved', 'discarded')) AS open,
+         COUNT(*) FILTER (WHERE t."resolvedAt" IS NOT NULL AND t."discardReason" IS NULL${dc.sql}) AS resolved
+       FROM ticket_assignees ta
+       INNER JOIN teams tm ON tm.id = ta."teamId" AND tm."deletedAt" IS NULL
+       INNER JOIN tickets t ON t.id = ta."ticketId"
+       WHERE t."workspaceId" = $1 AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"
+       GROUP BY tm.id, tm.name ORDER BY open DESC, resolved DESC, tm.name`,
+      [props.workspaceId, ...dc.params],
+    );
+    return rows
+      .map((r: any) => ({ teamId: r.teamId, name: r.name, open: parseInt(r.open, 10), resolved: parseInt(r.resolved, 10) }))
+      .filter((r: { open: number; resolved: number }) => r.open + r.resolved > 0);
   }
 
   private async getTicketsByOrganization(props: Props) {

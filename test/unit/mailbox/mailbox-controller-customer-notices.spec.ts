@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../src/ticket/domain/ticket-assignees';
 import { MailboxController } from '../../../src/mailbox/infrastructure/nest/controllers/mailbox.controller';
 import { Mailbox } from '../../../src/mailbox/domain/entities/mailbox';
 import { MailboxType } from '../../../src/mailbox/domain/enums/mailbox-type.enum';
@@ -29,7 +30,7 @@ const BY_AGENT: CustomerNotices = { muted: [], setBy: { by: 'agent', label: 'Ana
 function ticket(id: string, extra: Partial<{ workspaceId: string; mailboxId: string | null; status: TicketStatus; deletedAt: Date | null; customerNotices: CustomerNotices }> = {}): Ticket {
   return new Ticket({
     id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: extra.status ?? TicketStatus.OPEN, statusId: 'status',
-    categoryId: 'cat', workspaceId: extra.workspaceId ?? WS, reporterId: 'reporter', assigneeId: null, ticketNumber: 1,
+    categoryId: 'cat', workspaceId: extra.workspaceId ?? WS, reporterId: 'reporter', assignees: agentAssignees(null), ticketNumber: 1,
     tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null, createdAt: null,
     deletedAt: extra.deletedAt ?? null, mailboxId: extra.mailboxId === undefined ? MAILBOX : extra.mailboxId,
     customerNotices: extra.customerNotices ?? { muted: [] },

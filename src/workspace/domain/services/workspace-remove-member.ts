@@ -1,4 +1,5 @@
 import { DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
+import { WorkspaceMember } from '../entities/workspace-member';
 import { WorkspaceRole } from '../enums/workspace-role.enum';
 import { WorkspaceMemberRepository } from '../repositories/workspace-member.repository';
 
@@ -12,7 +13,8 @@ export class RemoveWorkspaceMember {
     private readonly repository: WorkspaceMemberRepository,
   ) {}
 
-  async execute(props: RemoveMemberProps): Promise<void> {
+  /** Returns the membership that was removed, as it was. */
+  async execute(props: RemoveMemberProps): Promise<WorkspaceMember> {
     const member = await this.repository.findByWorkspaceAndUser(
       props.workspaceId,
       props.userId,
@@ -38,5 +40,6 @@ export class RemoveWorkspaceMember {
     }
 
     await this.repository.delete(member.getId());
+    return member;
   }
 }

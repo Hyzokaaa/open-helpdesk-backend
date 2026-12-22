@@ -20,6 +20,8 @@ import { AuditAction } from '../../../../audit-log/domain/enums/audit-action.enu
 import { AuditCategory } from '../../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../../audit-log/domain/enums/audit-level.enum';
 import { DataSource } from 'typeorm';
+import { WorkspaceWriteGateResolver } from '../../../../workspace/infrastructure/nest/services/workspace-write-gate.resolver';
+import { WorkspaceWriteRefusedError } from '../../../../workspace/domain/workspace-write-gate';
 import { CsatPageContext, csatConfirmPage, csatNotFoundPage, csatThanksPage } from '../csat-pages';
 
 const VALID_RATINGS = Object.values(CsatRating);
@@ -35,6 +37,7 @@ export class CsatController {
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     private readonly dataSource: DataSource,
+    @Inject() private readonly writeGate: WorkspaceWriteGateResolver,
   ) {}
 
   /**
@@ -71,6 +74,15 @@ export class CsatController {
 
     const rating = body?.rating;
     if (!isRating(rating)) return this.html(res.status(400), csatConfirmPage(context, CsatRating.GOOD));
+
+    // The installation may hold the workspace's data still (e.g. read-only): the answer is not kept,
+    // and the page says the survey is not available rather than thanking for nothing
+    try {
+      await this.writeGate.ensureWritable().execute(survey.workspaceId);
+    } catch (error) {
+      if (error instanceof WorkspaceWriteRefusedError) return this.html(res.status(403), csatNotFoundPage(context.lang));
+      throw error;
+    }
 
     survey.rating = rating;
     survey.respondedAt = new Date();

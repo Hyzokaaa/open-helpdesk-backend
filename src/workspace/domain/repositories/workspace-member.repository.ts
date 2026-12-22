@@ -1,5 +1,5 @@
 import { WorkspaceMember } from '../entities/workspace-member';
-import { WorkspaceMemberCounts, WorkspacePersonEntry } from '../workspace-people';
+import { AccountStaffMembership, WorkspaceMemberCounts, WorkspacePersonEntry } from '../workspace-people';
 import { ContactDirectoryFilter, MemberDirectoryFilter, StaffDirectoryFilter, WorkspacePersonRow } from '../workspace-people-directory';
 import { PaginatedResult } from '../../../shared/domain/paginated-result';
 
@@ -15,6 +15,11 @@ export interface WorkspaceMemberRepository {
   delete(id: string): Promise<void>;
   findByWorkspaceIdOrderByCreatedAt(workspaceId: string): Promise<WorkspaceMember[]>;
   findByOrganizationId(organizationId: string): Promise<WorkspaceMember[]>;
+  /**
+   * The staff memberships (admins, supervisors, agents) in every live workspace of the account, suspended
+   * members and suspended workspaces included (flagged); deleted workspaces are left out. A person in two workspaces appears twice.
+   */
+  findStaffOfAccount(accountId: string): Promise<AccountStaffMembership[]>;
   /** How many members it has in each role, counted without loading them. */
   countByRole(workspaceId: string): Promise<WorkspaceMemberCounts>;
   /**

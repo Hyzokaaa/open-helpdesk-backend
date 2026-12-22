@@ -30,7 +30,7 @@ import { nextDeletedItemsPurgeRun } from '../services/deleted-items-purge.schedu
 
 const MAX_PAGE_SIZE = 100;
 
-/** Deleted tickets, projects, departments and organizations of every workspace: system admins only. */
+/** Deleted tickets, projects, departments, teams and organizations of every workspace: system admins only. */
 @Controller('admin/deleted-items')
 export class DeletedItemsController {
   constructor(

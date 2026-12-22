@@ -81,7 +81,7 @@ export class CreateTicketCommand implements Command<Props, CreateTicketResponse>
       isCreate: true,
     });
 
-    const { ticket, reporterAccess } = await this.createTicket.execute({
+    const { ticket, reporterAccess, assignedByDepartment, departmentSkipped } = await this.createTicket.execute({
       name: props.name,
       description: props.description,
       priority: props.priority,
@@ -119,6 +119,8 @@ export class CreateTicketCommand implements Command<Props, CreateTicketResponse>
       portalToken: reporterAccess.token,
       // The channel the ticket came through, so integrations can tell API-created tickets apart
       source: props.source ?? TicketSource.UI,
+      ...(assignedByDepartment && { assignedByDepartment }),
+      ...(departmentSkipped && { departmentSkipped }),
     };
     this.eventPublisher.emit('ticket.created', event);
 

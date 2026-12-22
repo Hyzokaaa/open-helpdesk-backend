@@ -45,21 +45,43 @@ describe('Who a ticket email goes out as', () => {
   it('never lends the IMAP password to another server', () => {
     const elsewhere = mailbox({ sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'smtp.attacker.example', smtpPort: 587 });
     expect(elsewhere.reusesImapPassword()).toBe(false);
-    expect(elsewhere.smtpConfig(null)?.pass).toBe('');
+    expect(elsewhere.smtpConfig()?.pass).toBe('');
   });
 
-  it('borrows the workspace server with the mailbox address as From', async () => {
-    const { service } = setup([mailbox({ sendMode: MailboxSendMode.WORKSPACE_AS_ADDRESS })]);
-    const sender = await service.resolve('ws', 'mb-abuse');
-    expect(sender.via).toBe('mailbox');
-    expect(sender.config).toMatchObject({ host: 'relay.itss.example', user: 'helpdesk', from: 'abuse@itss.example' });
+  it('replies as the workspace sender when the mailbox only receives', async () => {
+    const sender = await setup([mailbox()]).service.resolve('ws', 'mb-abuse');
+    expect(sender).toMatchObject({ via: 'workspace', config: { host: 'relay.itss.example', from: 'ITSS Support <support@itss.example>' } });
+    expect(sender.cannotSend).toBeUndefined();
   });
 
-  it('falls back to the workspace, then the installation, when the mailbox does not send on its own', async () => {
-    expect((await setup([mailbox()]).service.resolve('ws', 'mb-abuse')).via).toBe('workspace');
+  it('falls back to the workspace, then the installation, only for tickets without a mailbox of the workspace', async () => {
     expect((await setup([mailbox({ sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'mail.itss.example', smtpPort: 465, workspaceId: 'other' })]).service.resolve('ws', 'mb-abuse')).via).toBe('workspace');
+    expect((await setup([]).service.resolve('ws', 'deleted')).via).toBe('workspace');
     expect((await setup([], null).service.resolve('ws', null)).via).toBe('global');
-    expect((await setup([mailbox({ sendMode: MailboxSendMode.WORKSPACE_AS_ADDRESS })], null).service.resolve('ws', 'mb-abuse')).via).toBe('global');
+  });
+
+  it('never gives a mailbox the installation: replying as a workspace sender that does not exist sends nothing, and says why', async () => {
+    const { service, global } = setup([mailbox()], null);
+    const sender = await service.resolve('ws', 'mb-abuse');
+    expect(sender).toMatchObject({ via: 'mailbox', config: null, cannotSend: 'no-workspace-sender' });
+    expect(await service.send(sender, params)).toMatchObject({ success: false, cannotSend: 'no-workspace-sender', mailboxId: 'mb-abuse' });
+    expect(global.send).not.toHaveBeenCalled();
+    expect(smtp).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing either when its own server is not complete, even with a workspace sender', async () => {
+    const { service, global } = setup([mailbox({ sendMode: MailboxSendMode.OWN_SMTP })]);
+    const sender = await service.resolve('ws', 'mb-abuse');
+    expect(sender.cannotSend).toBe('mailbox-sending-incomplete');
+    expect(await service.send(sender, params)).toMatchObject({ success: false, cannotSend: 'mailbox-sending-incomplete' });
+    expect(global.send).not.toHaveBeenCalled();
+    expect(smtp).not.toHaveBeenCalled();
+  });
+
+  it('turns away the way of sending that is gone, with a clear reason', async () => {
+    const repo = new MockMailboxRepository();
+    repo.seed(mailbox());
+    await expect(new UpdateMailbox(repo).execute({ id: 'mb-abuse', workspaceId: 'ws', sendMode: 'workspace-as-address' })).rejects.toThrow(/no longer exists/);
   });
 
   it('does not swap a failing mailbox for another sender, and records the failure on it until a send works', async () => {
@@ -77,6 +99,27 @@ describe('Who a ticket email goes out as', () => {
     await service.send(sender, params);
     expect((await repo.findById('mb-abuse'))!.lastSendError).toBeNull();
     expect(smtp.mock.calls[1][1].from).toBe('abuse@itss.example');
+  });
+});
+
+describe('Notices to the agents of a ticket', () => {
+  it('go out as the workspace sender, not as the mailbox the ticket came through', async () => {
+    const own = mailbox({ sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'mail.itss.example', smtpPort: 465 });
+    const { service, global } = setup([own]);
+    smtp.mockResolvedValueOnce({ success: true });
+    const result = await service.send(await service.resolve('ws', 'mb-abuse'), params, { toTeam: true });
+    expect(result).toMatchObject({ success: true, via: 'workspace' });
+    expect(smtp.mock.calls[0][0]).toMatchObject({ host: 'relay.itss.example', from: 'ITSS Support <support@itss.example>' });
+    expect(global.send).not.toHaveBeenCalled();
+  });
+
+  it('go out through the installation when the workspace has no sender, even if the mailbox cannot send', async () => {
+    const { service, global } = setup([mailbox()], null);
+    const sender = await service.resolve('ws', 'mb-abuse');
+    expect(sender.cannotSend).toBe('no-workspace-sender');
+    expect(await service.send(sender, params, { toTeam: true })).toMatchObject({ success: true, via: 'global' });
+    expect(global.send).toHaveBeenCalledWith(params);
+    expect(smtp).not.toHaveBeenCalled();
   });
 });
 
@@ -123,6 +166,24 @@ describe('Replying from the alias the customer wrote to', () => {
     expect((await setup([withAliases({ replyFromAlias: false })]).service.resolve('ws', 'mb-abuse', 'abuse-reports@itss.example')).config?.from).toBe('Abuse desk <abuse@itss.example>');
     expect((await setup([withAliases()]).service.resolve('ws', 'mb-abuse', 'someone-else@itss.example')).config?.from).toBe('Abuse desk <abuse@itss.example>');
     expect((await setup([withAliases({ addressMode: 'address' })]).service.resolve('ws', 'mb-abuse', 'abuse-reports@itss.example')).config?.from).toBe('Abuse desk <abuse@itss.example>');
+  });
+});
+
+describe('Sending as another address', () => {
+  it('sends as that address, with the name, never from an alias, and keeps its own server', async () => {
+    const other = mailbox({ sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'mail.itss.example', smtpPort: 465, fromName: 'ITSS', fromAddress: 'noreply@itss.example', addressMode: 'aliases', acceptedAddresses: ['abuse-reports@itss.example'] });
+    const sender = await setup([other]).service.resolve('ws', 'mb-abuse', 'abuse-reports@itss.example');
+    expect(sender.config).toMatchObject({ host: 'mail.itss.example', from: 'ITSS <noreply@itss.example>' });
+  });
+
+  it('saves it cleaned, and as its own when empty or its own address', async () => {
+    const repo = new MockMailboxRepository();
+    repo.seed(mailbox({ sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'mail.itss.example', smtpPort: 465 }));
+    const update = (fromAddress: string | null) => new UpdateMailbox(repo).execute({ id: 'mb-abuse', workspaceId: 'ws', fromAddress });
+    expect((await update(' NoReply@ITSS.example ')).fromAddress).toBe('noreply@itss.example');
+    expect((await update('ABUSE@itss.example')).fromAddress).toBeNull();
+    expect((await update('')).fromAddress).toBeNull();
+    await expect(update('Name <x@itss.example>')).rejects.toThrow(/not a valid email address/);
   });
 });
 

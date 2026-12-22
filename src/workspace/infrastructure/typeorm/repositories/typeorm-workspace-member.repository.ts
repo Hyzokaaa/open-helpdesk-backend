@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { containsPattern, LIKE_ESCAPE, startsWithPattern } from '../../../../shared/infrastructure/typeorm/like-pattern';
-import { STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../../domain/workspace-people';
+import { AccountStaffMembership, STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../../domain/workspace-people';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { PaginatedResult } from '../../../../shared/domain/paginated-result';
@@ -246,6 +246,24 @@ export class TypeOrmWorkspaceMemberRepository implements WorkspaceMemberReposito
     const counts = Object.fromEntries(Object.values(WorkspaceRole).map((role) => [role, 0])) as WorkspaceMemberCounts;
     for (const row of rows) if (row.role in counts) counts[row.role] = Number(row.count);
     return counts;
+  }
+
+  async findStaffOfAccount(accountId: string): Promise<AccountStaffMembership[]> {
+    const rows: { userId: string; workspaceId: string; role: WorkspaceRole; memberSuspended: boolean; workspaceSuspended: boolean }[] = await this.repository.createQueryBuilder('member')
+      .innerJoin('member.workspace', 'workspace')
+      .select('"member"."userId"', 'userId')
+      .addSelect('"member"."workspaceId"', 'workspaceId')
+      .addSelect('"member"."role"', 'role')
+      .addSelect('"member"."suspended"', 'memberSuspended')
+      .addSelect('"workspace"."suspendedAt" IS NOT NULL', 'workspaceSuspended')
+      .where('"workspace"."accountId" = :accountId', { accountId })
+      .andWhere('"workspace"."deletedAt" IS NULL')
+      .andWhere('"member"."role" IN (:...roles)', { roles: [...STAFF_ROLES] })
+      .getRawMany();
+    return rows.map((r) => ({
+      userId: r.userId, workspaceId: r.workspaceId, role: r.role,
+      memberSuspended: r.memberSuspended === true, workspaceSuspended: r.workspaceSuspended === true,
+    }));
   }
 
   async countByOrganizationId(organizationId: string): Promise<number> {

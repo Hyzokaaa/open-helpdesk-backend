@@ -1,4 +1,5 @@
 import { EmailOptOuts, isCustomerSide, recordOptedOut } from '../../../src/email/domain/services/email-opt-outs';
+import { TicketSource } from '../../../src/ticket/domain/enums/ticket-source.enum';
 import { DispatchNotifications } from '../../../src/notification/domain/services/notification-dispatch';
 import { RecordEmailSend } from '../../../src/audit-log/domain/services/audit-log-record-email-send';
 import { CsatSurveyHandler } from '../../../src/email/handlers/csat-survey.handler';
@@ -132,14 +133,15 @@ describe('Satisfaction survey: only to customers, and only when the ticket does 
     changedById: 'agent', workspaceId: WS, workspaceName: 'Acme', workspaceSlug: 'acme',
   };
 
-  async function surveys(reporter: { id: string; role: WorkspaceRole | null }, notices: CustomerNotices) {
+  async function surveys(reporter: { id: string; role: WorkspaceRole | null }, notices: CustomerNotices, on: { assigneeId?: string; source?: TicketSource } = {}) {
     const members = new MockWorkspaceMemberRepository();
     if (reporter.role) members.seed(member(reporter.id, reporter.role));
     const users = new MockUserRepository();
     users.seed(user(reporter.id));
     const tickets = new MockTicketRepository();
-    const ticket = makeTicket({ id: 't-1', workspaceId: WS, reporterId: reporter.id, status: TicketStatus.RESOLVED });
+    const ticket = makeTicket({ id: 't-1', workspaceId: WS, reporterId: reporter.id, status: TicketStatus.RESOLVED, assigneeId: on.assigneeId ?? null });
     ticket.customerNotices = notices;
+    if (on.source) ticket.source = on.source;
     await tickets.create(ticket);
     const created: unknown[] = [];
     const csat = { findByTicketId: async () => null, create: async (r: unknown) => { created.push(r); } };
@@ -161,11 +163,23 @@ describe('Satisfaction survey: only to customers, and only when the ticket does 
     expect(sent).toHaveLength(1);
   });
 
-  it.each([WorkspaceRole.AGENT, WorkspaceRole.SUPERVISOR, WorkspaceRole.ADMIN])('never asks someone of the team (%s)', async (role) => {
-    const { created, sent, audit } = await surveys({ id: 'teammate', role }, { muted: [] });
+  it.each([WorkspaceRole.AGENT, WorkspaceRole.SUPERVISOR, WorkspaceRole.ADMIN])('asks someone of the team who asked for it, as anyone who asks (%s)', async (role) => {
+    const { created, sent } = await surveys({ id: 'teammate', role }, { muted: [] }, { assigneeId: 'someone-else' });
+    expect(created).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('never asks a requester who had it assigned: they would rate themselves', async () => {
+    const { created, sent, audit } = await surveys({ id: 'teammate', role: WorkspaceRole.AGENT }, { muted: [] }, { assigneeId: 'teammate' });
     expect(created).toHaveLength(0);
     expect(sent).toHaveLength(0);
     expect(audit.entries).toHaveLength(0);
+  });
+
+  it('never asks the key creator of a ticket opened through the API without naming a customer', async () => {
+    const { created, sent } = await surveys({ id: 'teammate', role: WorkspaceRole.ADMIN }, { muted: [] }, { source: TicketSource.API });
+    expect(created).toHaveLength(0);
+    expect(sent).toHaveLength(0);
   });
 
   it('never asks someone who is not a member of the workspace', async () => {

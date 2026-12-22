@@ -1,3 +1,6 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
+import { TicketParticipant } from '../../../../src/ticket/domain/entities/ticket-participant';
+import { ParticipantRole } from '../../../../src/ticket/domain/enums/participant-role.enum';
 import { AuditLogEntry } from '../../../../src/audit-log/domain/entities/audit-log-entry';
 import { ListTicketActivityQuery } from '../../../../src/ticket/application/queries/list-ticket-activity.query';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
@@ -18,7 +21,7 @@ import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-mem
 function makeTicket(id: string, workspaceId: string) {
   return new Ticket({
     id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING, statusId: 'status-seeded',
-    categoryId: 'cat', workspaceId, reporterId: 'reporter', assigneeId: 'agent', ticketNumber: 1,
+    categoryId: 'cat', workspaceId, reporterId: 'reporter', assignees: agentAssignees('agent'), ticketNumber: 1,
     tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
     createdAt: null, deletedAt: null,
   });
@@ -70,6 +73,21 @@ describe('Ticket activity', () => {
 
   it('hides it from the customer who opened the ticket', async () => {
     await expect(list('ticket-1', 'reporter')).rejects.toThrow(AccessDeniedError);
+  });
+
+  it('hides it from an agent who asked for the ticket: it is the team\'s record, internal notes included', async () => {
+    const asked = makeTicket('ticket-3', 'ws-1');
+    asked.reporterId = 'other-agent';
+    await tickets.create(asked);
+    await expect(list('ticket-3', 'other-agent')).rejects.toThrow(AccessDeniedError);
+  });
+
+  it('shows it to an agent who asked for the ticket once they collaborate on it', async () => {
+    const asked = makeTicket('ticket-3', 'ws-1');
+    asked.reporterId = 'other-agent';
+    await tickets.create(asked);
+    participants.seed(new TicketParticipant({ id: 'p-1', ticketId: 'ticket-3', userId: 'other-agent', role: ParticipantRole.COLLABORATOR }));
+    await expect(list('ticket-3', 'other-agent')).resolves.toBeInstanceOf(Array);
   });
 
   it('reports a ticket of another workspace as missing', async () => {

@@ -1,3 +1,5 @@
+import { isRequesterOnly } from '../../domain/ticket-requester-side';
+import { TicketAssignee, hasAssignees, isDirectAssignee, sameAssignees } from '../../domain/ticket-assignees';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { Command } from '../../../shared/domain/command';
 import { AccessDeniedError, EntityNotFoundError } from '../../../shared/domain/errors';
@@ -39,7 +41,7 @@ export interface ChangeStatusResponse {
   id: string;
   status: string;
   statusId: string;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
   resolvedAt: Date | null;
 }
 
@@ -53,6 +55,8 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
     /** Checks that whoever moves it can hold it; left out, they can. */
     private readonly ensureAssignee?: EnsureTicketAssignee,
     private readonly describeUser: DescribeUser = async () => null,
+    /** Names agents and teams for the audit log; left out, teams show by id. */
+    private readonly describeAssignees?: (list: TicketAssignee[]) => Promise<string | null>,
   ) {}
 
   /**
@@ -69,8 +73,9 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
 
     const oldStatus = ticket.status;
     const oldStatusId = ticket.statusId;
-    const previousAssigneeId = ticket.assigneeId;
+    const previousAssignees = ticket.assignees;
     const updated = await this.changeStatus.execute({ ...change, ticketId: props.ticketId, userId: props.userId });
+    const assigneesMoved = !sameAssignees(previousAssignees, updated.assignees);
 
     const event: StatusChangedEvent = {
       ticketId: props.ticketId,
@@ -83,7 +88,7 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName,
       workspaceSlug: props.workspaceSlug,
-      ...(updated.assigneeId !== previousAssigneeId && { assigneeChange: { newAssigneeId: updated.assigneeId } }),
+      ...(assigneesMoved && { assigneeChange: { assignees: updated.assignees, previousAssignees } }),
     };
     this.eventPublisher.emit('ticket.statusChanged', event);
 
@@ -109,12 +114,12 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
 
     // The status moved the assignee (to the queue lets go, to work takes): told as an assignment,
     // the mirror of AssignTicketCommand, so notifications, webhooks and the log see it
-    if (updated.assigneeId !== previousAssigneeId) {
+    if (assigneesMoved) {
       const assigned: TicketAssignedEvent = {
         ticketId: props.ticketId,
         ticketName: ticket.name,
-        newAssigneeId: updated.assigneeId,
-        previousAssigneeId,
+        assignees: updated.assignees,
+        previousAssignees,
         assignedById: props.userId,
         workspaceId: props.workspaceId,
         workspaceName: props.workspaceName,
@@ -123,7 +128,11 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
       };
       this.eventPublisher.emit('ticket.assigned', assigned);
 
-      const label = async (id: string | null) => (id ? await this.describeUser(id) : null);
+      const label = async (list: TicketAssignee[]) => {
+        if (this.describeAssignees) return this.describeAssignees(list);
+        const names = await Promise.all(list.map((a) => (a.type === 'agent' ? this.describeUser(a.id) : Promise.resolve(`${a.id} (team)`))));
+        return names.filter(Boolean).join(', ') || null;
+      };
       await this.createAuditLog.execute({
         action: AuditAction.TICKET_ASSIGNED,
         category: AuditCategory.TICKET,
@@ -136,8 +145,8 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
         metadata: {
           ...(props.apiKeyId ? { apiKeyId: props.apiKeyId } : {}),
           ticketName: ticket.name,
-          before: { assignee: await label(previousAssigneeId) },
-          after: { assignee: await label(updated.assigneeId) },
+          before: { assignee: await label(previousAssignees) },
+          after: { assignee: await label(updated.assignees) },
           reason: 'status-changed',
         },
       });
@@ -147,7 +156,7 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
       id: updated.getId(),
       status: updated.status,
       statusId: updated.statusId,
-      assigneeId: updated.assigneeId,
+      assignees: updated.assignees,
       resolvedAt: updated.resolvedAt,
     };
   }
@@ -175,8 +184,11 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
     // below records who did it.
     const seesAllTickets = props.isSystemAdmin || hasPermission(ctx.role, PERMISSIONS.TICKET_VIEW);
     const wanted = (await this.changeStatus.target(ticket, props))?.behaviour ?? ticket.status;
-    const discardsFromQueue = isQueueStatus(ticket.status) && !ticket.assigneeId && isDiscardedStatus(wanted);
-    if (!seesAllTickets && ticket.assigneeId !== props.userId && !discardsFromQueue) {
+    const discardsFromQueue = isQueueStatus(ticket.status) && !hasAssignees(ticket) && isDiscardedStatus(wanted);
+    // Through a team it is theirs, unless they asked for it: then only being assigned by name makes it their work
+    const hasIt = isDirectAssignee(ticket, props.userId)
+      || (!isRequesterOnly(ticket, props.userId) && (await this.ticketRepository.isAssignedTo(ticket.getId(), props.userId)));
+    if (!seesAllTickets && !hasIt && !discardsFromQueue) {
       throw new AccessDeniedError('Only the assignee can change the status of this ticket');
     }
 
@@ -187,7 +199,7 @@ export class ChangeTicketStatusCommand implements Command<ChangeTicketStatusProp
       discardReason: props.discardReason,
       canMoveToOpen,
       // Only work with nobody assigned needs somebody to take it
-      takerId: props.takeIfUnassigned === false || ticket.assigneeId || !isWorkStatus(wanted) ? null : await this.takerFor(props),
+      takerId: props.takeIfUnassigned === false || hasAssignees(ticket) || !isWorkStatus(wanted) ? null : await this.takerFor(props),
     };
     return { ticket, change };
   }

@@ -109,7 +109,7 @@ describe('The workspace sender linked to a mailbox', () => {
     expect(await senders.findByWorkspaceId(WS)).toBeNull();
   });
 
-  it.each([MailboxSendMode.WORKSPACE, MailboxSendMode.WORKSPACE_AS_ADDRESS])('cannot be a mailbox that replies through the workspace sender (%s)', async (sendMode) => {
+  it.each([MailboxSendMode.WORKSPACE])('cannot be a mailbox that replies through the workspace sender (%s)', async (sendMode) => {
     const through = mailbox({ sendMode });
     const { save } = setup(through);
 
@@ -135,7 +135,7 @@ describe('The workspace sender linked to a mailbox', () => {
 });
 
 describe('Changing how the linked mailbox sends', () => {
-  it.each([MailboxSendMode.WORKSPACE, MailboxSendMode.WORKSPACE_AS_ADDRESS])('is refused while it is the workspace sender (%s)', async (sendMode) => {
+  it.each([MailboxSendMode.WORKSPACE])('is refused while it is the workspace sender (%s)', async (sendMode) => {
     const support = mailbox();
     const { senders, save, mailboxRepository } = setup(support);
     await save.execute({ workspaceId: WS, mailboxId: support.getId() });

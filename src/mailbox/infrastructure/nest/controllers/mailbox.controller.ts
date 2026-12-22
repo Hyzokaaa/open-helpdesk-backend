@@ -92,6 +92,7 @@ export class MailboxController {
       smtpPasswordUnreadable: m.smtpPassUnreadable,
       smtpEncryption: m.smtpEncryption,
       fromName: m.fromName,
+      fromAddress: m.fromAddress,
       lastSendError: m.lastSendError,
       lastSendErrorAt: m.lastSendErrorAt,
       catchAllRemoved: m.catchAllRemoved,
@@ -141,6 +142,7 @@ export class MailboxController {
       smtpPass: body.smtpPass,
       smtpEncryption: body.smtpEncryption,
       fromName: body.fromName,
+      fromAddress: body.fromAddress,
       replyFromAlias: body.replyFromAlias,
       // Absent: the domain decides by how it sends (defaultSaveSentCopy)
       saveSentCopy: body.saveSentCopy,
@@ -185,6 +187,7 @@ export class MailboxController {
         smtpUser: mailbox.smtpUser,
         smtpEncryption: mailbox.smtpEncryption,
         fromName: mailbox.fromName,
+        fromAddress: mailbox.fromAddress,
         replyFromAlias: mailbox.replyFromAlias,
         saveSentCopy: mailbox.saveSentCopy,
         sentFolder: mailbox.sentFolder,
@@ -236,6 +239,7 @@ export class MailboxController {
       smtpUser: existing.smtpUser,
       smtpEncryption: existing.smtpEncryption,
       fromName: existing.fromName,
+      fromAddress: existing.fromAddress,
       replyFromAlias: existing.replyFromAlias,
       saveSentCopy: existing.saveSentCopy,
       sentFolder: existing.sentFolder,
@@ -275,6 +279,7 @@ export class MailboxController {
       smtpPass: body.smtpPass,
       smtpEncryption: body.smtpEncryption,
       fromName: body.fromName,
+      fromAddress: body.fromAddress,
       replyFromAlias: body.replyFromAlias,
       saveSentCopy: body.saveSentCopy,
       sentFolder: body.sentFolder,
@@ -313,6 +318,7 @@ export class MailboxController {
           smtpUser: mailbox.smtpUser,
           smtpEncryption: mailbox.smtpEncryption,
           fromName: mailbox.fromName,
+          fromAddress: mailbox.fromAddress,
           replyFromAlias: mailbox.replyFromAlias,
           saveSentCopy: mailbox.saveSentCopy,
           sentFolder: mailbox.sentFolder,
@@ -423,7 +429,7 @@ export class MailboxController {
 
   /**
    * Checks the way a mailbox would send: signs in to its SMTP server (no email is sent), or, when
-   * it borrows the workspace's server, says whether the workspace has one.
+   * it replies as the workspace sender, says whether the workspace has one: without it, it sends nothing.
    */
   @Post('test-sender')
   async testSender(
@@ -434,10 +440,16 @@ export class MailboxController {
     const workspaceId = await this.resolveWorkspaceId(slug);
     await this.ensurePermission(workspaceId, user);
 
+    // The way that is gone, or one never known, is refused as saving it would be
+    if (!(Object.values(MailboxSendMode) as string[]).includes(body.sendMode)) {
+      return body.sendMode === 'workspace-as-address'
+        ? { success: false, error: 'This way of sending no longer exists: reply with the address\'s own account or as the workspace sender', errorCode: 'send-mode-removed' }
+        : { success: false, error: 'Unknown way of sending', errorCode: 'unknown-send-mode' };
+    }
     if (body.sendMode !== MailboxSendMode.OWN_SMTP) {
       const workspaceSender = await this.emailSenderRepository.findByWorkspaceId(workspaceId);
-      if (body.sendMode === MailboxSendMode.WORKSPACE_AS_ADDRESS && !workspaceSender?.hasServer()) {
-        return { success: false, error: 'The workspace sender has no server of its own: set it up first, or choose another way of replying', errorCode: 'no-workspace-sender' };
+      if (!workspaceSender?.hasServer()) {
+        return { success: false, error: 'The workspace has no sender: set it up first, or let this address reply with its own account', errorCode: 'no-workspace-sender' };
       }
       return { success: true };
     }

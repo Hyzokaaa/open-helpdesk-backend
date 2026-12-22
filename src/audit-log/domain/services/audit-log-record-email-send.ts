@@ -23,6 +23,8 @@ interface SendOutcome {
   muted?: { notice: string | null; setBy: unknown };
   /** Recipients left out because their domain cannot receive email; with nobody left, nothing was sent. */
   undeliverable?: string[];
+  /** Not sent because the ticket's mailbox cannot send: why ('mailbox-sending-incomplete', 'no-workspace-sender'). */
+  cannotSend?: string;
 }
 
 interface RecordEmailSendProps {
@@ -81,7 +83,7 @@ export class RecordEmailSend {
       if (result.messageId) metadata.messageId = result.messageId;
       if (result.rejected?.length) metadata.rejected = result.rejected;
     } else {
-      metadata.reason = result.muted ? 'customer-notice-muted' : result.optedOut ? 'recipient-opted-out' : skipped ? 'recipient-domain-cannot-receive' : result.mock ? 'no-email-service' : 'send-failed';
+      metadata.reason = result.cannotSend ? result.cannotSend : result.muted ? 'customer-notice-muted' : result.optedOut ? 'recipient-opted-out' : skipped ? 'recipient-domain-cannot-receive' : result.mock ? 'no-email-service' : 'send-failed';
       if (result.muted) {
         metadata.notice = result.muted.notice;
         metadata.setBy = result.muted.setBy ?? null;
@@ -100,7 +102,8 @@ export class RecordEmailSend {
       workspaceId: props.workspaceId,
       metadata,
       category: AuditCategory.EMAIL,
-      level: sent || result.optedOut || skipped ? AuditLevel.INFO : result.mock ? AuditLevel.WARNING : AuditLevel.ERROR,
+      // A mailbox that cannot send is a setting to fix, like no mail server at all
+      level: sent || result.optedOut || skipped ? AuditLevel.INFO : result.mock || result.cannotSend ? AuditLevel.WARNING : AuditLevel.ERROR,
       source: props.source ?? 'system',
     }).catch(() => undefined);
   }

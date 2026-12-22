@@ -1,3 +1,4 @@
+import { TypeOrmTicketTeamParticipantRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
 import {
   Controller,
   Delete,
@@ -39,6 +40,7 @@ import { ListTicketAttachmentsQuery } from '../../../application/queries/list-ti
 import { TypeOrmUserRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
 import { SummarizeUsers } from '../../../../user/domain/services/user-summarize';
 import { TypeOrmAttachmentRepository } from '../../typeorm/repositories/typeorm-attachment.repository';
+import { WorkspaceWriteGateResolver } from '../../../../workspace/infrastructure/nest/services/workspace-write-gate.resolver';
 
 @Controller()
 export class AttachmentController {
@@ -53,6 +55,8 @@ export class AttachmentController {
     @Inject() private readonly participantRepository: TypeOrmTicketParticipantRepository,
     @Inject() private readonly commentRepository: TypeOrmCommentRepository,
     @Inject() private readonly userRepository: TypeOrmUserRepository,
+    @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
+    @Inject() private readonly writeGate: WorkspaceWriteGateResolver,
   ) {}
 
   @Post('uploads')
@@ -173,7 +177,7 @@ export class AttachmentController {
   ) {
     const service = new DeleteAttachment(this.attachmentRepository, this.storage);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new DeleteAttachmentCommand(service, this.createEnsureAttachmentAccess(), auditLog);
+    const command = new DeleteAttachmentCommand(service, this.createEnsureAttachmentAccess(), auditLog, this.writeGate.ensureWritable());
     return command.execute({ attachmentId: id, userId: user.userId, isSystemAdmin: user.isSystemAdmin });
   }
 
@@ -203,7 +207,7 @@ export class AttachmentController {
 
   private createEnsureTicketAccess(): EnsureTicketAccess {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository);
+    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository, this.ticketTeamParticipantRepository);
   }
 
   private async resolveWorkspace(slug: string) {

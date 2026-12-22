@@ -1,3 +1,4 @@
+import { TicketAssignee } from '../../ticket/domain/ticket-assignees';
 export interface TicketCreatedEvent {
   /** Came in while its workspace was suspended and the installation takes that mail quietly: the customer gets no confirmation. */
   withoutCustomerEmails?: boolean;
@@ -16,13 +17,18 @@ export interface TicketCreatedEvent {
   mailboxId?: string;
   /** The address of that mailbox the email was sent to (its own or an alias): replies go out from it. */
   receivedAddress?: string | null;
+  /** Its department assigned it on arrival. Not in webhook payloads. */
+  assignedByDepartment?: true;
+  /** Named by its department's setting but left out because they asked for it. Not in webhook payloads. */
+  departmentSkipped?: { type: 'agent' | 'team'; id: string }[];
 }
 
 export interface TicketAssignedEvent {
   ticketId: string;
   ticketName: string;
-  newAssigneeId: string | null;
-  previousAssigneeId: string | null;
+  /** Who it is assigned to now, and before: agents and teams. */
+  assignees: TicketAssignee[];
+  previousAssignees: TicketAssignee[];
   /** Who assigned it: nobody is told about an assignment they made to themselves */
   assignedById?: string | null;
   workspaceId: string;
@@ -34,6 +40,8 @@ export interface TicketAssignedEvent {
   followsStatusChange?: boolean;
   /** The new assignee accepted a transfer: the previous one hears of it from the transfer itself. Not in webhook payloads. */
   fromTransfer?: boolean;
+  /** A deleted team left it: told in the app only. Not in webhook payloads. */
+  fromTeamDeletion?: boolean;
 }
 
 /**
@@ -46,7 +54,7 @@ export interface AutomatedCommentEvent {
   ticketNumber?: string;
   commentId: string;
   commentContent: string;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
   workspaceId: string;
   workspaceName: string;
   workspaceSlug: string;
@@ -64,7 +72,7 @@ export interface NewCommentEvent {
   authorId: string;
   authorName: string;
   commentContent: string;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
   mentionedUserIds: string[];
   workspaceId: string;
   workspaceName: string;
@@ -95,7 +103,7 @@ export interface StatusChangedEvent {
   /** Set when the change only follows another one people were already told about (an assignment). */
   quiet?: boolean;
   /** The status change also moved the assignee (to work takes, to the queue lets go). Not in webhook payloads. */
-  assigneeChange?: { newAssigneeId: string | null };
+  assigneeChange?: { assignees: TicketAssignee[]; previousAssignees?: TicketAssignee[] };
   /** The public name of the status it left, when that one was deleted and cannot be looked up. Not in webhook payloads as such. */
   formerStatusName?: string;
 }
@@ -117,7 +125,7 @@ export interface TicketReopenedEvent {
   /** Seen by the team only: never sent to the requester. */
   note: string;
   previousResolvedById: string | null;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
   reopenCount: number;
   workspaceId: string;
   workspaceName: string;

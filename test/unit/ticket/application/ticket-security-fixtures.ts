@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -33,7 +34,7 @@ export function makeTicket(overrides: Partial<{
     categoryId: 'cat-a',
     workspaceId: overrides.workspaceId ?? WS_A,
     reporterId: overrides.reporterId ?? 'reporter-a',
-    assigneeId: overrides.assigneeId ?? null,
+    assignees: agentAssignees(overrides.assigneeId ?? null),
     ticketNumber: 1,
     tagIds: [],
     customFields: {},

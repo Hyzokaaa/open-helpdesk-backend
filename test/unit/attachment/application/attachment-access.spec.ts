@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { Attachment } from '../../../../src/attachment/domain/entities/attachment';
 import { EnsureAttachmentAccess } from '../../../../src/attachment/domain/services/attachment-ensure-access';
 import { ClaimStagedAttachments } from '../../../../src/attachment/domain/services/attachment-claim-staged';
@@ -17,6 +18,8 @@ import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-prior
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
 import { WorkspaceMember } from '../../../../src/workspace/domain/entities/workspace-member';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
+import { EnsureWorkspaceWritable } from '../../../../src/workspace/domain/services/workspace-ensure-writable';
+import { WorkspaceWriteRefusedError } from '../../../../src/workspace/domain/workspace-write-gate';
 import { EnsureWorkspacePermission } from '../../../../src/workspace/domain/services/workspace-ensure-permission';
 import { AccessDeniedError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 import { MockAttachmentRepository } from '../../../mocks/mock-attachment.repository';
@@ -34,7 +37,7 @@ import { makeUser } from '../../ticket/application/ticket-security-fixtures';
 function makeTicket(id: string, workspaceId: string) {
   return new Ticket({
     id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.PENDING, statusId: 'status-seeded',
-    categoryId: 'cat', workspaceId, reporterId: 'reporter', assigneeId: 'agent', ticketNumber: 1,
+    categoryId: 'cat', workspaceId, reporterId: 'reporter', assignees: agentAssignees('agent'), ticketNumber: 1,
     tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
     createdAt: null, deletedAt: null,
   });
@@ -160,6 +163,15 @@ describe('Attachment access', () => {
       attachments.seed(makeAttachment('by-other-agent', { ticketId: 'ticket-1', uploadedById: 'other-agent' }));
       await expect(remove('by-other-agent', 'other-agent')).rejects.toThrow(EntityNotFoundError);
       await expect(remove('by-agent', 'outsider')).rejects.toThrow(EntityNotFoundError);
+    });
+
+    it('does not delete when the installation holds the workspace read-only', async () => {
+      const gate = { refusal: jest.fn(async (id: string) => id === 'ws-1' ? { code: 'READ_ONLY', message: 'read-only' } : null) };
+      const command = new DeleteAttachmentCommand(new DeleteAttachment(attachments, storage as any), ensureAttachmentAccess(), auditLog(), new EnsureWorkspaceWritable(gate));
+      await expect(command.execute({ attachmentId: 'by-email', ...caller('admin') })).rejects.toMatchObject({ code: 'READ_ONLY' });
+      await expect(command.execute({ attachmentId: 'by-email', ...caller('admin') })).rejects.toThrow(WorkspaceWriteRefusedError);
+      expect(gate.refusal).toHaveBeenCalledWith('ws-1');
+      expect(audit.create).not.toHaveBeenCalled();
     });
 
     it('audits the deletion in the workspace of the ticket', async () => {

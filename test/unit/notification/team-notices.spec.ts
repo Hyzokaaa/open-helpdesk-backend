@@ -183,6 +183,14 @@ describe('Dispatching a notice of a ticket that turns something off', () => {
     await given({ muted: [], mutedChannels: [] }, { muted: [], mutedChannels: [CustomerNoticeChannel.IN_APP] });
     expect((await told(Kind.STATUS_CHANGED, TicketCustomerNotice.STATUS_CHANGED)).inApp).toEqual(['agent']);
   });
+
+  it('keeps an agent who asked for the ticket out of the app and their chat when its customer side is kept out of the app', async () => {
+    await given({ muted: [], mutedChannels: [] }, { muted: [], mutedChannels: [CustomerNoticeChannel.IN_APP] });
+    (await tickets.findById('t-1'))!.reporterId = 'agent';
+    const told2 = await told(Kind.STATUS_CHANGED, TicketCustomerNotice.STATUS_CHANGED);
+    expect(told2.inApp).not.toContain('agent');
+    expect(told2.matrix).not.toContain('agent');
+  });
 });
 
 describe('Changing what a ticket tells its team', () => {

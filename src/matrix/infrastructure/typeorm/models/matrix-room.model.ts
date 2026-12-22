@@ -1,3 +1,4 @@
+import { TeamModel } from '../../../../team/infrastructure/typeorm/models/team.model';
 import { Column, CreateDateColumn, Entity, Index, ManyToOne, PrimaryColumn, UpdateDateColumn } from 'typeorm';
 import { WorkspaceModel } from '../../../../workspace/infrastructure/typeorm/models/workspace.model';
 import { DepartmentModel } from '../../../../department/infrastructure/typeorm/models/department.model';
@@ -20,12 +21,18 @@ export class MatrixRoomModel {
   @Column()
   roomId!: string;
 
-  /** At most one of department, project and organization; none: every ticket of the workspace. */
+  /** At most one of department, team, project and organization; none: every ticket of the workspace. */
   @ManyToOne(() => DepartmentModel, { onDelete: 'CASCADE', nullable: true })
   department!: DepartmentModel | null;
 
   @Column({ type: 'varchar', nullable: true })
   departmentId!: string | null;
+
+  @ManyToOne(() => TeamModel, { onDelete: 'CASCADE', nullable: true })
+  team!: TeamModel | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  teamId!: string | null;
 
   @ManyToOne(() => ProjectModel, { onDelete: 'CASCADE', nullable: true })
   project!: ProjectModel | null;

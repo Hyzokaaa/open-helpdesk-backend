@@ -146,4 +146,23 @@ export const UPDATE_FAILED_NOTICE: NoticeKind = {
   icon: '❌',
 };
 
-export const CORE_NOTICE_KINDS: NoticeKind[] = [MEMBER_JOINED_NOTICE, UPGRADE_AVAILABLE_NOTICE, UPDATE_STARTED_NOTICE, UPDATE_FINISHED_NOTICE, UPDATE_FAILED_NOTICE, EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE, ABUSE_ALERT_NOTICE];
+/** A ticket assigned to them (by name or through a team) went past one of its SLA targets. */
+export const SLA_BREACHED_NOTICE: NoticeKind = {
+  key: 'sla-breached',
+  audience: 'given',
+  label: { en: 'SLA missed on your ticket', es: 'SLA incumplido en tu ticket' },
+  description: {
+    en: 'A ticket assigned to you, or to a team of yours, went past its first response or resolution target.',
+    es: 'Un ticket asignado a ti, o a un equipo tuyo, supera su objetivo de primera respuesta o de resolución.',
+  },
+  labelOther: { en: 'SLA missed on their ticket', es: 'SLA incumplido en su ticket' },
+  descriptionOther: {
+    en: 'A ticket assigned to them, or to a team of theirs, went past its first response or resolution target.',
+    es: 'Un ticket asignado a esa persona, o a un equipo suyo, supera su objetivo de primera respuesta o de resolución.',
+  },
+  headline: { en: 'SLA missed: {ticket}', es: 'SLA incumplido: {ticket}' },
+  action: { en: 'Open the ticket', es: 'Abrir el ticket' },
+  icon: '⏰',
+};
+
+export const CORE_NOTICE_KINDS: NoticeKind[] = [MEMBER_JOINED_NOTICE, UPGRADE_AVAILABLE_NOTICE, UPDATE_STARTED_NOTICE, UPDATE_FINISHED_NOTICE, UPDATE_FAILED_NOTICE, EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE, ABUSE_ALERT_NOTICE, SLA_BREACHED_NOTICE];

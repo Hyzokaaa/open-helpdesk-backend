@@ -4,6 +4,7 @@ export enum EmailRuleActionType {
   SET_PRIORITY = 'set-priority',
   SET_CATEGORY = 'set-category',
   ADD_TAGS = 'add-tags',
+  /** Who the ticket is born assigned to: a comma list of user ids and "team:<id>". */
   ASSIGN_TO = 'assign-to',
   SET_ORGANIZATION = 'set-organization',
   SET_STATUS = 'set-status',
@@ -12,7 +13,7 @@ export enum EmailRuleActionType {
   SET_CUSTOM_FIELD = 'set-custom-field',
   /** Followers of the ticket: a comma list of user ids. */
   ADD_PARTICIPANTS = 'add-participants',
-  /** Tells team members: a comma list of "user:<id>" and "department:<id>". */
+  /** Tells team members: a comma list of "user:<id>", "team:<id>" and "department:<id>". */
   NOTIFY = 'notify',
   /**
    * The sender gets no emails at all: value "sender" (their contact is flagged: none of their tickets

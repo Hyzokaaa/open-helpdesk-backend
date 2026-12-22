@@ -1,3 +1,19 @@
+import { AssignByDepartmentCommand } from '../../../application/commands/assign-by-department.command';
+import { departmentNewTicketAssignees } from '../../../../department/domain/services/department-new-ticket-assignees-resolver';
+import { WorkspaceRole } from '../../../../workspace/domain/enums/workspace-role.enum';
+import { EnsureCanManageCollaborators } from '../../../domain/services/ticket-ensure-can-manage-collaborators';
+import { TicketTeamParticipantsCommand } from '../../../application/commands/ticket-team-participants.command';
+import { TicketTeamParticipate } from '../../../domain/services/ticket-team-participate';
+import { AddTicketTeamParticipantRequest } from '../dto/add-ticket-team-participant.request';
+import { TypeOrmTicketTeamParticipantRepository } from '../../typeorm/repositories/typeorm-ticket-team-participant.repository';
+import { TicketAssignee } from '../../../domain/ticket-assignees';
+import { ResolveAssigneePeople } from '../../../domain/services/ticket-assignee-people-resolve';
+import { TypeOrmTeamMemberRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
+import { ViewTicketAssignees } from '../../../domain/services/ticket-assignees-view';
+import { ReopenTicketAsRequesterCommand } from '../../../application/commands/reopen-ticket-as-requester.command';
+import { ReopenPortalTicketRequest } from '../dto/reopen-portal-ticket.request';
+import { CreateComment } from '../../../../comment/domain/services/comment-create';
+import { Throttle } from '@nestjs/throttler';
 import { EmailOptOuts } from '../../../../email/domain/services/email-opt-outs';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { DescribeWorkspacePeople } from '../../../../workspace/domain/services/workspace-people-describe';
@@ -85,6 +101,9 @@ import { AddTicketParticipant } from '../../../domain/services/ticket-add-partic
 import { FollowTicket } from '../../../domain/services/ticket-follow';
 import { EnsureTicketAccess } from '../../../domain/services/ticket-ensure-access';
 import { EnsureTicketAssignee } from '../../../domain/services/ticket-ensure-assignee';
+import { EnsureTicketAssignees } from '../../../domain/services/ticket-ensure-assignees';
+import { DescribeTicketAssignees } from '../../../domain/services/ticket-assignees-describe';
+import { TypeOrmTeamRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team.repository';
 import { EnsureTicketReferences } from '../../../domain/services/ticket-ensure-references';
 import { ResolveTicketReferenceLabels } from '../../../domain/services/ticket-resolve-reference-labels';
 import { TypeOrmTicketParticipantRepository } from '../../typeorm/repositories/typeorm-ticket-participant.repository';
@@ -137,6 +156,8 @@ export class TicketController {
     @Inject() private readonly ticketReferenceRepository: TypeOrmWorkspaceTicketReferenceRepository,
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
     @Inject() private readonly userRepository: TypeOrmUserRepository,
+    @Inject() private readonly teamRepository: TypeOrmTeamRepository,
+    @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
     @Inject() private readonly languageSettingsRepository: TypeOrmSystemLanguageSettingsRepository,
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly eventPublisher: NestEventPublisher,
@@ -152,6 +173,7 @@ export class TicketController {
     @Inject() private readonly projectRepository: TypeOrmProjectRepository,
     @Inject() private readonly ticketCategoryRepository: TypeOrmTicketCategoryRepository,
     @Inject() private readonly tagRepository: TypeOrmTagRepository,
+    @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
   ) {}
 
   @Post()
@@ -162,7 +184,7 @@ export class TicketController {
   ) {
     const workspace = await this.resolveWorkspace(slug);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    const service = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), this.ticketStatuses());
+    const service = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), this.ticketStatuses(), this.newTicketAssignees());
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
     const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
     const claimAttachments = new ClaimStagedAttachments(this.attachmentRepository);
@@ -247,7 +269,7 @@ export class TicketController {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const query = new ListTicketsQuery(
       this.ticketRepository, ensurePermission, new TicketReferenceFormats(this.ticketReferenceRepository), undefined,
-      new SummarizeUsersWithPhoto(this.userRepository, this.storage),
+      new ViewTicketAssignees(new SummarizeUsersWithPhoto(this.userRepository, this.storage), this.teamRepository),
     );
     return query.execute({
       workspaceId: workspace.getId(),
@@ -269,7 +291,7 @@ export class TicketController {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const service = new ChangeTicketStatus(this.ticketRepository, this.ticketStatuses());
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const changeStatusCommand = new ChangeTicketStatusCommand(service, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, new EnsureTicketAssignee(this.memberRepository), userAuditLabel(this.userRepository));
+    const changeStatusCommand = new ChangeTicketStatusCommand(service, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, new EnsureTicketAssignee(this.memberRepository), userAuditLabel(this.userRepository), this.describeAssignees());
     const command = new BulkChangeStatusCommand(changeStatusCommand);
     return command.execute({
       ticketIds: body.ticketIds,
@@ -314,8 +336,8 @@ export class TicketController {
   ) {
     const workspace = await this.resolveWorkspace(slug);
     const ensureAccess = this.createEnsureTicketAccess();
-    const query = new GetTicketQuery(this.ticketRepository, ensureAccess, new SummarizeUsers(this.userRepository), this.auditLogRepository, this.emailQuoteRepository, this.commentRepository, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository), new DescribeWorkspacePeople(this.memberRepository, this.storage));
-    return query.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin });
+    const query = new GetTicketQuery(this.ticketRepository, ensureAccess, new SummarizeUsers(this.userRepository), this.auditLogRepository, this.emailQuoteRepository, this.commentRepository, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository), new DescribeWorkspacePeople(this.memberRepository, this.storage), this.teamRepository);
+    return query.execute({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, reopenWindowDays: workspace.reopenWindowDays });
   }
 
   /** What the email that opened the ticket carried besides its text (its signature), folded. */
@@ -344,7 +366,7 @@ export class TicketController {
     const service = new UpdateTicket(this.ticketRepository, editDescription, this.ticketAiResultRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
     const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
-    const command = new UpdateTicketCommand(service, this.ticketRepository, ensurePermission, auditLog, validateCustomFields, this.createEnsureReferences(), this.createResolveLabels(), this.eventPublisher);
+    const command = new UpdateTicketCommand(service, this.ticketRepository, ensurePermission, auditLog, validateCustomFields, this.createEnsureReferences(), this.createResolveLabels(), this.eventPublisher, this.assignByDepartment());
     return command.execute({
       ticketId: id,
       workspaceId: workspace.getId(),
@@ -422,7 +444,7 @@ export class TicketController {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const service = new ChangeTicketStatus(this.ticketRepository, this.ticketStatuses());
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new ChangeTicketStatusCommand(service, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, new EnsureTicketAssignee(this.memberRepository), userAuditLabel(this.userRepository));
+    const command = new ChangeTicketStatusCommand(service, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, new EnsureTicketAssignee(this.memberRepository), userAuditLabel(this.userRepository), this.describeAssignees());
     return command.execute({
       ticketId: id,
       status: body.status,
@@ -448,12 +470,12 @@ export class TicketController {
     await this.createEnsureTicketAccess().ensureFull({ ticketId: id, userId: user.userId, workspaceId: workspace.getId(), isSystemAdmin: user.isSystemAdmin });
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new ReopenTicketCommand(new ReopenTicket(this.ticketRepository, this.memberRepository, this.ticketStatuses()), ensurePermission, this.eventPublisher, auditLog, userAuditLabel(this.userRepository));
+    const command = new ReopenTicketCommand(new ReopenTicket(this.ticketRepository, this.memberRepository, this.ticketStatuses()), ensurePermission, this.eventPublisher, auditLog, userAuditLabel(this.userRepository), this.ensureAssignees(), this.describeAssignees());
     return command.execute({
       ticketId: id,
       reason: body.reason,
       note: body.note,
-      assigneeId: body.assigneeId,
+      assignees: body.assignees,
       status: body.status,
       statusId: body.statusId,
       workspaceId: workspace.getId(),
@@ -461,6 +483,41 @@ export class TicketController {
       workspaceSlug: workspace.slug,
       userId: user.userId,
       isSystemAdmin: user.isSystemAdmin,
+    });
+  }
+
+  /**
+   * Its requester says it is not solved, from the dashboard as from the portal: their message is
+   * the reason and their reply, within the workspace's window. For an agent who asked for the
+   * ticket (who cannot manage it) and a customer with an account.
+   */
+  @Post(':id/reopen-as-requester')
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  async reopenAsRequester(
+    @Param('slug') slug: string,
+    @Param('id') id: string,
+    @Body() body: ReopenPortalTicketRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.resolveWorkspace(slug);
+    await this.createEnsureTicketAccess().execute({ ticketId: id, userId: user.userId, workspaceId: workspace.getId(), isSystemAdmin: user.isSystemAdmin });
+    const ticket = await this.ticketRepository.findById(id);
+    if (!ticket) throw new EntityNotFoundError('Ticket not found');
+    const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
+    return new ReopenTicketAsRequesterCommand(
+      new ReopenTicketCommand(new ReopenTicket(this.ticketRepository, this.memberRepository, this.ticketStatuses()), new EnsureWorkspacePermission(this.memberRepository), this.eventPublisher, auditLog, userAuditLabel(this.userRepository)),
+      new CreateComment(this.idGenerator, this.commentRepository),
+      auditLog,
+    ).execute({
+      ticketId: id,
+      ticketName: ticket.name,
+      workspaceId: workspace.getId(),
+      workspaceName: workspace.name,
+      workspaceSlug: workspace.slug,
+      userId: user.userId,
+      content: body.content,
+      windowDays: workspace.reopenWindowDays,
+      source: 'ui',
     });
   }
 
@@ -476,23 +533,19 @@ export class TicketController {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const service = new AssignTicket(this.ticketRepository, this.ticketStatuses());
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const ticket = await this.ticketRepository.findById(id);
-    if (!ticket || ticket.workspaceId !== workspace.getId()) throw new EntityNotFoundError('Ticket not found');
-    const assignee = body.assigneeId ? await this.userRepository.findById(body.assigneeId) : null;
-    const prevAssignee = ticket.assigneeId ? await this.userRepository.findById(ticket.assigneeId) : null;
     const command = new AssignTicketCommand(
       service,
       this.ticketRepository,
       ensurePermission,
       this.eventPublisher,
       auditLog,
-      new EnsureTicketAssignee(this.memberRepository),
+      this.ensureAssignees(),
     );
+    const describe = new DescribeTicketAssignees(this.userRepository, this.teamRepository);
     return command.execute({
       ticketId: id,
-      assigneeId: body.assigneeId,
-      assigneeLabel: assignee ? `${assignee.firstName} ${assignee.lastName} (${assignee.email})` : null,
-      previousAssigneeLabel: prevAssignee ? `${prevAssignee.firstName} ${prevAssignee.lastName} (${prevAssignee.email})` : null,
+      assignees: body.assignees,
+      labelOf: (assignees) => describe.execute(assignees),
       workspaceId: workspace.getId(),
       workspaceName: workspace.name,
       workspaceSlug: workspace.slug,
@@ -558,7 +611,7 @@ export class TicketController {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const service = new CreateTransferRequest(this.idGenerator, this.ticketRepository, this.transferRequestRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const followTicket = new FollowTicket(new AddTicketParticipant(this.idGenerator, this.participantRepository), auditLog, this.userRepository);
+    const followTicket = new FollowTicket(new AddTicketParticipant(this.idGenerator, this.participantRepository), auditLog, this.userRepository, this.participantRepository);
     const command = new CreateTransferRequestCommand(
       service,
       ensurePermission,
@@ -683,7 +736,7 @@ export class TicketController {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const service = new AddTicketParticipant(this.idGenerator, this.participantRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new AddTicketParticipantCommand(service, this.createEnsureTicketAccess(), ensurePermission, this.memberRepository, auditLog, this.userRepository);
+    const command = new AddTicketParticipantCommand(service, this.createEnsureTicketAccess(), ensurePermission, this.memberRepository, auditLog, this.userRepository, this.canManageCollaborators(), this.participantRepository);
     return command.execute({
       ticketId: id,
       workspaceId: workspace.getId(),
@@ -704,7 +757,7 @@ export class TicketController {
     const workspace = await this.resolveWorkspace(slug);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new RemoveTicketParticipantCommand(this.participantRepository, this.createEnsureTicketAccess(), ensurePermission, auditLog, new RevokeTicketPortalAccess(this.ticketRepository, this.portalAccessRepository), this.userRepository);
+    const command = new RemoveTicketParticipantCommand(this.participantRepository, this.createEnsureTicketAccess(), ensurePermission, auditLog, new RevokeTicketPortalAccess(this.ticketRepository, this.portalAccessRepository), this.userRepository, this.canManageCollaborators());
     return command.execute({
       ticketId: id,
       workspaceId: workspace.getId(),
@@ -712,6 +765,45 @@ export class TicketController {
       targetUserId: userId,
       isSystemAdmin: user.isSystemAdmin,
     });
+  }
+
+  /** The teams following the ticket or collaborating on it. */
+  @Get(':id/team-participants')
+  async listTeamParticipants(
+    @Param('slug') slug: string,
+    @Param('id') id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.resolveWorkspace(slug);
+    const viewer = await this.createEnsureTicketAccess().viewer({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin });
+    // Which teams work on it is the agents' business
+    if (!viewer.isTeam && !(await this.isStaff(workspace.getId(), user))) return [];
+    const teams = new Map((await this.teamRepository.findByWorkspaceId(workspace.getId())).map((t) => [t.getId(), t.name]));
+    return (await this.ticketTeamParticipantRepository.findByTicketId(id))
+      .filter((p) => teams.has(p.teamId))
+      .map((p) => ({ teamId: p.teamId, name: teams.get(p.teamId)!, role: p.role }));
+  }
+
+  @Post(':id/team-participants')
+  async addTeamParticipant(
+    @Param('slug') slug: string,
+    @Param('id') id: string,
+    @Body() body: AddTicketTeamParticipantRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.resolveWorkspace(slug);
+    return this.teamParticipantsCommand().add({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, teamId: body.teamId, role: body.role ?? ParticipantRole.FOLLOWER });
+  }
+
+  @Delete(':id/team-participants/:teamId')
+  async removeTeamParticipant(
+    @Param('slug') slug: string,
+    @Param('id') id: string,
+    @Param('teamId') teamId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.resolveWorkspace(slug);
+    return this.teamParticipantsCommand().remove({ ticketId: id, workspaceId: workspace.getId(), userId: user.userId, isSystemAdmin: user.isSystemAdmin, teamId });
   }
 
   @Get(':id/description/history')
@@ -789,7 +881,7 @@ export class TicketController {
 
   private createEnsureTicketAccess() {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository);
+    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository, this.ticketTeamParticipantRepository);
   }
 
   private createEnsureReferences() {
@@ -812,9 +904,60 @@ export class TicketController {
     );
   }
 
+  /** Names agents and teams for the audit log. */
+  private describeAssignees(): (list: TicketAssignee[]) => Promise<string | null> {
+    const describe = new DescribeTicketAssignees(this.userRepository, this.teamRepository);
+    return (list) => describe.execute(list);
+  }
+
+  private canManageCollaborators(): EnsureCanManageCollaborators {
+    return new EnsureCanManageCollaborators(this.ticketRepository, this.memberRepository);
+  }
+
+  private teamParticipantsCommand(): TicketTeamParticipantsCommand {
+    const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
+    return new TicketTeamParticipantsCommand(
+      this.createEnsureTicketAccess(),
+      new EnsureWorkspacePermission(this.memberRepository),
+      this.canManageCollaborators(),
+      new TicketTeamParticipate(this.idGenerator, this.ticketTeamParticipantRepository, this.teamRepository, auditLog),
+      this.ticketTeamParticipantRepository,
+      this.teamRepository,
+      auditLog,
+    );
+  }
+
+  /** Admins, supervisors and agents of the workspace (or the installation's admins). */
+  private async isStaff(workspaceId: string, user: AuthUser): Promise<boolean> {
+    if (user.isSystemAdmin) return true;
+    const member = await this.memberRepository.findByWorkspaceAndUser(workspaceId, user.userId);
+    return !!member && member.role !== WorkspaceRole.USER;
+  }
+
+  private ensureAssignees(): EnsureTicketAssignees {
+    return new EnsureTicketAssignees(new EnsureTicketAssignee(this.memberRepository), this.teamRepository, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository));
+  }
+
   private async resolveWorkspace(slug: string) {
     const workspace = await this.workspaceRepository.findBySlug(slug);
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
     return workspace;
+  }
+
+  /** Who a department's new tickets go to. */
+  private newTicketAssignees() {
+    return departmentNewTicketAssignees({ departments: this.departmentRepository, teams: this.teamRepository, teamMembers: this.teamMemberRepository, members: this.memberRepository });
+  }
+
+  /** A ticket moved to a department while in the queue goes where the department sends new tickets. */
+  private assignByDepartment(): AssignByDepartmentCommand {
+    const describe = new DescribeTicketAssignees(this.userRepository, this.teamRepository);
+    return new AssignByDepartmentCommand(
+      new AssignTicket(this.ticketRepository, this.ticketStatuses()),
+      this.newTicketAssignees(),
+      this.eventPublisher,
+      new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
+      (list) => describe.execute(list),
+    );
   }
 }

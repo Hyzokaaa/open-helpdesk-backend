@@ -1,3 +1,4 @@
+import { isDirectAssignee } from '../ticket-assignees';
 import { ConflictError, DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
 import { IdGenerator } from '../../../shared/domain/id-generator';
 import { TransferRequest } from '../entities/transfer-request';
@@ -25,7 +26,8 @@ export class CreateTransferRequest {
     const ticket = await this.ticketRepository.findById(props.ticketId);
     if (!ticket || ticket.workspaceId !== props.workspaceId) throw new EntityNotFoundError('Ticket not found');
 
-    if (ticket.assigneeId !== props.requesterId && ticket.reporterId !== props.requesterId) {
+    // Between people: an agent it is assigned to directly, or who created it; a team member does not hand on the team's ticket
+    if (!isDirectAssignee(ticket, props.requesterId) && ticket.reporterId !== props.requesterId) {
       throw new DomainValidationError('You can only transfer tickets assigned to you or created by you');
     }
 

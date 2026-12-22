@@ -5,6 +5,8 @@ import { DepartmentMemberRepository } from '../../domain/repositories/department
 import { UserRepository } from '../../../user/domain/repositories/user.repository';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
+import { DepartmentTeamRepository } from '../../domain/repositories/department-team.repository';
+import { TeamRepository } from '../../../team/domain/repositories/team.repository';
 
 interface Props {
   departmentId: string;
@@ -25,6 +27,8 @@ export interface DepartmentDetailResponse {
   name: string;
   description: string | null;
   members: DepartmentMemberDetail[];
+  /** Its teams, whose agents count as its own. */
+  teams: { id: string; name: string }[];
 }
 
 export class GetDepartmentQuery implements Query<Props, DepartmentDetailResponse> {
@@ -33,6 +37,7 @@ export class GetDepartmentQuery implements Query<Props, DepartmentDetailResponse
     private readonly memberRepository: DepartmentMemberRepository,
     private readonly userRepository: UserRepository,
     private readonly ensurePermission: EnsureWorkspacePermission,
+    private readonly teamReaders?: { links: DepartmentTeamRepository; teams: TeamRepository },
   ) {}
 
   async execute(props: Props): Promise<DepartmentDetailResponse> {
@@ -63,11 +68,18 @@ export class GetDepartmentQuery implements Query<Props, DepartmentDetailResponse
       }
     }
 
+    const teams: { id: string; name: string }[] = [];
+    for (const link of this.teamReaders ? await this.teamReaders.links.findByDepartmentId(props.departmentId) : []) {
+      const team = await this.teamReaders!.teams.findById(link.teamId);
+      if (team) teams.push({ id: team.getId(), name: team.name });
+    }
+
     return {
       id: department.getId(),
       name: department.name,
       description: department.description,
       members,
+      teams,
     };
   }
 }

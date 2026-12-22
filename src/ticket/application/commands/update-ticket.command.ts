@@ -1,3 +1,4 @@
+import { AssignByDepartmentCommand } from './assign-by-department.command';
 import { Command } from '../../../shared/domain/command';
 
 import { TicketPriority } from '../../domain/enums/ticket-priority.enum';
@@ -66,6 +67,8 @@ export class UpdateTicketCommand implements Command<Props, UpdateTicketResponse>
     private readonly ensureReferences?: EnsureTicketReferences,
     private readonly resolveLabels?: ResolveTicketReferenceLabels,
     private readonly eventPublisher?: EventPublisher,
+    /** Moved to a department while in the queue, it goes to whoever the department sends new tickets to. */
+    private readonly assignByDepartment?: AssignByDepartmentCommand,
   ) {}
 
   async execute(props: Props): Promise<UpdateTicketResponse> {
@@ -197,6 +200,10 @@ export class UpdateTicketCommand implements Command<Props, UpdateTicketResponse>
         };
         this.eventPublisher.emit('ticket.updated', event);
       }
+    }
+
+    if (this.assignByDepartment && updated.departmentId && updated.departmentId !== before.departmentId) {
+      await this.assignByDepartment.execute({ ticket: updated, workspaceId: props.workspaceId, workspaceName: props.workspaceName, workspaceSlug: props.workspaceSlug, userId: props.userId });
     }
 
     return {

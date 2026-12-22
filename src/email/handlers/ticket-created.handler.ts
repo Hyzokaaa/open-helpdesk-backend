@@ -1,3 +1,6 @@
+import { TypeOrmTicketTeamParticipantRepository } from '../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
+import { ResolveAssigneePeople } from '../../ticket/domain/services/ticket-assignee-people-resolve';
+import { TypeOrmTeamMemberRepository } from '../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
 import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TicketCustomerNotice } from '../../ticket/domain/enums/ticket-customer-notice.enum';
@@ -5,7 +8,8 @@ import { SendTicketEmail } from '../domain/services/ticket-email-send';
 import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
 import { SaveSentCopy } from '../../mailbox/domain/services/mailbox-save-sent-copy';
 import { CreateAuditLogEntry } from '../../audit-log/domain/services/audit-log-create';
-import { EmailOptOuts, mutedNoticeOf, recordOptedOut } from '../domain/services/email-opt-outs';
+import { EmailOptOuts, isCustomerSideOf, mutedNoticeOf, recordOptedOut } from '../domain/services/email-opt-outs';
+import { isRequesterOnly } from '../../ticket/domain/ticket-requester-side';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { nameIn } from '../../shared/domain/localized-name';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -47,7 +51,6 @@ import { ticketReferenceOf } from '../../ticket/domain/ticket-reference';
 import { eachEmailRecipient } from '../domain/each-email-recipient';
 import { ticketThreadHeaders } from '../domain/ticket-email-thread';
 import { ResolveTicketReplyMailbox } from '../domain/services/ticket-reply-mailbox-resolve';
-import { WorkspaceRole } from '../../workspace/domain/enums/workspace-role.enum';
 
 @Injectable()
 export class TicketCreatedHandler {
@@ -74,6 +77,10 @@ export class TicketCreatedHandler {
     private readonly sentCopyStore?: ImapSentCopyStore,
     /** Absent in tests that build the handler by hand: the app's own wording. */
     private readonly customerEmailText?: CustomerEmailTextService,
+    /** Members of the teams a ticket is assigned to; absent in tests that build the handler by hand. */
+    private readonly teamMemberRepository?: TypeOrmTeamMemberRepository,
+    /** Teams following or collaborating; absent in tests that build the handler by hand. */
+    private readonly ticketTeamParticipantRepository?: TypeOrmTicketTeamParticipantRepository,
   ) {}
 
   /** The workspace's wording and footer for a customer's email, or the app's text. */
@@ -91,7 +98,7 @@ export class TicketCreatedHandler {
   }
 
   private async notifyStakeholders(event: TicketCreatedEvent): Promise<void> {
-    const resolveStakeholders = new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository);
+    const resolveStakeholders = new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository), this.ticketTeamParticipantRepository);
     const ticketStakeholders = await resolveStakeholders.execute({
       ticketId: event.ticketId,
       excludeUserId: event.reporterId,
@@ -106,8 +113,12 @@ export class TicketCreatedHandler {
     const stakeholderIds = new Set(ticketStakeholders.map((u) => u.getId()));
     const extraAdmins = admins.filter((u) => !stakeholderIds.has(u.getId()));
 
-    // Whoever opened it, when on the team, as their "my own actions" switches allow
-    const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...ticketStakeholders, ...extraAdmins], actorId: event.reporterId, workspaceId: event.workspaceId });
+    // Whoever opened it, when on the team, as their "my own actions" switches allow; an agent who
+    // asks for something hears of it as its requester instead (the confirmation), not as the team
+    const opened = await this.ticketRepository.findById(event.ticketId);
+    const users = isRequesterOnly(opened, event.reporterId)
+      ? [...ticketStakeholders, ...extraAdmins]
+      : await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...ticketStakeholders, ...extraAdmins], actorId: event.reporterId, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
     const dispatch = new DispatchNotifications(
@@ -138,9 +149,8 @@ export class TicketCreatedHandler {
       ? await this.mailboxRepository.findById(event.mailboxId)
       : null;
     const emailDomain = mailbox ? mailbox.address.split('@')[1] : null;
-    // Its thread goes out as the mailbox it came in through, when that mailbox sends on its own
-    const ticketEmail = new SendTicketEmail(this.emailService, this.mailboxRepository, this.emailSenderRepository, this.saveSentCopy());
-    const sender = await ticketEmail.resolve(event.workspaceId, event.mailboxId, event.receivedAddress);
+    // Notices to the agents go out as the workspace sender, whatever mailbox the ticket came through
+    const ticketEmail = new SendTicketEmail(this.emailService, this.mailboxRepository, this.emailSenderRepository);
     // The event carries the category id; recipients need its name
     const category = event.categoryId ? await this.categoryRepository.findById(event.categoryId) : null;
     const createdTicket = await this.ticketRepository.findById(event.ticketId);
@@ -150,7 +160,7 @@ export class TicketCreatedHandler {
       // In the reader's language when the category has a name there
       const categoryName = category ? nameIn(category, lang) : '';
       const subject = template.subject({ ticketName: event.ticketName, ticketUrl, reporterName: event.reporterName, priority: event.priority, category: categoryName, workspaceName: event.workspaceName, lang });
-      const result = await ticketEmail.send(sender, {
+      const result = await ticketEmail.sendToTeam(event.workspaceId, {
         ...autoGeneratedHeaders(),
         to: emails,
         subject,
@@ -170,12 +180,13 @@ export class TicketCreatedHandler {
     const creator = await this.userRepository.findById(event.reporterId);
     if (!creator) return;
 
-    // Only a customer is told their ticket was received, whatever way it came in (email, portal,
-    // opened for them in the dashboard or by themselves there). Someone of the team opening a
-    // ticket, for themselves or through the API, already knows.
-    if (creator.isSystemAdmin) return;
+    // Its requester is told their ticket was received, whatever way it came in (email, portal,
+    // opened for them in the dashboard or by themselves there): a customer, or someone of the team
+    // who asked for something, as any customer is. Someone of the team who opens it assigned to
+    // themselves, or through the API without naming a customer, already knows.
+    const created = await this.ticketRepository.findById(event.ticketId);
     const member = await this.memberRepository.findByWorkspaceAndUser(event.workspaceId, creator.getId());
-    if (member?.role !== WorkspaceRole.USER) return;
+    if (!isCustomerSideOf(created, member, creator)) return;
 
     // A contact that must not be written to (an admin, a rule) or a ticket that mutes its confirmation
     // (copied from its mailbox when it was created) gets the ticket, not the email
@@ -198,14 +209,14 @@ export class TicketCreatedHandler {
       links,
       ticketId: event.ticketId,
       userId: creator.getId(),
-      role: member.role,
-      isSystemAdmin: false,
+      role: member?.role ?? null,
+      isSystemAdmin: creator.isSystemAdmin,
       portalEnabled: workspace?.portalEnabled ?? true,
       autoCreated: creator.autoCreated,
     });
     const template = new TicketConfirmationTemplate();
     // The mailbox it came through, or one the workspace reads, so the customer can answer by email
-    const mailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository).execute({
+    const mailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository, this.emailSenderRepository).execute({
       ticketMailboxId: event.mailboxId,
       workspaceId: event.workspaceId,
     });

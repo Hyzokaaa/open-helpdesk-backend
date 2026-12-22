@@ -31,7 +31,16 @@ export interface TicketFilters {
   categoryIds?: (string | null)[];
   /** Only the tickets reopened at least once. */
   reopened?: boolean;
+  /** Tickets assigned to any of these teams. */
+  assignedTeamIds?: string[];
+  /** With assignedTeamIds or alone: also the tickets assigned to a team this person is in. */
+  teamsOfUserId?: string;
+  /** Who has it, either matching: this person (directly or through a team of theirs), or nobody (the queue). */
+  assigned?: { toUserId?: string; nobody?: boolean };
+  /** Tickets this person has: assigned directly or through a team of theirs. */
   assigneeId?: string;
+  /** With assigneeId: only assigned to them directly, not through a team. */
+  assignedDirectly?: boolean;
   reporterId?: string;
   registeredById?: string;
   agentUserId?: string;
@@ -51,6 +60,13 @@ export interface TicketRepository {
     limit: number,
   ): Promise<PaginatedResult<Ticket>>;
   update(ticket: Ticket): Promise<void>;
+  /**
+   * Whether this person has the ticket: assigned to it directly, or a member of a team (not deleted)
+   * it is assigned to.
+   */
+  isAssignedTo(ticketId: string, userId: string): Promise<boolean>;
+  /** The tickets a team is assigned to, deleted ones too. */
+  findIdsAssignedToTeam(teamId: string): Promise<string[]>;
   softDelete(id: string): Promise<void>;
   countByWorkspaceIdSince(workspaceId: string, since: Date): Promise<number>;
   /** The ticket of a workspace with this reference as stored (TK-000042), or null. */

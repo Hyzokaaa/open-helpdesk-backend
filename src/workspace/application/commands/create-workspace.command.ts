@@ -9,6 +9,9 @@ import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.en
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { SeedDefaultCategories } from '../../../project/domain/services/ticket-category-seed';
 import { SeedDefaultTicketStatuses } from '../../../ticket-status/domain/services/ticket-status-seed';
+import { FindOrCreateOwnerAccount } from '../../../account/domain/services/account-find-or-create-for-owner';
+import { EventPublisher } from '../../../shared/domain/event-publisher';
+import { WORKSPACE_CREATED_EVENT, WorkspaceCreatedEvent } from '../../domain/workspace-created-event';
 
 interface Props {
   name: string;
@@ -16,6 +19,8 @@ interface Props {
   creatorUserId: string;
   creatorIsSystemAdmin: boolean;
   accountId?: string;
+  /** Names the account created for a creator who owns none yet (needs ownerAccount). */
+  creatorFirstName?: string;
   /** The language picked while creating it, else the creator's, which emails to people without an account yet start from */
   defaultLanguage?: string | null;
   /** Whether defaultLanguage was picked rather than taken from the creator */
@@ -36,15 +41,21 @@ export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceRes
     private readonly createAuditLog: CreateAuditLogEntry,
     private readonly seedCategories?: SeedDefaultCategories,
     private readonly seedTicketStatuses?: SeedDefaultTicketStatuses,
+    /** Given, a creator without an account gets one, and the workspace belongs to it. */
+    private readonly ownerAccount?: FindOrCreateOwnerAccount,
+    private readonly eventPublisher?: EventPublisher,
   ) {}
 
   async execute(props: Props): Promise<CreateWorkspaceResponse> {
     await this.ensureCanCreate.execute({ isSystemAdmin: props.creatorIsSystemAdmin });
 
+    const accountId = props.accountId
+      ?? (this.ownerAccount ? (await this.ownerAccount.execute({ userId: props.creatorUserId, firstName: props.creatorFirstName ?? '' })).getId() : undefined);
+
     const workspace = await this.createWorkspace.execute({
       name: props.name,
       description: props.description,
-      accountId: props.accountId,
+      accountId,
       defaultLanguage: props.defaultLanguage,
       defaultLanguageChosen: props.defaultLanguageChosen,
     });
@@ -74,6 +85,9 @@ export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceRes
       level: AuditLevel.INFO,
       source: 'ui',
     });
+
+    const created: WorkspaceCreatedEvent = { workspaceId: workspace.getId(), accountId: workspace.accountId, creatorUserId: props.creatorUserId };
+    this.eventPublisher?.emit(WORKSPACE_CREATED_EVENT, created);
 
     return { id: workspace.getId(), name: workspace.name, slug: workspace.slug };
   }

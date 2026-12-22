@@ -1,3 +1,7 @@
+import { TypeOrmTicketTeamParticipantRepository } from '../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
+import { ResolveAssigneePeople } from '../../ticket/domain/services/ticket-assignee-people-resolve';
+import { TypeOrmTeamMemberRepository } from '../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
+import { hasAssignees } from '../../ticket/domain/ticket-assignees';
 import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
 import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
 import { AddTeamActor } from '../../notification/domain/services/notification-team-actor-add';
@@ -16,7 +20,8 @@ import { StatusChangedTemplate } from '../templates/status-changed.template';
 import { CustomerEmailTextService } from '../../email-template/infrastructure/nest/services/customer-email-text.service';
 import type { CustomerEmailText } from '../../email-template/domain/services/customer-email-text-render';
 import { customerTemplateValues } from '../domain/customer-template-values';
-import { isCustomerSide } from '../domain/services/email-opt-outs';
+import { isCustomerSideOf } from '../domain/services/email-opt-outs';
+import { isRequesterOnly } from '../../ticket/domain/ticket-requester-side';
 import { ticketReferenceOf } from '../../ticket/domain/ticket-reference';
 import { StatusChangedEvent } from '../domain/events';
 import { TypeOrmUserRepository } from '../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
@@ -86,6 +91,10 @@ export class StatusChangedHandler {
     private readonly sentCopyStore?: ImapSentCopyStore,
     /** Absent in tests that build the handler by hand: the app's own wording. */
     private readonly customerEmailText?: CustomerEmailTextService,
+    /** Members of the teams a ticket is assigned to; absent in tests that build the handler by hand. */
+    private readonly teamMemberRepository?: TypeOrmTeamMemberRepository,
+    /** Teams following or collaborating; absent in tests that build the handler by hand. */
+    private readonly ticketTeamParticipantRepository?: TypeOrmTicketTeamParticipantRepository,
   ) {}
 
   /** The workspace's wording and footer for a customer's email, or the app's text. */
@@ -110,7 +119,7 @@ export class StatusChangedHandler {
     if (!ticket || ticket.workspaceId !== event.workspaceId) return;
     // Work means somebody is expected on it: an unassigned ticket in work has left the queue
     // without an owner, so admins and supervisors should assign it
-    if (ticket.assigneeId || !isWorkStatus(ticket.status)) return;
+    if (hasAssignees(ticket) || !isWorkStatus(ticket.status)) return;
 
     const resolveAdmins = new ResolveWorkspaceAdmins(this.memberRepository, this.userRepository);
     const admins = await resolveAdmins.execute({ workspaceId: event.workspaceId });
@@ -137,13 +146,17 @@ export class StatusChangedHandler {
   }
 
   private async notifyStakeholders(event: StatusChangedEvent, statuses: StatusNames): Promise<void> {
-    const resolveStakeholders = new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository);
+    const resolveStakeholders = new ResolveTicketStakeholders(this.ticketRepository, this.participantRepository, this.userRepository, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository), this.ticketTeamParticipantRepository);
     const stakeholders = await resolveStakeholders.execute({
       ticketId: event.ticketId,
       excludeUserId: event.changedById,
     });
-    // Whoever changed it, when on the team, as their "my own actions" switches allow
-    const users = await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: stakeholders, actorId: event.changedById, workspaceId: event.workspaceId });
+    // Whoever changed it, when on the team, as their "my own actions" switches allow; its requester
+    // never hears of what they did (their answer taking it out of waiting), as a customer does not
+    const changed = await this.ticketRepository.findById(event.ticketId);
+    const users = isRequesterOnly(changed, event.changedById)
+      ? stakeholders
+      : await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: stakeholders, actorId: event.changedById, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
     const dispatch = new DispatchNotifications(this.idGenerator, this.notificationRepository, this.preferenceRepository, this.events, new EmailOptOuts(this.memberRepository, this.userRepository, this.ticketRepository), new TicketNoticeSilence(this.ticketRepository, this.memberRepository));
@@ -172,7 +185,7 @@ export class StatusChangedHandler {
     const ticket = await this.ticketRepository.findById(event.ticketId);
     const ticketNumber = ticket ? ticketReferenceOf(ticket) : undefined;
     // The ticket's own mailbox, or one the workspace reads, so a reply by email reaches the ticket
-    const mailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository).execute({
+    const mailbox = await new ResolveTicketReplyMailbox(this.mailboxRepository, this.emailSenderRepository).execute({
       ticketMailboxId: ticket?.mailboxId,
       workspaceId: event.workspaceId,
     });
@@ -198,7 +211,7 @@ export class StatusChangedHandler {
         autoCreated: recipient?.autoCreated ?? false,
       });
       // A customer's copy carries the workspace's wording and footer; the team's stays as it is
-      const customer = !!recipient && isCustomerSide(member, recipient);
+      const customer = !!recipient && isCustomerSideOf(ticket, member, recipient);
       const text = !customer ? { custom: null, footerExtra: [] } : await this.customerText({
         workspaceId: event.workspaceId,
         mailboxId: ticket?.mailboxId ?? null,
@@ -219,7 +232,7 @@ export class StatusChangedHandler {
         html: template.html({ ticketName: event.ticketName, ticketNumber, ticketUrl, oldStatus: event.oldStatus, newStatus: event.newStatus, ...statuses, workspaceName: event.workspaceName, canReply: !!mailbox, custom: text.custom, footerExtra: text.footerExtra, lang }),
         ...(emailDomain && ticketThreadHeaders(event.ticketId, emailDomain, `status-${event.ticketId}-${Date.now()}`)),
         ...(mailbox && { replyTo: mailbox.address }),
-      });
+      }, { toTeam: !customer });
       await new RecordEmailSend(this.idGenerator, this.auditLogRepository).execute({
         result, type: 'status-change', to: emails, subject, workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName,
       });

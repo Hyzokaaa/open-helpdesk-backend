@@ -8,10 +8,12 @@ import {
   JoinTable,
   ManyToMany,
   ManyToOne,
+  OneToMany,
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { UserModel } from '../../../../user/infrastructure/typeorm/models/user.model';
+import { TicketAssigneeModel } from './ticket-assignee.model';
 import { WorkspaceModel } from '../../../../workspace/infrastructure/typeorm/models/workspace.model';
 import { TagModel } from '../../../../tag/infrastructure/typeorm/models/tag.model';
 import { DepartmentModel } from '../../../../department/infrastructure/typeorm/models/department.model';
@@ -74,11 +76,9 @@ export class TicketModel {
   @Column()
   reporterId!: string;
 
-  @ManyToOne(() => UserModel, { nullable: true })
-  assignee!: UserModel | null;
-
-  @Column({ type: 'varchar', nullable: true })
-  assigneeId!: string | null;
+  /** Agents and teams it is assigned to; written by the repository, not by cascade. */
+  @OneToMany(() => TicketAssigneeModel, (assignee) => assignee.ticket)
+  assignees!: TicketAssigneeModel[];
 
   @Column({ type: 'timestamptz', nullable: true })
   firstResponseAt!: Date | null;

@@ -1,3 +1,9 @@
+import { Team } from '../../../src/team/domain/entities/team';
+import { TeamMember } from '../../../src/team/domain/entities/team-member';
+import { ResolveAssigneePeople } from '../../../src/ticket/domain/services/ticket-assignee-people-resolve';
+import { MockTeamMemberRepository, MockTeamRepository } from '../../mocks/mock-team.repository';
+import { actionPeople, assignValue, parseAssignTargets } from '../../../src/email-rule/domain/email-rule-actions';
+import { agentAssignees, directAgentIds } from '../../../src/ticket/domain/ticket-assignees';
 import { EmailRule, RuleAction } from '../../../src/email-rule/domain/entities/email-rule';
 import { EmailRuleRepository } from '../../../src/email-rule/domain/repositories/email-rule.repository';
 import { EvaluateEmailRules, EmailRuleResult } from '../../../src/email-rule/domain/services/email-rule-evaluate';
@@ -23,7 +29,7 @@ import { SendNoticeProps } from '../../../src/notification/domain/services/notic
 import { MockWorkspaceMemberRepository } from '../../mocks/mock-workspace-member.repository';
 import { MockUserRepository } from '../../mocks/mock-user.repository';
 import { MockTicketRepository } from '../../mocks/mock-ticket.repository';
-import { MockDepartmentMemberRepository } from '../../mocks/mock-department.repository';
+import { MockDepartmentMemberRepository, departmentAgentsOf } from '../../mocks/mock-department.repository';
 import { MockProjectRepository } from '../../mocks/mock-project.repository';
 import { MockTicketParticipantRepository } from '../../mocks/mock-ticket-participant.repository';
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
@@ -136,7 +142,7 @@ describe('New email rule actions: what is saved', () => {
 
   it('needs somebody to notify, and reads the targets back', () => {
     expect(() => cleanActions([{ type: Act.NOTIFY, value: 'nobody' }])).toThrow(DomainValidationError);
-    expect(parseNotifyTargets('user:u1, department:d1,user:u1,team:t1')).toEqual({ userIds: ['u1'], departmentIds: ['d1'] });
+    expect(parseNotifyTargets('user:u1, department:d1,user:u1,team:l1,group:x')).toEqual({ userIds: ['u1'], teamIds: ['l1'], departmentIds: ['d1'] });
   });
 
   it('reads a custom field value as the field wants it', () => {
@@ -171,7 +177,7 @@ describe('New email rule actions: running every matching rule', () => {
     expect(result.projectId).toBe('p1');
     expect(result.customFields).toEqual({ origin: 'Mail', level: '2' });
     expect(result.participantIds).toEqual(['a', 'b', 'c']);
-    expect(result.notify).toEqual({ userIds: ['u1', 'u2'], departmentIds: ['d1'], rules: [{ id: 'First', name: 'First' }, { id: 'Second', name: 'Second' }] });
+    expect(result.notify).toEqual({ userIds: ['u1', 'u2'], teamIds: [], departmentIds: ['d1'], rules: [{ id: 'First', name: 'First' }, { id: 'Second', name: 'Second' }] });
   });
 
   it('says whether a ticket it resolves still counts in the reports', async () => {
@@ -258,14 +264,14 @@ describe('A ticket born from rules: status and assignee fit like an assignment',
   });
 
   it('becomes Pending when assigned with no status asked, as a manual assignment does', async () => {
-    const { ticket, unassignedWork } = await create({ assigneeId: 'agent-a' });
+    const { ticket, unassignedWork } = await create({ assignees: agentAssignees('agent-a') });
     expect(ticket.status).toBe(TicketStatus.PENDING);
-    expect(ticket.assigneeId).toBe('agent-a');
+    expect(directAgentIds(ticket)[0] ?? null).toBe('agent-a');
     expect(unassignedWork).toBeUndefined();
   });
 
   it('takes a work status with its assignee, and a waiting one stops the SLA clock', async () => {
-    const { ticket } = await create({ assigneeId: 'agent-a', statusId: await statusId(TicketStatus.WAITING) });
+    const { ticket } = await create({ assignees: agentAssignees('agent-a'), statusId: await statusId(TicketStatus.WAITING) });
     expect(ticket.status).toBe(TicketStatus.WAITING);
     expect(ticket.slaPausedAt).toBeInstanceOf(Date);
   });
@@ -341,14 +347,14 @@ describe('What rules do around the ticket', () => {
     await projects.create(new Project({ id: 'p1', name: 'P', description: null, workspaceId: 'ws' }));
     await projects.create(new Project({ id: 'p-other', name: 'P', description: null, workspaceId: 'elsewhere' }));
     participants = new MockTicketParticipantRepository();
-    effects = new ApplyEmailRuleEffects(new FakeIdGenerator(), members, departments, fields as any, projects, participants, { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } });
+    effects = new ApplyEmailRuleEffects(new FakeIdGenerator(), members, departmentAgentsOf(departments), fields as any, projects, participants, { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } });
   });
 
   it('keeps only what belongs to the workspace: the team as assignee, its own projects, valid field values', async () => {
-    const { ticket } = await effects.before(result({ assigneeId: 'customer', projectId: 'p-other', customFields: { level: 'high', gone: 'x' } }), 'ws', user('sender'));
-    expect(ticket).toEqual({ assigneeId: null, projectId: null, customFields: {}, doNotEmail: null, customerMuted: null });
-    const ok = await effects.before(result({ assigneeId: 'agent-a', projectId: 'p1', customFields: { level: '3' } }), 'ws', user('sender'));
-    expect(ok.ticket).toEqual({ assigneeId: 'agent-a', projectId: 'p1', customFields: { level: 3 }, doNotEmail: null, customerMuted: null });
+    const { ticket } = await effects.before(result({ assignees: agentAssignees('customer'), projectId: 'p-other', customFields: { level: 'high', gone: 'x' } }), 'ws', user('sender'));
+    expect(ticket).toEqual({ assignees: [], projectId: null, customFields: {}, doNotEmail: null, customerMuted: null });
+    const ok = await effects.before(result({ assignees: agentAssignees('agent-a'), projectId: 'p1', customFields: { level: '3' } }), 'ws', user('sender'));
+    expect(ok.ticket).toEqual({ assignees: agentAssignees('agent-a'), projectId: 'p1', customFields: { level: 3 }, doNotEmail: null, customerMuted: null });
   });
 
   it('flags the sender only with the "sender" scope, and only a contact', async () => {
@@ -369,7 +375,7 @@ describe('What rules do around the ticket', () => {
     const ticket = makeTicket({ id: 't1', workspaceId: 'ws', reporterId: 'sender', assigneeId: null });
     const status = (await new TicketWorld().statuses().defaultFor(WS_A, TicketStatus.IN_PROGRESS));
     const done = await effects.after(
-      result({ participantIds: ['agent-a', 'stranger'], notify: { userIds: ['agent-a', 'admin', 'sender'], departmentIds: ['d1'], rules: [{ id: 'r', name: 'Alerts' }] }, statusRule: { id: 'r', name: 'Alerts' } }),
+      result({ participantIds: ['agent-a', 'stranger'], notify: { userIds: ['agent-a', 'admin', 'sender'], teamIds: [], departmentIds: ['d1'], rules: [{ id: 'r', name: 'Alerts' }] }, statusRule: { id: 'r', name: 'Alerts' } }),
       ticket, { id: 'ws', slug: 'acme' }, {}, status,
     );
     expect((await participants.findByTicketId('t1')).map((p) => p.userId)).toEqual(['agent-a']);
@@ -381,10 +387,38 @@ describe('What rules do around the ticket', () => {
 
   it('tells the assignee and followers it names when the ticket was born with the team silenced, never the sender', async () => {
     const ticket = makeTicket({ id: 't2', workspaceId: 'ws', reporterId: 'sender', assigneeId: 'admin' });
-    const rule = result({ participantIds: ['agent-a'], notify: { userIds: ['agent-a', 'admin', 'sender'], departmentIds: [], rules: [{ id: 'r', name: '3CX' }] } });
+    const rule = result({ participantIds: ['agent-a'], notify: { userIds: ['agent-a', 'admin', 'sender'], teamIds: [], departmentIds: [], rules: [{ id: 'r', name: '3CX' }] } });
     const normal = await effects.after(rule, ticket, { id: 'ws', slug: 'acme' }, {});
     expect(normal.notified).toBeUndefined();
     const silenced = await effects.after(rule, ticket, { id: 'ws', slug: 'acme' }, {}, undefined, true);
     expect(silenced.notified?.sort()).toEqual(['admin', 'agent-a']);
+  });
+
+  it('assigns and tells teams: only the workspace\'s, not deleted and with agents in them, each person once', async () => {
+    const teams = new MockTeamRepository();
+    const teamMembers = new MockTeamMemberRepository();
+    for (const [id, workspaceId] of [['l1', 'ws'], ['empty', 'ws'], ['far', 'elsewhere']]) teams.teams.push(new Team({ id, name: id, description: null, workspaceId }));
+    for (const [teamId, userId] of [['l1', 'agent-a'], ['l1', 'agent-b'], ['empty', 'customer'], ['far', 'agent-a']]) await teamMembers.create(new TeamMember({ id: `${teamId}-${userId}`, teamId, userId }));
+    const withTeams = new ApplyEmailRuleEffects(new FakeIdGenerator(), members, departmentAgentsOf(new MockDepartmentMemberRepository()), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), participants,
+      { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } }, new ResolveAssigneePeople(teamMembers, members), teams);
+
+    const { ticket: born } = await withTeams.before(result({ assignees: parseAssignTargets('team:far,team:empty,team:gone,team:l1,agent-a') }), 'ws', user('sender'));
+    expect(born.assignees).toEqual([{ type: 'team', id: 'l1' }, { type: 'agent', id: 'agent-a' }]);
+
+    const told = await withTeams.after(result({ notify: { userIds: ['agent-a'], teamIds: ['l1', 'far'], departmentIds: [], rules: [{ id: 'r', name: 'Alerts' }] } }),
+      makeTicket({ id: 't3', workspaceId: 'ws', reporterId: 'sender', assigneeId: null }), { id: 'ws', slug: 'acme' }, {});
+    expect(told.notified?.sort()).toEqual(['agent-a', 'agent-b']);
+
+    // Who already hears of it because their team has it is not told twice
+    const has = makeTicket({ id: 't4', workspaceId: 'ws', reporterId: 'sender', assigneeId: null });
+    has.assignees = [{ type: 'team', id: 'l1' }];
+    expect((await withTeams.after(result({ notify: { userIds: ['agent-a', 'admin'], teamIds: [], departmentIds: [], rules: [{ id: 'r', name: 'Alerts' }] } }), has, { id: 'ws', slug: 'acme' }, {})).notified).toEqual(['admin']);
+  });
+
+  it('reads the assignees as rules saved them before teams, and writes them back the same', () => {
+    expect(parseAssignTargets('ana')).toEqual([{ type: 'agent', id: 'ana' }]);
+    expect(parseAssignTargets(' ana, team:l1 ,ana,team:')).toEqual([{ type: 'agent', id: 'ana' }, { type: 'team', id: 'l1' }]);
+    expect(assignValue(parseAssignTargets('ana,team:l1'))).toBe('ana,team:l1');
+    expect(actionPeople([{ type: Act.ASSIGN_TO, value: 'ana,team:l1' }])).toEqual(['ana']);
   });
 });

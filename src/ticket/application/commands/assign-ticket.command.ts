@@ -3,7 +3,8 @@ import { Command } from '../../../shared/domain/command';
 import { EntityNotFoundError } from '../../../shared/domain/errors';
 import { TicketRepository } from '../../domain/repositories/ticket.repository';
 import { AssignTicket } from '../../domain/services/ticket-assign';
-import { EnsureTicketAssignee } from '../../domain/services/ticket-ensure-assignee';
+import { EnsureTicketAssignees } from '../../domain/services/ticket-ensure-assignees';
+import { TicketAssignee, assigneeChanges, isDirectAssignee } from '../../domain/ticket-assignees';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
 import { PERMISSIONS } from '../../../workspace/domain/permissions';
 import { StatusChangedEvent, TicketAssignedEvent } from '../../../email/domain/events';
@@ -14,9 +15,10 @@ import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 
 interface Props {
   ticketId: string;
-  assigneeId: string | null;
-  assigneeLabel: string | null;
-  previousAssigneeLabel: string | null;
+  /** The whole list it ends up with: agents and teams. */
+  assignees: TicketAssignee[];
+  /** Names for the audit log: a ticket's assignees as people read them. */
+  labelOf: (assignees: TicketAssignee[]) => Promise<string | null>;
   workspaceId: string;
   workspaceName: string;
   workspaceSlug: string;
@@ -28,7 +30,7 @@ interface Props {
 
 export interface AssignTicketResponse {
   id: string;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
 }
 
 export class AssignTicketCommand implements Command<Props, AssignTicketResponse> {
@@ -38,14 +40,16 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
     private readonly ensurePermission: EnsureWorkspacePermission,
     private readonly eventPublisher: EventPublisher,
     private readonly createAuditLog: CreateAuditLogEntry,
-    private readonly ensureAssignee?: EnsureTicketAssignee,
+    private readonly ensureAssignees?: EnsureTicketAssignees,
   ) {}
 
   async execute(props: Props): Promise<AssignTicketResponse> {
     const ticket = await this.ticketRepository.findById(props.ticketId);
 
-    // The assignee may let go of their own ticket; anything else needs ticket.assign
-    const releasingOwn = props.assigneeId === null && !!ticket && ticket.assigneeId === props.userId;
+    // An agent may let go of their own ticket (only themselves taken out); anything else needs ticket.assign
+    const change = ticket ? assigneeChanges(ticket.assignees, props.assignees) : null;
+    const releasingOwn = !!ticket && !!change && change.added.length === 0 && change.removed.length === 1
+      && change.removed[0].type === 'agent' && change.removed[0].id === props.userId && isDirectAssignee(ticket, props.userId);
     if (!releasingOwn) {
       await this.ensurePermission.execute({
         workspaceId: props.workspaceId,
@@ -57,24 +61,23 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
 
     if (!ticket || ticket.workspaceId !== props.workspaceId) throw new EntityNotFoundError('Ticket not found');
 
-    if (props.assigneeId && this.ensureAssignee) {
-      await this.ensureAssignee.execute({ workspaceId: props.workspaceId, userId: props.assigneeId });
-    }
+    // Only who is added is checked: someone already on it whose role changed since can stay until taken out
+    if (this.ensureAssignees && change) await this.ensureAssignees.execute(props.workspaceId, change.added);
 
-    const previousAssigneeId = ticket.assigneeId;
+    const previousAssignees = ticket.assignees;
     const previousStatus = ticket.status;
     const previousStatusId = ticket.statusId;
 
     const updated = await this.assignTicket.execute({
       ticketId: props.ticketId,
-      assigneeId: props.assigneeId,
+      assignees: props.assignees,
     });
 
     const event: TicketAssignedEvent = {
       ticketId: props.ticketId,
       ticketName: ticket.name,
-      newAssigneeId: props.assigneeId,
-      previousAssigneeId,
+      assignees: updated.assignees,
+      previousAssignees,
       assignedById: props.userId,
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName,
@@ -92,7 +95,15 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
       entityId: props.ticketId,
       userId: props.userId,
       workspaceId: props.workspaceId,
-      metadata: { ...(props.apiKeyId ? { apiKeyId: props.apiKeyId } : {}), ticketName: ticket.name, before: { assignee: props.previousAssigneeLabel }, after: { assignee: props.assigneeLabel } },
+      metadata: {
+        ...(props.apiKeyId ? { apiKeyId: props.apiKeyId } : {}),
+        ticketName: ticket.name,
+        before: { assignee: await props.labelOf(previousAssignees) },
+        after: { assignee: await props.labelOf(updated.assignees) },
+        // Who came on and who went off, as the activity tells it
+        added: await props.labelOf(assigneeChanges(previousAssignees, updated.assignees).added),
+        removed: await props.labelOf(assigneeChanges(previousAssignees, updated.assignees).removed),
+      },
     });
 
     // Assigning an open ticket makes it pending, and leaving one unassigned opens it again
@@ -129,14 +140,14 @@ export class AssignTicketCommand implements Command<Props, AssignTicketResponse>
           after: { status: updated.status },
           beforeStatusId: previousStatusId,
           afterStatusId: updated.statusId,
-          reason: props.assigneeId ? 'assigned' : 'unassigned',
+          reason: updated.assignees.length ? 'assigned' : 'unassigned',
         },
       });
     }
 
     return {
       id: updated.getId(),
-      assigneeId: updated.assigneeId,
+      assignees: updated.assignees,
     };
   }
 }

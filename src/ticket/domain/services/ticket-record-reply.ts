@@ -1,3 +1,4 @@
+import { hasAssignees, isDirectAssignee } from '../ticket-assignees';
 import { Ticket } from '../entities/ticket';
 import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketRepository } from '../repositories/ticket.repository';
@@ -5,6 +6,7 @@ import { applyStatus } from '../ticket-status-apply';
 import { pausesSla } from '../ticket-status-behaviour';
 import { TicketStatusCatalog } from '../../../ticket-status/domain/ticket-status-catalog';
 import { IsWorkspaceTeamMember } from '../../../workspace/domain/services/workspace-is-team-member';
+import { isRequesterOnly } from '../ticket-requester-side';
 
 export interface RecordTicketReplyProps {
   ticketId: string;
@@ -26,7 +28,8 @@ export interface RecordTicketReplyResult {
 
 /**
  * What a reply to a ticket does, wherever it was written. The team's first one is the first
- * response the SLA measures (a customer's never is). A customer's answer to a ticket waiting on
+ * response the SLA measures: its assignee's once it has one, anyone's of the team while it has none
+ * (a customer's never is, nor its requester's, also when on the team). A customer's answer to a ticket waiting on
  * them takes it back to the workspace's default in-progress status, with the same assignee, and
  * the SLA clock runs again.
  */
@@ -42,8 +45,15 @@ export class RecordTicketReply {
     if (!ticket) return null;
     const at = props.at ?? new Date();
 
-    if (await this.isTeamMember.execute({ workspaceId: ticket.workspaceId, userId: props.authorId })) {
+    // Its requester answers as anyone who asks, also when on the team
+    const fromTeam = !isRequesterOnly(ticket, props.authorId)
+      && (await this.isTeamMember.execute({ workspaceId: ticket.workspaceId, userId: props.authorId }));
+    if (fromTeam) {
       if (ticket.firstResponseAt !== null) return { ticket, resumedFrom: null };
+      // Owned, only who has it answers it (assigned directly or through a team); with nobody yet, anyone of the team who answers does
+      if (hasAssignees(ticket) && !isDirectAssignee(ticket, props.authorId) && !(await this.repository.isAssignedTo(ticket.getId(), props.authorId))) {
+        return { ticket, resumedFrom: null };
+      }
       ticket.firstResponseAt = at;
       await this.repository.update(ticket);
       return { ticket, resumedFrom: null };

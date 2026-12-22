@@ -7,5 +7,7 @@ export interface TicketParticipantRepository {
   findByTicketId(ticketId: string): Promise<TicketParticipant[]>;
   findByUserId(userId: string, role?: ParticipantRole): Promise<TicketParticipant[]>;
   exists(ticketId: string, userId: string): Promise<boolean>;
+  /** Changes the part someone already on the ticket has. */
+  setRole(ticketId: string, userId: string, role: ParticipantRole): Promise<void>;
   findTicketIdsByUserId(userId: string): Promise<string[]>;
 }

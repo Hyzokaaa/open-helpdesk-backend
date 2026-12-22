@@ -1,5 +1,6 @@
 import { SelectQueryBuilder } from 'typeorm';
 import { containsPattern, LIKE_ESCAPE } from '../../../../shared/infrastructure/typeorm/like-pattern';
+import { searchText } from '../../../../shared/domain/search-text';
 import { UserDirectoryFilter, UserDirectorySortField, UserDirectoryStatus } from '../../../domain/user-directory';
 
 /** The full name as searched and sorted. */
@@ -11,8 +12,13 @@ export const userFullName = (alias: string) => `LOWER(CONCAT_WS(' ', "${alias}".
  */
 export function applyUserDirectoryFilter<T extends object>(qb: SelectQueryBuilder<T>, alias: string, filter: Pick<UserDirectoryFilter, 'search' | 'status'>): SelectQueryBuilder<T> {
   if (filter.search) {
-    qb.andWhere(`(${userFullName(alias)} ILIKE :dirSearch ${LIKE_ESCAPE} OR "${alias}"."email" ILIKE :dirSearch ${LIKE_ESCAPE})`, {
+    // As typed, and with look-alike letters folded (VINTED finds VlNTED); the folded term can be
+    // empty (only accents), and then only the first half applies
+    const folded = searchText(filter.search);
+    qb.andWhere(`(${userFullName(alias)} ILIKE :dirSearch ${LIKE_ESCAPE} OR "${alias}"."email" ILIKE :dirSearch ${LIKE_ESCAPE}
+      ${folded ? `OR "${alias}"."searchText" LIKE :dirFolded ${LIKE_ESCAPE}` : ''})`, {
       dirSearch: containsPattern(filter.search.toLowerCase()),
+      dirFolded: containsPattern(folded),
     });
   }
   if (filter.status === UserDirectoryStatus.ACTIVE) qb.andWhere(`"${alias}"."isActive" = true`);

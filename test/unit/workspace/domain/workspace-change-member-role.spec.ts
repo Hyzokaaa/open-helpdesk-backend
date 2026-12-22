@@ -25,7 +25,7 @@ describe('ChangeWorkspaceMemberRole', () => {
       isSystemAdmin: false,
     });
 
-    expect(result.role).toBe(WorkspaceRole.USER);
+    expect(result.member.role).toBe(WorkspaceRole.USER);
   });
 
   it('should allow system admin to change any role including admin', async () => {
@@ -40,7 +40,7 @@ describe('ChangeWorkspaceMemberRole', () => {
       isSystemAdmin: true,
     });
 
-    expect(result.role).toBe(WorkspaceRole.AGENT);
+    expect(result.member.role).toBe(WorkspaceRole.AGENT);
   });
 
   it('should throw AccessDeniedError when workspace admin tries to change another admin role', async () => {
@@ -99,7 +99,7 @@ describe('ChangeWorkspaceMemberRole', () => {
       isSystemAdmin: true,
     });
 
-    expect(result.role).toBe(WorkspaceRole.ADMIN);
+    expect(result.member.role).toBe(WorkspaceRole.ADMIN);
   });
 
   it('should throw DomainValidationError when demoting the last admin', async () => {
@@ -128,7 +128,7 @@ describe('ChangeWorkspaceMemberRole', () => {
       isSystemAdmin: true,
     });
 
-    expect(result.role).toBe(WorkspaceRole.AGENT);
+    expect(result.member.role).toBe(WorkspaceRole.AGENT);
   });
 
   it('should throw EntityNotFoundError when target member does not exist', async () => {

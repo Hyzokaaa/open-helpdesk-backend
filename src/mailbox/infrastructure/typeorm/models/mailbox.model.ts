@@ -108,6 +108,10 @@ export class MailboxModel {
   @Column({ type: 'varchar', nullable: true })
   fromName!: string | null;
 
+  /** The address it sends as when not its own; null: its own address. */
+  @Column({ type: 'varchar', nullable: true })
+  fromAddress!: string | null;
+
   @Column({ type: 'text', nullable: true })
   lastSendError!: string | null;
 

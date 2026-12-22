@@ -13,6 +13,7 @@ import { WorkspaceSlugAliasModel } from '../models/workspace-slug-alias.model';
 import { isUniqueViolation } from '../../../../shared/infrastructure/typeorm/unique-violation';
 import { DomainValidationError } from '../../../../shared/domain/errors';
 import { CustomDomainHolder } from '../../../domain/services/workspace-custom-domain-trust';
+import { searchText } from '../../../../shared/domain/search-text';
 @Injectable()
 export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
   constructor(
@@ -139,10 +140,14 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
       .leftJoin('users', 'owner', '"owner"."id" = "account"."ownerId"');
 
     if (filter.search) {
+      // As typed, and with look-alike letters folded (VINTED finds VlNTED); the folded term can be
+      // empty (only accents), and then only the first half applies
+      const folded = searchText(filter.search);
       qb.andWhere(
         `("workspace"."name" ILIKE :dirSearch ${LIKE_ESCAPE} OR "workspace"."slug" ILIKE :dirSearch ${LIKE_ESCAPE}
-          OR "workspace"."customDomain" ILIKE :dirSearch ${LIKE_ESCAPE} OR ${owner} ILIKE :dirSearch ${LIKE_ESCAPE})`,
-        { dirSearch: containsPattern(filter.search) },
+          OR "workspace"."customDomain" ILIKE :dirSearch ${LIKE_ESCAPE} OR ${owner} ILIKE :dirSearch ${LIKE_ESCAPE}
+          ${folded ? `OR "workspace"."nameSearch" LIKE :dirFolded ${LIKE_ESCAPE} OR "workspace"."slugSearch" LIKE :dirFolded ${LIKE_ESCAPE}` : ''})`,
+        { dirSearch: containsPattern(filter.search), dirFolded: containsPattern(folded) },
       );
     }
     if (filter.excludeIds?.length) qb.andWhere('"workspace"."id" NOT IN (:...dirExclude)', { dirExclude: filter.excludeIds });
@@ -186,6 +191,7 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     // The slug changes only through changeSlug: saving a workspace read before a rename (a slow
     // domain recheck, a settings form) must not take the old one back
     delete (model as Partial<WorkspaceModel>).slug;
+    delete (model as Partial<WorkspaceModel>).slugSearch;
     try {
       await this.repository.save(model);
     } catch (error) {
@@ -230,7 +236,7 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
       await this.repository.manager.transaction(async (manager) => {
         await manager.delete(WorkspaceSlugAliasModel, { slug: to, workspaceId });
         await manager.insert(WorkspaceSlugAliasModel, { slug: from, workspaceId });
-        await manager.update(WorkspaceModel, { id: workspaceId }, { slug: to });
+        await manager.update(WorkspaceModel, { id: workspaceId }, { slug: to, slugSearch: searchText(to) });
       });
     } catch (error) {
       // Taken in the meantime (another workspace, or this rename sent twice): nothing changed
@@ -356,6 +362,8 @@ export class TypeOrmWorkspaceRepository implements WorkspaceRepository {
     model.id = workspace.getId();
     model.name = workspace.name;
     model.slug = workspace.slug;
+    model.nameSearch = searchText(workspace.name);
+    model.slugSearch = searchText(workspace.slug);
     model.description = workspace.description;
     model.accountId = workspace.accountId;
     model.metadata = { palette: workspace.palette, defaultLanguage: workspace.defaultLanguage };

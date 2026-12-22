@@ -8,11 +8,14 @@ import {
   EntityNotFoundError,
   InvalidCredentialsError,
 } from '../../domain/errors';
+import { WorkspaceWriteRefusedError } from '../../../workspace/domain/workspace-write-gate';
 
 const STATUS_MAP: Record<string, number> = {
   EntityNotFoundError: HttpStatus.NOT_FOUND,
   PortalClosedError: HttpStatus.NOT_FOUND,
   AccessDeniedError: HttpStatus.FORBIDDEN,
+  // An installation's write gate stopped a change (e.g. a read-only workspace): its code says why
+  WorkspaceWriteRefusedError: HttpStatus.FORBIDDEN,
   ConflictError: HttpStatus.CONFLICT,
   DomainValidationError: HttpStatus.BAD_REQUEST,
   InvalidCredentialsError: HttpStatus.UNAUTHORIZED,
@@ -39,6 +42,12 @@ export class DomainExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof AccessDeniedError && this.accessDeniedRecorder) {
       this.accessDeniedRecorder.record(exception, ctx.getRequest<Request>()).catch(() => undefined);
+    }
+
+    // Same body as the guards that refuse writes on the workspace routes: the reason in errorCode
+    if (exception instanceof WorkspaceWriteRefusedError) {
+      response.status(status).json({ statusCode: status, message: exception.message, errorCode: exception.code });
+      return;
     }
 
     response.status(status).json({

@@ -11,6 +11,7 @@ export const IMPORT_LINK_TYPES = {
   commentEdit: 'comment-edit',
   organization: 'organization',
   department: 'department',
+  team: 'team',
   project: 'project',
   category: 'ticket-category',
   tag: 'tag',

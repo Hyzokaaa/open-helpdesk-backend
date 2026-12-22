@@ -86,6 +86,28 @@ describe('Commenting on a ticket follows it', () => {
     ]);
   });
 
+  it('nobody follows a ticket by mentioning themselves', async () => {
+    members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-1', userId: 'sara', role: WorkspaceRole.AGENT }));
+    await tickets.create(makeTicket({ id: 'T2', workspaceId: 'ws-1', reporterId: 'sara', assigneeId: 'admin' }));
+    const auditLog = new CreateAuditLogEntry(new FakeIdGenerator(), audit);
+    await new CreateCommentCommand(
+      new CreateComment(new FakeIdGenerator(), new MockCommentRepository()),
+      new EnsureTicketAccess(tickets, new EnsureWorkspacePermission(members), participants),
+      tickets, workspaces, users, { emit: jest.fn() }, auditLog,
+      new FollowTicket(new AddTicketParticipant(new FakeIdGenerator(), participants), auditLog, users),
+    ).execute({ content: 'Me again @[Sara Test](sara)', ticketId: 'T2', authorId: 'sara', workspaceSlug: 'acme', isSystemAdmin: false });
+    expect(await participants.findByTicketId('T2')).toEqual([]);
+  });
+
+  it('a reply mentioning the one who asked for it or who has it does not make them follow it: they hear of it already', async () => {
+    members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-1', userId: 'sara', role: WorkspaceRole.AGENT }));
+    const ticket = (await tickets.findById('T1'))!;
+    ticket.assignees = [{ type: 'agent', id: 'sara' }];
+    await tickets.update(ticket);
+    await comment('admin', 'See @[Carla Test](carla) and @[Sara Test](sara)');
+    expect((await participants.findByTicketId('T1')).map((p) => p.userId)).toEqual(['admin']);
+  });
+
   it('records who mentioned whom when a mention makes someone a follower', async () => {
     await comment('carla', 'Can you look? @[Sara Test](sara)');
     expect(follows().map((e) => [e.userId, e.metadata?.participantUserId, e.metadata?.reason])).toEqual([['carla', 'sara', 'mention']]);

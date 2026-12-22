@@ -108,6 +108,7 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
       smtpPassUnreadable: smtpPass.unreadable,
       smtpEncryption: model.smtpEncryption,
       fromName: model.fromName,
+      fromAddress: model.fromAddress ?? null,
       lastSendError: model.lastSendError,
       lastSendErrorAt: model.lastSendErrorAt,
       catchAllRemoved: model.catchAllRemoved ?? false,
@@ -152,6 +153,7 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
     if (!(mailbox.smtpPassUnreadable && !mailbox.smtpPass)) model.smtpPass = writeStoredSecret(this.cipher, mailbox.smtpPass);
     model.smtpEncryption = mailbox.smtpEncryption;
     model.fromName = mailbox.fromName;
+    model.fromAddress = mailbox.fromAddress;
     model.lastSendError = mailbox.lastSendError;
     model.lastSendErrorAt = mailbox.lastSendErrorAt;
     model.catchAllRemoved = mailbox.catchAllRemoved;

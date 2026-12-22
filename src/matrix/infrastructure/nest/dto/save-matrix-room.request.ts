@@ -37,7 +37,7 @@ export class SaveMatrixRoomRequest {
   @IsEnum(MatrixRoomScope)
   scope: MatrixRoomScope = MatrixRoomScope.WORKSPACE;
 
-  /** The department, project or organization, for those scopes. */
+  /** The department, team, project or organization, for those scopes. */
   @ValidateIf((r: SaveMatrixRoomRequest) => r.scope !== MatrixRoomScope.WORKSPACE)
   @IsString()
   @IsNotEmpty()

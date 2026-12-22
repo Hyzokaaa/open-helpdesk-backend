@@ -1,4 +1,6 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
+import { TicketSource } from '../../../../src/ticket/domain/enums/ticket-source.enum';
 import { WorkspaceTicketStatus } from '../../../../src/ticket-status/domain/entities/workspace-ticket-status';
 import { applyStatus } from '../../../../src/ticket/domain/ticket-status-apply';
 import { RecordTicketReply } from '../../../../src/ticket/domain/services/ticket-record-reply';
@@ -101,7 +103,7 @@ describe('The SLA clock while a ticket waits', () => {
       await reply('client', events);
 
       const after = await stored();
-      expect(after).toMatchObject({ status: TicketStatus.IN_PROGRESS, statusId: (await status(TicketStatus.IN_PROGRESS)).getId(), assigneeId: 'agent-a', slaPausedAt: null });
+      expect(after).toMatchObject({ status: TicketStatus.IN_PROGRESS, statusId: (await status(TicketStatus.IN_PROGRESS)).getId(), assignees: agentAssignees('agent-a'), slaPausedAt: null });
       expect(after.slaPausedSeconds).toBeGreaterThan(0);
       const event = events.events.find((e) => e.event === 'ticket.statusChanged')!.data as StatusChangedEvent;
       expect(event).toMatchObject({ oldStatus: TicketStatus.WAITING, newStatus: TicketStatus.IN_PROGRESS, changedById: 'client' });
@@ -113,6 +115,59 @@ describe('The SLA clock while a ticket waits', () => {
       applyStatus(ticket, await status(TicketStatus.WAITING), at(0));
       await reply('agent-a');
       expect((await stored()).status).toBe(TicketStatus.WAITING);
+    });
+
+    it('from someone of the team who is not its assignee is not the first response of an owned ticket', async () => {
+      w.member('agent-b', WorkspaceRole.AGENT);
+      await seed(TicketStatus.IN_PROGRESS, 'agent-a');
+      await reply('agent-b');
+      expect((await stored()).firstResponseAt).toBeNull();
+      await reply('agent-a');
+      expect((await stored()).firstResponseAt).toBeInstanceOf(Date);
+    });
+
+    it('from anyone of the team is the first response while the ticket has no assignee', async () => {
+      w.member('agent-b', WorkspaceRole.AGENT);
+      await seed(TicketStatus.PENDING, null);
+      await reply('agent-b');
+      expect((await stored()).firstResponseAt).toBeInstanceOf(Date);
+    });
+
+    describe('from its requester who is on the team', () => {
+      const seedAskedBy = async (requester: string, assigneeId: string | null) => {
+        await w.tickets.create(makeTicket({ id: 'ticket-a', status: TicketStatus.IN_PROGRESS, assigneeId, reporterId: requester }));
+        const ticket = await stored();
+        ticket.statusId = (await status(TicketStatus.IN_PROGRESS)).getId();
+        return ticket;
+      };
+
+      it('is never the first response: they answer as anyone who asks', async () => {
+        w.member('agent-b', WorkspaceRole.AGENT);
+        await seedAskedBy('agent-b', null);
+        await reply('agent-b');
+        expect((await stored()).firstResponseAt).toBeNull();
+      });
+
+      it('takes the ticket waiting on them back to work, as a customer\'s answer does', async () => {
+        w.member('agent-b', WorkspaceRole.AGENT);
+        const ticket = await seedAskedBy('agent-b', 'agent-a');
+        applyStatus(ticket, await status(TicketStatus.WAITING), at(0));
+        await reply('agent-b');
+        expect((await stored()).status).toBe(TicketStatus.IN_PROGRESS);
+      });
+
+      it('is the team\'s once the ticket is assigned to them: it is their work', async () => {
+        await seedAskedBy('agent-a', 'agent-a');
+        await reply('agent-a');
+        expect((await stored()).firstResponseAt).toBeInstanceOf(Date);
+      });
+
+      it('is the team\'s when they opened it through the API without naming a customer', async () => {
+        const ticket = await seedAskedBy('agent-a', null);
+        ticket.source = TicketSource.API;
+        await reply('agent-a');
+        expect((await stored()).firstResponseAt).toBeInstanceOf(Date);
+      });
     });
 
     it('from a customer changes nothing on a ticket that is not waiting', async () => {

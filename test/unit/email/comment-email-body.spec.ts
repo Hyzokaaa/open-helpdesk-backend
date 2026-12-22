@@ -22,4 +22,13 @@ describe('commentEmailBody', () => {
   it('escapes plain text and keeps its line breaks', () => {
     expect(commentEmailBody('Hola\n\n<juan@x.com> & co')).toBe('Hola<br><br>&lt;juan@x.com&gt; &amp; co');
   });
+
+  it('escapes a mentioned name once: in the stored HTML it already is', () => {
+    const html = commentEmailBody("<p>ping @[Adm O'Brien &amp; Co](u1) and @[Night &lt;b&gt;x&lt;/b&gt;](team:t1)</p>");
+    expect(html).toContain('@Adm O&#x27;Brien &amp; Co');
+    expect(html).toContain('@Night &lt;b&gt;x&lt;/b&gt;');
+    expect(html).not.toContain('&amp;amp;');
+    expect(html).not.toContain('<b>');
+  });
 });
+

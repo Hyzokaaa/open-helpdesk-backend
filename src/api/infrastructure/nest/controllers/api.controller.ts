@@ -1,3 +1,9 @@
+import { departmentNewTicketAssignees } from '../../../../department/domain/services/department-new-ticket-assignees-resolver';
+import { TypeOrmDepartmentRepository } from '../../../../department/infrastructure/typeorm/repositories/typeorm-department.repository';
+import { TicketTeamParticipate } from '../../../../ticket/domain/services/ticket-team-participate';
+import { TypeOrmTicketTeamParticipantRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
+import { ResolveAssigneePeople } from '../../../../ticket/domain/services/ticket-assignee-people-resolve';
+import { TypeOrmTeamMemberRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
 import { stopsEveryEmail } from '../../../../ticket/domain/customer-notices';
 import { publicStatusName } from '../../../../ticket-status/domain/ticket-status-public-name';
 import { RecordTicketReplyCommand } from '../../../../ticket/application/commands/record-ticket-reply.command';
@@ -115,6 +121,10 @@ import { BcryptPasswordHasher } from '../../../../shared/infrastructure/bcrypt-p
 import { EnsureTicketReferences } from '../../../../ticket/domain/services/ticket-ensure-references';
 import { ResolveTicketReferenceLabels } from '../../../../ticket/domain/services/ticket-resolve-reference-labels';
 import { EnsureTicketAssignee } from '../../../../ticket/domain/services/ticket-ensure-assignee';
+import { EnsureTicketAssignees } from '../../../../ticket/domain/services/ticket-ensure-assignees';
+import { DescribeTicketAssignees } from '../../../../ticket/domain/services/ticket-assignees-describe';
+import { TicketAssignee } from '../../../../ticket/domain/ticket-assignees';
+import { TypeOrmTeamRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team.repository';
 import { TypeOrmTicketCategoryRepository } from '../../../../project/infrastructure/typeorm/repositories/typeorm-ticket-category.repository';
 import { TypeOrmTagRepository } from '../../../../tag/infrastructure/typeorm/repositories/typeorm-tag.repository';
 import { TicketReferenceFormats } from '../../../../ticket/domain/services/ticket-reference-formats';
@@ -168,6 +178,10 @@ export class ApiController {
     @Inject() private readonly organizationRepository: TypeOrmOrganizationRepository,
     config: ConfigService,
     @Inject() private readonly ticketAiResultRepository: TypeOrmTicketAiResultRepository,
+    @Inject() private readonly teamRepository: TypeOrmTeamRepository,
+    @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
+    @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
+    @Inject() private readonly departmentRepository: TypeOrmDepartmentRepository,
   ) {
     this.tokenExchangeTtl = tokenExchangeTtlFromConfig(config);
   }
@@ -191,7 +205,7 @@ export class ApiController {
   @ApiQuery({ name: 'excludeStatus', required: false, description: 'Comma-separated statuses to leave out.', example: 'resolved,discarded' })
   @ApiQuery({ name: 'priority', required: false, enum: TicketPriority, enumName: 'TicketPriority', isArray: true, style: 'form', explode: false, description: 'One priority or several, comma-separated.', example: 'high,critical' })
   @ApiQuery({ name: 'tagIds', required: false, description: 'Comma-separated tag ids; tickets with any of them match.' })
-  @ApiQuery({ name: 'assigneeId', required: false, description: 'User id of the assignee.' })
+  @ApiQuery({ name: 'assigneeId', required: false, description: 'User id of an agent: the tickets they have, assigned to them directly or to a team of theirs.' })
   @ApiQuery({ name: 'reporterId', required: false, description: 'User id of who opened the ticket.' })
   @ApiQuery({ name: 'organizationId', required: false, description: 'One organization id or several, comma-separated; `none` matches the tickets without an organization.', example: '01JABCDEF0123456789ABCDEFG' })
   @ApiQuery({ name: 'organizationReference', required: false, description: 'The reference of an organization of the workspace (see `GET /organizations`), in any case: only its tickets. A reference no organization has matches no ticket. With `organizationId`, both must agree.', example: 'AVM' })
@@ -252,7 +266,7 @@ export class ApiController {
     this.requireScope(user, ApiKeyScope.TICKETS_READ);
     const workspaceId = this.resolveWorkspaceId(user);
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    const ensureAccess = new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository);
+    const ensureAccess = new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository, this.ticketTeamParticipantRepository);
     const query = new GetTicketQuery(this.ticketRepository, ensureAccess);
     const ticket = await query.execute({
       ticketId: id,
@@ -283,7 +297,7 @@ export class ApiController {
     if (!workspace) throw new EntityNotFoundError('Workspace not found');
 
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    const service = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), this.ticketStatuses());
+    const service = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), this.ticketStatuses(), this.newTicketAssignees());
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
 
     // A ticket opened for a customer is theirs, as in the web app; the key creator registers it
@@ -349,7 +363,7 @@ export class ApiController {
   @ApiScopedOperation({
     scope: ApiKeyScope.TICKETS_WRITE,
     summary: 'Update a ticket',
-    description: 'Send only the fields to change. They are applied in this order, each as its own step: `assigneeId`, then `status`, then the remaining fields. A step that fails stops the request but does not undo the steps before it.\n\nThe status can be sent by what it does (`status`), landing on the workspace\'s default status of it, or as one of the workspace\'s statuses (`statusId`, see `GET /ticket-statuses`).\n\nStatus and assignee follow one rule: `open` is the queue, with nobody assigned, while `pending`, `in-progress` and `waiting` always have somebody. Sent together they must fit, or it is a 400 before any step (`open` with an `assigneeId`, or work with `assigneeId: null`). Sent alone, the other follows: assigning an `open` ticket makes it `pending`, unassigning work makes it `open`, moving to `open` unassigns it, and moving an unassigned ticket to work assigns it to the key\'s creator (400 if they cannot hold tickets). `waiting` stops the SLA clock until the ticket leaves it; a reply from the customer takes it back to `in-progress`.\n\nThe response holds the updated fields when any field other than `status` or `assigneeId` was sent, and only the `id` otherwise.',
+    description: 'Send only the fields to change. They are applied in this order, each as its own step: `assignees`, then `status`, then the remaining fields. A step that fails stops the request but does not undo the steps before it.\n\nThe status can be sent by what it does (`status`), landing on the workspace\'s default status of it, or as one of the workspace\'s statuses (`statusId`, see `GET /ticket-statuses`).\n\nStatus and assignees follow one rule: `open` is the queue, with nobody assigned, while `pending`, `in-progress` and `waiting` always have somebody. Sent together they must fit, or it is a 400 before any step (`open` with somebody in `assignees`, or work with `assignees: []`). Sent alone, the other follows: assigning an `open` ticket makes it `pending`, unassigning work makes it `open`, moving to `open` unassigns it, and moving an unassigned ticket to work assigns it to the key\'s creator (400 if they cannot hold tickets). `waiting` stops the SLA clock until the ticket leaves it; a reply from the customer takes it back to `in-progress`.\n\nThe response holds the updated fields when any field other than `status` or `assignees` was sent, and only the `id` otherwise.',
     validates: true,
     addressesTicket: true,
   })
@@ -374,13 +388,13 @@ export class ApiController {
       : body.status;
 
     // Both at once must fit (the queue takes nobody, work needs somebody), checked before any step
-    const both = wantsStatus && body.assigneeId !== undefined;
-    if (both) ensureAssignmentFits(behaviour!, body.assigneeId ?? null);
+    const both = wantsStatus && body.assignees !== undefined;
+    if (both) ensureAssignmentFits(behaviour!, body.assignees!);
 
     const changeStatus = async () => {
       const statusService = new ChangeTicketStatus(this.ticketRepository, this.ticketStatuses());
       const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-      const statusCommand = new ChangeTicketStatusCommand(statusService, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, new EnsureTicketAssignee(this.memberRepository), userAuditLabel(this.userRepository));
+      const statusCommand = new ChangeTicketStatusCommand(statusService, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, new EnsureTicketAssignee(this.memberRepository), userAuditLabel(this.userRepository), this.describeAssignees());
       await statusCommand.execute({
         ticketId: id,
         status: body.status,
@@ -394,19 +408,15 @@ export class ApiController {
       });
     };
 
-    const changeAssignee = async (assigneeId: string | null) => {
+    const changeAssignees = async (assignees: TicketAssignee[]) => {
       const assignService = new AssignTicket(this.ticketRepository, this.ticketStatuses());
       const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-      const ticket = await this.ticketRepository.findById(id);
-      if (!ticket || ticket.workspaceId !== workspace.getId()) throw new EntityNotFoundError('Ticket not found');
-      const assignee = assigneeId ? await this.userRepository.findById(assigneeId) : null;
-      const prevAssignee = ticket.assigneeId ? await this.userRepository.findById(ticket.assigneeId) : null;
-      const assignCommand = new AssignTicketCommand(assignService, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, new EnsureTicketAssignee(this.memberRepository));
+      const assignCommand = new AssignTicketCommand(assignService, this.ticketRepository, ensurePermission, this.eventPublisher, auditLog, this.ensureAssignees());
+      const describe = new DescribeTicketAssignees(this.userRepository, this.teamRepository);
       await assignCommand.execute({
         ticketId: id,
-        assigneeId,
-        assigneeLabel: assignee ? `${assignee.firstName} ${assignee.lastName} (${assignee.email})` : null,
-        previousAssigneeLabel: prevAssignee ? `${prevAssignee.firstName} ${prevAssignee.lastName} (${prevAssignee.email})` : null,
+        assignees,
+        labelOf: (list) => describe.execute(list),
         workspaceId: workspace.getId(),
         workspaceName: workspace.name,
         workspaceSlug: workspace.slug,
@@ -421,7 +431,7 @@ export class ApiController {
     if (both && behaviour === TicketStatus.OPEN) {
       await changeStatus();
     } else {
-      if (body.assigneeId !== undefined) await changeAssignee(body.assigneeId);
+      if (body.assignees !== undefined) await changeAssignees(body.assignees);
       if (wantsStatus) await changeStatus();
     }
 
@@ -520,7 +530,7 @@ export class ApiController {
   @ApiScopedOperation({
     scope: ApiKeyScope.TICKETS_WRITE,
     summary: 'Reopen a ticket',
-    description: 'Takes a `resolved` or `discarded` ticket back to work, with a reason and a note of at least 20 characters that only the team sees. It goes back to `in-progress` with whoever had it, or to `open` when that person is no longer on the team. Send `status` to choose where it goes (`open`, `pending` or `in-progress`), or `statusId` for one of the workspace\'s statuses of those, and `assigneeId` to choose who takes it; both the queue and choosing someone need the assign permission, and `open` takes nobody. The key creator needs the reopen permission. Sends the `ticket.reopened` webhook, besides `ticket.statusChanged`.',
+    description: 'Takes a `resolved` or `discarded` ticket back to work, with a reason and a note of at least 20 characters that only the team sees. It goes back to `in-progress` with whoever had it, or to `open` when that person is no longer on the team. Send `status` to choose where it goes (`open`, `pending` or `in-progress`), or `statusId` for one of the workspace\'s statuses of those, and `assignees` to choose who takes it (agents and teams); both the queue and choosing someone need the assign permission, and `open` takes nobody. The key creator needs the reopen permission. Sends the `ticket.reopened` webhook, besides `ticket.statusChanged`.',
     validates: true,
     addressesTicket: true,
   })
@@ -539,12 +549,12 @@ export class ApiController {
 
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new ReopenTicketCommand(new ReopenTicket(this.ticketRepository, this.memberRepository, this.ticketStatuses()), ensurePermission, this.eventPublisher, auditLog, userAuditLabel(this.userRepository));
+    const command = new ReopenTicketCommand(new ReopenTicket(this.ticketRepository, this.memberRepository, this.ticketStatuses()), ensurePermission, this.eventPublisher, auditLog, userAuditLabel(this.userRepository), this.ensureAssignees(), this.describeAssignees());
     const result = await command.execute({
       ticketId: id,
       reason: body.reason,
       note: body.note,
-      assigneeId: body.assigneeId,
+      assignees: body.assignees,
       status: body.status,
       statusId: body.statusId,
       workspaceId,
@@ -554,7 +564,7 @@ export class ApiController {
       isSystemAdmin: user.isSystemAdmin,
       apiKeyId: user.apiKeyId,
     });
-    return { id: result.id, status: result.status, statusId: result.statusId, assigneeId: result.assigneeId, reopenCount: result.reopenCount };
+    return { id: result.id, status: result.status, statusId: result.statusId, assignees: result.assignees, reopenCount: result.reopenCount };
   }
 
   @Post('tickets/:id/comments')
@@ -605,6 +615,10 @@ export class ApiController {
         auditLog,
       ),
       new IsWorkspaceTeamMember(this.memberRepository, this.userRepository),
+      {
+        participate: new TicketTeamParticipate(this.idGenerator, this.ticketTeamParticipantRepository, this.teamRepository, auditLog),
+        people: new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository),
+      },
     );
     return command.execute({
       content: body.content,
@@ -776,7 +790,17 @@ export class ApiController {
 
   private createEnsureTicketAccess(): EnsureTicketAccess {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository);
+    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository, this.ticketTeamParticipantRepository);
+  }
+
+  /** Names agents and teams for the audit log. */
+  private describeAssignees(): (list: TicketAssignee[]) => Promise<string | null> {
+    const describe = new DescribeTicketAssignees(this.userRepository, this.teamRepository);
+    return (list) => describe.execute(list);
+  }
+
+  private ensureAssignees(): EnsureTicketAssignees {
+    return new EnsureTicketAssignees(new EnsureTicketAssignee(this.memberRepository), this.teamRepository, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository));
   }
 
   private resolveWorkspaceId(user: AuthUser): string {
@@ -798,5 +822,10 @@ export class ApiController {
     if (!user.apiKeyScopes.includes(scope)) {
       throw new ForbiddenException('Insufficient API key permissions');
     }
+  }
+
+  /** Who a department's new tickets go to. */
+  private newTicketAssignees() {
+    return departmentNewTicketAssignees({ departments: this.departmentRepository, teams: this.teamRepository, teamMembers: this.teamMemberRepository, members: this.memberRepository });
   }
 }

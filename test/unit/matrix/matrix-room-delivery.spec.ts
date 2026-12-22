@@ -1,3 +1,5 @@
+import { MockTeamRepository } from '../../mocks/mock-team.repository';
+import { Team } from '../../../src/team/domain/entities/team';
 import { MatrixBot } from '../../../src/matrix/domain/entities/matrix-bot';
 import { MatrixRoom } from '../../../src/matrix/domain/entities/matrix-room';
 import { MatrixNoticeEvent } from '../../../src/matrix/domain/enums/matrix-notice-event.enum';
@@ -29,6 +31,10 @@ import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
 import { FakeMatrixClient, FakeSecretCipher, MockMatrixBotRepository, MockMatrixRoomCreationRepository, MockMatrixRoomRepository, MockMatrixTicketThreadRepository } from '../../mocks/mock-matrix';
 import { MATRIX_ROOMS_PER_DAY, ReserveMatrixRoomCreation } from '../../../src/matrix/domain/services/matrix-room-creation-reserve';
 
+/** The workspace's teams, for the rooms of one. */
+const teams = new MockTeamRepository();
+teams.teams.push(new Team({ id: 'team-l1', name: 'Level 1', description: null, workspaceId: 'ws-1' }));
+
 const cipher = new FakeSecretCipher();
 const installationBot = () =>
   new MatrixBot({ id: 'bot-1', workspaceId: null, homeserverUrl: 'https://m.example.org', userId: '@helpdesk:example.org', deviceId: 'D', encryptedAccessToken: 'enc:tok' });
@@ -47,7 +53,7 @@ describe('Setting a workspace\'s Matrix room', () => {
   let ids: FakeIdGenerator;
   let creations: MockMatrixRoomCreationRepository;
   let now: Date;
-  const service = () => new SaveMatrixRoom(ids, rooms, bots, client, cipher, new FindMatrixRoomScope(departments, projects, organizations), new ReserveMatrixRoomCreation(ids, creations, () => now));
+  const service = () => new SaveMatrixRoom(ids, rooms, bots, client, cipher, new FindMatrixRoomScope(departments, projects, organizations, teams), new ReserveMatrixRoomCreation(ids, creations, () => now));
   const save = () => ({ execute: async (p: Parameters<SaveMatrixRoom['execute']>[0]) => (await service().execute(p)).room });
   const whole = { scope: MatrixRoomScope.WORKSPACE, scopeId: null };
   const props = { workspaceId: 'ws-1', room: '#support:example.org', scope: whole, events: [MatrixNoticeEvent.TICKET_CREATED], includeText: false, includeFiles: false, onlyTicketsWithoutOtherRoom: false, actorIsSystemAdmin: false };
@@ -79,6 +85,11 @@ describe('Setting a workspace\'s Matrix room', () => {
     expect(saved.departmentId).toBeNull();
     expect(saved.isActive).toBe(true);
     expect(rooms.rooms).toHaveLength(1);
+  });
+
+  it('adds a room for the tickets of a team of the workspace', async () => {
+    expect(await save().execute({ ...props, scope: { scope: MatrixRoomScope.TEAM, scopeId: 'team-l1' } })).toMatchObject({ teamId: 'team-l1', departmentId: null });
+    await expect(save().execute({ ...props, room: '#web:example.org', scope: { scope: MatrixRoomScope.TEAM, scopeId: 'team-gone' } })).rejects.toThrow('That team does not exist');
   });
 
   it('adds a room for one department, project or organization of the workspace', async () => {
@@ -414,7 +425,7 @@ describe('Delivering a Matrix notice', () => {
 });
 
 describe('Testing the Matrix room', () => {
-  const noScope = () => new FindMatrixRoomScope(new MockDepartmentRepository(), new MockProjectRepository(), new MockOrganizationRepository());
+  const noScope = () => new FindMatrixRoomScope(new MockDepartmentRepository(), new MockProjectRepository(), new MockOrganizationRepository(), teams);
 
   it('sends a notice in the workspace\'s language and resumes a paused room when it arrives', async () => {
     const rooms = new MockMatrixRoomRepository();
@@ -445,7 +456,7 @@ describe('Testing the Matrix room', () => {
     await rooms.save(room({ departmentId: 'dep-it' }));
     const deliver = new DeliverMatrixNotice(new FakeIdGenerator(), client, cipher, rooms, new MockMatrixTicketThreadRepository(), new MockAuditLogRepository());
     const plain = new SendMatrixPlainNotice(rooms, bots, workspaces, deliver);
-    const findScope = new FindMatrixRoomScope(departments, new MockProjectRepository(), new MockOrganizationRepository());
+    const findScope = new FindMatrixRoomScope(departments, new MockProjectRepository(), new MockOrganizationRepository(), teams);
 
     const result = await plain.test('ws-1', 'room-1', findScope);
     expect(result.scopeName).toBe('IT');
@@ -547,7 +558,7 @@ describe('The Matrix settings of a workspace', () => {
     await rooms.save(room({ id: 'room-gone', roomId: '!gone', projectId: 'prj-gone' }));
     await rooms.save(room({ onlyTicketsWithoutOtherRoom: true }));
 
-    const settings = await new GetMatrixSettingsQuery(new MockMatrixBotRepository(), rooms, cipher, new FindMatrixRoomScope(new MockDepartmentRepository(), projects, organizations)).execute({ workspaceId: 'ws-1' });
+    const settings = await new GetMatrixSettingsQuery(new MockMatrixBotRepository(), rooms, cipher, new FindMatrixRoomScope(new MockDepartmentRepository(), projects, organizations, teams)).execute({ workspaceId: 'ws-1' });
 
     expect(settings.rooms.map((r) => [r.id, r.scope, r.scopeId, r.scopeName])).toEqual([
       ['room-1', 'workspace', null, null],
@@ -561,7 +572,7 @@ describe('The Matrix settings of a workspace', () => {
   it('shows a workspace admin which installation bot and server write its notices, without the token', async () => {
     const bots = new MockMatrixBotRepository();
     await bots.save(installationBot());
-    const settings = await new GetMatrixSettingsQuery(bots, new MockMatrixRoomRepository(), cipher, new FindMatrixRoomScope(new MockDepartmentRepository(), new MockProjectRepository(), new MockOrganizationRepository())).execute({ workspaceId: 'ws-1' });
+    const settings = await new GetMatrixSettingsQuery(bots, new MockMatrixRoomRepository(), cipher, new FindMatrixRoomScope(new MockDepartmentRepository(), new MockProjectRepository(), new MockOrganizationRepository(), teams)).execute({ workspaceId: 'ws-1' });
 
     expect(settings.ownBot).toBeNull();
     expect(settings.installationBot).toEqual({ userId: '@helpdesk:example.org', homeserverUrl: 'https://m.example.org' });

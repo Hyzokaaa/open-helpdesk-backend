@@ -1,3 +1,4 @@
+import { WorkspaceEmailSenderRepository } from '../../domain/repositories/workspace-email-sender.repository';
 import { EntityNotFoundError } from '../../../shared/domain/errors';
 import { isCustomDomainTrusted } from '../../domain/services/workspace-custom-domain-trust';
 import { Query } from '../../../shared/domain/query';
@@ -53,6 +54,8 @@ export interface WorkspaceResponse {
   ticketReference: { style: string; prefix: string };
   /** Members in each role, for whoever may see the members; null for the rest. */
   memberCounts: WorkspaceMemberCounts | null;
+  /** Whether it sends email from its own sender: whoever invites needs to know if invitations go out (its settings are for its admins). */
+  hasEmailSender?: boolean;
 }
 
 export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
@@ -63,6 +66,7 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
     private readonly accountRepository?: AccountRepository,
     private readonly ticketReferenceRepository?: WorkspaceTicketReferenceRepository,
     private readonly memberRepository?: WorkspaceMemberRepository,
+    private readonly emailSenders?: WorkspaceEmailSenderRepository,
   ) {}
 
   async execute(props: Props): Promise<WorkspaceResponse> {
@@ -122,6 +126,7 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       isOwner: !!account && account.ownerId === props.userId,
       ticketReference: { style: reference?.style ?? 'sequential', prefix: reference?.prefix ?? 'TK' },
       memberCounts,
+      ...(this.emailSenders && { hasEmailSender: !!(await this.emailSenders.findByWorkspaceId(workspace.getId())) }),
     };
   }
 }

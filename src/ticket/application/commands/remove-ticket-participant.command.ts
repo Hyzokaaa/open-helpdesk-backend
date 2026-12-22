@@ -1,3 +1,5 @@
+import { ParticipantRole } from '../../domain/enums/participant-role.enum';
+import { EnsureCanManageCollaborators } from '../../domain/services/ticket-ensure-can-manage-collaborators';
 import { Command } from '../../../shared/domain/command';
 import { RevokeTicketPortalAccess } from '../../domain/services/ticket-portal-access-revoke';
 import { TicketParticipantRepository } from '../../domain/repositories/ticket-participant.repository';
@@ -33,6 +35,8 @@ export class RemoveTicketParticipantCommand implements Command<Props, RemoveTick
     private readonly createAuditLog: CreateAuditLogEntry,
     private readonly revokePortalAccess: RevokeTicketPortalAccess,
     private readonly userRepository?: UserRepository,
+    /** Who may take a collaborator off; left out, anyone who manages participants. */
+    private readonly canManageCollaborators?: EnsureCanManageCollaborators,
   ) {}
 
   async execute(props: Props): Promise<RemoveTicketParticipantResponse> {
@@ -48,6 +52,12 @@ export class RemoveTicketParticipantCommand implements Command<Props, RemoveTick
         permission: PERMISSIONS.TICKET_PARTICIPANTS_MANAGE,
         isSystemAdmin: props.isSystemAdmin,
       });
+    }
+
+    // Taking someone else off as collaborator is the same call as making them one
+    if (props.targetUserId !== props.userId && this.canManageCollaborators) {
+      const current = (await this.participantRepository.findByTicketId(props.ticketId)).find((p) => p.userId === props.targetUserId);
+      if (current?.role === ParticipantRole.COLLABORATOR) await this.canManageCollaborators.execute(access);
     }
 
     await this.participantRepository.remove(props.ticketId, props.targetUserId);

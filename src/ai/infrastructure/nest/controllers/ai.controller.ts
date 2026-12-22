@@ -1,3 +1,4 @@
+import { TypeOrmTicketTeamParticipantRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
 import { Body, Controller, Inject, Post } from '@nestjs/common';
 import { CurrentUser } from '../../../../shared/nest/decorators/current-user.decorator';
 import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
@@ -43,6 +44,7 @@ export class AIController {
     @Inject() private readonly ticketRepository: TypeOrmTicketRepository,
     @Inject() private readonly participantRepository: TypeOrmTicketParticipantRepository,
     @Inject() private readonly aiResultRepository: TypeOrmTicketAiResultRepository,
+    @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
   ) {}
 
   /** Improves or translates a ticket's description for the agent who asks; a result already made of it is handed out again. */
@@ -53,7 +55,7 @@ export class AIController {
       new ImproveText(this.aiService),
       new TranslateText(this.aiService),
       ensurePermission,
-      new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository),
+      new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository, this.ticketTeamParticipantRepository),
       this.workspaceRepository,
       this.ticketRepository,
       new FindReusableTicketAiResult(this.aiResultRepository),

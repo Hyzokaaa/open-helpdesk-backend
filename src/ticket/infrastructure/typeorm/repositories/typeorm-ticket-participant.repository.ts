@@ -48,6 +48,10 @@ export class TypeOrmTicketParticipantRepository implements TicketParticipantRepo
     }));
   }
 
+  async setRole(ticketId: string, userId: string, role: ParticipantRole): Promise<void> {
+    await this.repository.update({ ticketId, userId }, { role });
+  }
+
   async exists(ticketId: string, userId: string): Promise<boolean> {
     return await this.repository.exists({ where: { ticketId, userId } });
   }

@@ -1,3 +1,4 @@
+import { agentAssignees, directAgentIds } from '../../../../src/ticket/domain/ticket-assignees';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
 import { TicketDiscardReason } from '../../../../src/ticket/domain/enums/ticket-discard-reason.enum';
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
@@ -76,8 +77,8 @@ describe('Ticket status and statusId stay together', () => {
   it('assigning a queued ticket takes it to the default pending status, unassigning work back to the queue', async () => {
     await seedTicket(TicketStatus.OPEN);
     const assign = new AssignTicket(w.tickets, w.statuses());
-    await expectConsistent(await assign.execute({ ticketId: 'ticket-a', assigneeId: 'agent-a' }), TicketStatus.PENDING);
-    await expectConsistent(await assign.execute({ ticketId: 'ticket-a', assigneeId: null }), TicketStatus.OPEN);
+    await expectConsistent(await assign.execute({ ticketId: 'ticket-a', assignees: agentAssignees('agent-a')}), TicketStatus.PENDING);
+    await expectConsistent(await assign.execute({ ticketId: 'ticket-a', assignees: agentAssignees(null)}), TicketStatus.OPEN);
   });
 
   it('reassigning keeps a status whose behaviour still fits, even one that is not the default', async () => {
@@ -88,7 +89,7 @@ describe('Ticket status and statusId stay together', () => {
     })]);
     applyStatus(ticket, (await w.statuses().findById(WS_A, 'testing'))!);
 
-    const updated = await new AssignTicket(w.tickets, w.statuses()).execute({ ticketId: 'ticket-a', assigneeId: 'agent-b' });
+    const updated = await new AssignTicket(w.tickets, w.statuses()).execute({ ticketId: 'ticket-a', assignees: agentAssignees('agent-b')});
 
     expect(updated.statusId).toBe('testing');
     expect(updated.status).toBe(TicketStatus.IN_PROGRESS);
@@ -103,6 +104,10 @@ describe('Ticket status and statusId stay together', () => {
 
   it('accepting a transfer of a queued ticket takes it to the default pending status', async () => {
     await seedTicket(TicketStatus.OPEN);
+    // Offered by whoever created it, as a queued ticket can only be
+    const queued = (await w.tickets.findById('ticket-a'))!;
+    queued.reporterId = 'agent-a';
+    await w.tickets.update(queued);
     const requests = new MockTransferRequestRepository();
     requests.seed(new TransferRequest({
       id: 'req-1', ticketId: 'ticket-a', requesterId: 'agent-a', targetUserId: 'agent-b', status: TransferRequestStatus.PENDING,
@@ -142,7 +147,7 @@ describe('Ticket status and statusId stay together', () => {
     await seedTicket(TicketStatus.PENDING, 'agent-a');
     await statusCommand().execute({ ...base, ticketId: 'ticket-a', userId: 'agent-a', status: TicketStatus.WAITING });
     await expectConsistent(await stored(), TicketStatus.WAITING);
-    expect((await stored()).assigneeId).toBe('agent-a');
+    expect(directAgentIds(await stored())[0] ?? null).toBe('agent-a');
   });
 
   it.each([TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED, TicketStatus.DISCARDED])(
@@ -218,7 +223,7 @@ describe('Ticket status and statusId stay together', () => {
       await seedTicket(TicketStatus.OPEN);
       const openId = await defaultOf(TicketStatus.OPEN);
       await new AssignTicketCommand(new AssignTicket(w.tickets, w.statuses()), w.tickets, w.ensurePermission(), new FakeEventPublisher(), w.auditLog())
-        .execute({ ...base, ticketId: 'ticket-a', assigneeId: 'agent-a', assigneeLabel: 'A', previousAssigneeLabel: null, userId: 'admin-a' });
+        .execute({ ...base, ticketId: 'ticket-a', assignees: agentAssignees('agent-a'), labelOf: async () => 'A', userId: 'admin-a' });
 
       const entry = w.audit.entries.find((e) => e.action === 'ticket-status-changed')!;
       flat(entry.metadata as Record<string, unknown>, openId, await defaultOf(TicketStatus.PENDING));

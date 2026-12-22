@@ -1,9 +1,10 @@
+import { TicketAssignee } from '../../../ticket/domain/ticket-assignees';
 import { TicketPriority } from '../../../ticket/domain/enums/ticket-priority.enum';
 import { EmailRuleRepository } from '../repositories/email-rule.repository';
 import { EmailRule, RuleAction } from '../entities/email-rule';
 import { EmailRuleActionType } from '../enums/email-rule-action-type.enum';
 import { EmailRuleContext, conditionsMatch } from '../email-rule-conditions';
-import { idList, notificationSettingsOf, parseNotifyTargets } from '../email-rule-actions';
+import { idList, notificationSettingsOf, parseAssignTargets, parseNotifyTargets } from '../email-rule-actions';
 import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
 import { TeamNoticeChannel, TicketTeamNotice } from '../../../ticket/domain/enums/ticket-team-notice.enum';
 import { CustomerNoticeChannel, parseCustomerChannels, parseMutedNotices } from '../../../ticket/domain/customer-notices';
@@ -47,7 +48,8 @@ export interface EmailRuleResult {
   departmentId?: string;
   organizationId?: string;
   tagIds?: string[];
-  assigneeId?: string;
+  /** Agents and teams; a later rule that assigns replaces them all. */
+  assignees?: TicketAssignee[];
   /** The workspace status, and the rule that set it (a discarded ticket gives it as the reason). */
   statusId?: string;
   statusRule?: AppliedEmailRule;
@@ -60,8 +62,8 @@ export interface EmailRuleResult {
   customFields?: Record<string, string>;
   /** Followers to add; they add up across rules. */
   participantIds?: string[];
-  /** Team members and departments to tell; they add up across rules. */
-  notify?: { userIds: string[]; departmentIds: string[]; rules: AppliedEmailRule[] };
+  /** Agents, teams and departments to tell; they add up across rules. */
+  notify?: { userIds: string[]; teamIds: string[]; departmentIds: string[]; rules: AppliedEmailRule[] };
   /** The first rule that said no email goes out about this ticket. */
   doNotEmail?: AppliedEmailRule;
   /** What the notifications actions turned off for the customer side, all of them together. */
@@ -142,7 +144,7 @@ export class EvaluateEmailRules {
           break;
         }
         case EmailRuleActionType.ASSIGN_TO:
-          result.assigneeId = action.value;
+          result.assignees = parseAssignTargets(action.value);
           break;
         case EmailRuleActionType.SET_ORGANIZATION:
           result.organizationId = action.value;
@@ -164,9 +166,10 @@ export class EvaluateEmailRules {
           break;
         case EmailRuleActionType.NOTIFY: {
           const targets = parseNotifyTargets(action.value);
-          const notify = result.notify ?? { userIds: [], departmentIds: [], rules: [] };
+          const notify = result.notify ?? { userIds: [], teamIds: [], departmentIds: [], rules: [] };
           result.notify = {
             userIds: [...new Set([...notify.userIds, ...targets.userIds])],
+            teamIds: [...new Set([...notify.teamIds, ...targets.teamIds])],
             departmentIds: [...new Set([...notify.departmentIds, ...targets.departmentIds])],
             rules: notify.rules.some((r) => r.id === applied.id) ? notify.rules : [...notify.rules, applied],
           };

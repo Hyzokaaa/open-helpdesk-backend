@@ -13,7 +13,8 @@ import { CustomerEmailTextService } from './infrastructure/nest/services/custome
 
 /**
  * The wording a workspace gives its customer emails. The email handlers use CustomerEmailTextService;
- * sending the test email uses the global EMAIL_SERVICE, so this module never imports EmailModule.
+ * the test email goes out like the real ones (SendEmailTemplateTest) with the global EMAIL_SERVICE as
+ * the last resort, so this module never imports EmailModule.
  */
 @Module({
   imports: [SharedModule, AuditLogModule, UserModule, WorkspaceModule, MailboxModule, TypeOrmModule.forFeature([EmailTemplateModel, WorkspaceEmailSettingsModel])],

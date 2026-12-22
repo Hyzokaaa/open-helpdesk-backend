@@ -3,6 +3,17 @@ import { WorkspaceRole } from './enums/workspace-role.enum';
 /** The workspace's staff: who can be assigned, transferred to, follow as the team, or be a department agent. */
 export const STAFF_ROLES: readonly WorkspaceRole[] = [WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT];
 
+/** One staff membership in a workspace of an account: a person counts once per workspace they are staff in. */
+export interface AccountStaffMembership {
+  userId: string;
+  workspaceId: string;
+  role: WorkspaceRole;
+  /** Suspended in that workspace: keeps the role but cannot open it. */
+  memberSuspended: boolean;
+  /** The workspace itself is suspended (by an installation administrator). */
+  workspaceSuspended: boolean;
+}
+
 /** Most people a picker shows at once; with nothing typed, the first ones by name. */
 export const PEOPLE_LOOKUP_MAX = 20;
 

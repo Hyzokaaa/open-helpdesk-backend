@@ -1,3 +1,4 @@
+import { TicketAssignee } from '../../domain/ticket-assignees';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { StatusChangedEvent, TicketAssignedEvent } from '../../../email/domain/events';
 import { Command } from '../../../shared/domain/command';
@@ -24,7 +25,7 @@ export interface PickupTicketResponse {
   id: string;
   status: string;
   statusId: string;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
 }
 
 export class PickupTicketCommand implements Command<Props, PickupTicketResponse> {
@@ -64,14 +65,14 @@ export class PickupTicketCommand implements Command<Props, PickupTicketResponse>
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName ?? '',
       workspaceSlug: props.workspaceSlug ?? '',
-      assigneeChange: { newAssigneeId: props.userId },
+      assigneeChange: { assignees: ticket.assignees },
     };
     this.eventPublisher?.emit('ticket.statusChanged', statusChanged);
     const assigned: TicketAssignedEvent = {
       ticketId: ticket.getId(),
       ticketName: ticket.name,
-      newAssigneeId: props.userId,
-      previousAssigneeId: null,
+      assignees: ticket.assignees,
+      previousAssignees: [],
       assignedById: props.userId,
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName ?? '',
@@ -92,6 +93,6 @@ export class PickupTicketCommand implements Command<Props, PickupTicketResponse>
       metadata: { ticketName: ticket.name },
     });
 
-    return { id: ticket.getId(), status: ticket.status, statusId: ticket.statusId, assigneeId: ticket.assigneeId };
+    return { id: ticket.getId(), status: ticket.status, statusId: ticket.statusId, assignees: ticket.assignees };
   }
 }

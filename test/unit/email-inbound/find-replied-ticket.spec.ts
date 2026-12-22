@@ -5,7 +5,8 @@ import { TicketParticipant } from '../../../src/ticket/domain/entities/ticket-pa
 import { ParticipantRole } from '../../../src/ticket/domain/enums/participant-role.enum';
 import { MockTicketRepository } from '../../mocks/mock-ticket.repository';
 import { MockCommentRepository } from '../../mocks/mock-comment.repository';
-import { MockTicketParticipantRepository } from '../../mocks/mock-ticket-participant.repository';
+import { TicketTeamParticipant } from '../../../src/ticket/domain/entities/ticket-team-participant';
+import { MockTicketParticipantRepository, MockTicketTeamParticipantRepository } from '../../mocks/mock-ticket-participant.repository';
 import { makeTicket } from '../ticket/application/ticket-security-fixtures';
 
 describe('extractThreadIds', () => {
@@ -69,6 +70,16 @@ describe('FindRepliedTicket', () => {
 
   it('ignores a ticket of another workspace', async () => {
     expect(await find({ thread: { ticketIds: ['T-OTHER-WS'], commentIds: [] } })).toBeNull();
+  });
+
+  it('takes the reference from the staff of a team that is on the ticket', async () => {
+    const teams = new MockTicketTeamParticipantRepository();
+    teams.members.set('l2', ['nora']);
+    const ask = () => new FindRepliedTicket(tickets, comments, participants, teams)
+      .execute({ thread: none, subject: 'RE: TK-000003', workspaceId: 'ws-1', senderId: 'nora' });
+    expect(await ask()).toBeNull();
+    await teams.save(new TicketTeamParticipant({ id: 'tp', ticketId: 'T1', teamId: 'l2', role: ParticipantRole.FOLLOWER }));
+    expect((await ask())?.getId()).toBe('T1');
   });
 
   it('falls back to the reference in the subject for someone taking part in the ticket', async () => {

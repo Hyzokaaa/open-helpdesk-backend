@@ -1,3 +1,7 @@
+import { agentAssignees, directAgentIds } from '../../../../src/ticket/domain/ticket-assignees';
+import { ReopenTicketAsRequesterCommand } from '../../../../src/ticket/application/commands/reopen-ticket-as-requester.command';
+import { CreateComment } from '../../../../src/comment/domain/services/comment-create';
+import { MockCommentRepository } from '../../../mocks/mock-comment.repository';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -31,7 +35,7 @@ describe('Reopening a ticket', () => {
 
   const ticket = (overrides: Partial<ConstructorParameters<typeof Ticket>[0]> = {}) => new Ticket({
     id: 't1', name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: TicketStatus.RESOLVED, statusId: 'status-seeded',
-    categoryId: 'c', workspaceId: WS, reporterId: 'customer', assigneeId: 'carlos', resolvedAt: RESOLVED_AT,
+    categoryId: 'c', workspaceId: WS, reporterId: 'customer', assignees: agentAssignees('carlos'), resolvedAt: RESOLVED_AT,
     resolvedById: 'carlos', firstResolvedAt: RESOLVED_AT, createdAt: new Date('2026-09-17T10:00:00Z'), deletedAt: null,
     tagIds: [], customFields: {}, discardReason: null, ...overrides,
   });
@@ -56,7 +60,7 @@ describe('Reopening a ticket', () => {
     await tickets.create(ticket());
     const { ticket: t, reopen } = await service().execute({ ticketId: 't1', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.ISSUE_PERSISTS, note: NOTE });
     expect(t.status).toBe(TicketStatus.IN_PROGRESS);
-    expect(t.assigneeId).toBe('carlos');
+    expect(directAgentIds(t)[0] ?? null).toBe('carlos');
     // The current resolution empties (reports and SLA count it as open); the first one stays
     expect(t.resolvedAt).toBeNull();
     expect(t.resolvedById).toBeNull();
@@ -66,35 +70,35 @@ describe('Reopening a ticket', () => {
   });
 
   it('goes to the queue when whoever had it is no longer on the team', async () => {
-    await tickets.create(ticket({ assigneeId: 'gone', resolvedById: 'gone' }));
+    await tickets.create(ticket({ assignees: agentAssignees('gone'), resolvedById: 'gone' }));
     const { ticket: t } = await service().execute({ ticketId: 't1', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE });
     expect(t.status).toBe(TicketStatus.OPEN);
-    expect(t.assigneeId).toBeNull();
+    expect(directAgentIds(t)[0] ?? null).toBeNull();
   });
 
   it('goes back to the status the team chooses: pending keeps whoever had it, open is the queue', async () => {
     await tickets.create(ticket());
     const { ticket: pending } = await service().execute({ ticketId: 't1', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, status: TicketStatus.PENDING });
     expect(pending.status).toBe(TicketStatus.PENDING);
-    expect(pending.assigneeId).toBe('carlos');
+    expect(directAgentIds(pending)[0] ?? null).toBe('carlos');
 
     await tickets.create(ticket({ id: 't2' }));
     const { ticket: queued } = await service().execute({ ticketId: 't2', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, status: TicketStatus.OPEN });
     expect(queued.status).toBe(TicketStatus.OPEN);
-    expect(queued.assigneeId).toBeNull();
+    expect(directAgentIds(queued)[0] ?? null).toBeNull();
   });
 
   it('refuses the queue with somebody assigned, and work with nobody falls back to the queue', async () => {
     await tickets.create(ticket());
-    await expect(service().execute({ ticketId: 't1', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, status: TicketStatus.OPEN, assigneeId: 'agent2' }))
+    await expect(service().execute({ ticketId: 't1', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, status: TicketStatus.OPEN, assignees: agentAssignees('agent2')}))
       .rejects.toThrow(DomainValidationError);
     await expect(service().execute({ ticketId: 't1', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, status: TicketStatus.RESOLVED }))
       .rejects.toThrow(DomainValidationError);
 
-    await tickets.create(ticket({ id: 't2', assigneeId: 'gone', resolvedById: 'gone' }));
+    await tickets.create(ticket({ id: 't2', assignees: agentAssignees('gone'), resolvedById: 'gone' }));
     const { ticket: t } = await service().execute({ ticketId: 't2', workspaceId: WS, userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, status: TicketStatus.PENDING });
     expect(t.status).toBe(TicketStatus.OPEN);
-    expect(t.assigneeId).toBeNull();
+    expect(directAgentIds(t)[0] ?? null).toBeNull();
   });
 
   it('sending it to the queue needs the assign permission, and the requester cannot choose', async () => {
@@ -144,10 +148,10 @@ describe('Reopening a ticket', () => {
     await tickets.create(ticket());
     await expect(command().execute({ ...base, ticketId: 't1', userId: 'customer', reason: TicketReopenReason.OTHER, note: NOTE }))
       .rejects.toThrow(AccessDeniedError);
-    await expect(command().execute({ ...base, ticketId: 't1', userId: 'carlos', reason: TicketReopenReason.OTHER, note: NOTE, assigneeId: 'agent2' }))
+    await expect(command().execute({ ...base, ticketId: 't1', userId: 'carlos', reason: TicketReopenReason.OTHER, note: NOTE, assignees: agentAssignees('agent2')}))
       .rejects.toThrow(AccessDeniedError);
-    const result = await command().execute({ ...base, ticketId: 't1', userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, assigneeId: 'agent2' });
-    expect(result.assigneeId).toBe('agent2');
+    const result = await command().execute({ ...base, ticketId: 't1', userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE, assignees: agentAssignees('agent2')});
+    expect(directAgentIds(result)[0] ?? null).toBe('agent2');
   });
 
   it('tells screens quietly, tells people with its own event, and is audited as a warning', async () => {
@@ -162,7 +166,7 @@ describe('Reopening a ticket', () => {
   });
 
   it('names the people in the audit entry, as the other ticket entries do', async () => {
-    await tickets.create(ticket({ assigneeId: null }));
+    await tickets.create(ticket({ assignees: agentAssignees(null)}));
     const describe = async (id: string) => `${id.toUpperCase()} (${id}@x.test)`;
     const named = new ReopenTicketCommand(service(), new EnsureWorkspacePermission(members), events, new CreateAuditLogEntry(new FakeIdGenerator('a'), audit), describe);
     await named.execute({ ...base, ticketId: 't1', userId: 'stephen', reason: TicketReopenReason.OTHER, note: NOTE });
@@ -175,10 +179,36 @@ describe('Reopening a ticket', () => {
   });
 
   it('picking a ticket up as resolved records who resolved it', async () => {
-    await tickets.create(ticket({ status: TicketStatus.OPEN, assigneeId: null, resolvedAt: null, resolvedById: null, firstResolvedAt: null }));
+    await tickets.create(ticket({ status: TicketStatus.OPEN, assignees: agentAssignees(null), resolvedAt: null, resolvedById: null, firstResolvedAt: null }));
     const { ticket: t } = await new PickupTicket(tickets, fakeTicketStatusCatalog()).execute({ ticketId: 't1', workspaceId: WS, userId: 'carlos', status: TicketStatus.RESOLVED });
     expect(t.resolvedById).toBe('carlos');
     expect(t.resolvedAt).toBeInstanceOf(Date);
     expect(t.firstResolvedAt).toEqual(t.resolvedAt);
+  });
+  describe('by its requester from the dashboard (an agent who asked for it) as from the portal', () => {
+    const comments = () => new MockCommentRepository();
+    const asRequester = (repo: MockCommentRepository) => new ReopenTicketAsRequesterCommand(
+      command(), new CreateComment(new FakeIdGenerator('c'), repo), new CreateAuditLogEntry(new FakeIdGenerator('a'), audit),
+    );
+
+    it('reopens it with their message as the reason, and publishes it as their reply', async () => {
+      member('asker', WorkspaceRole.AGENT);
+      await tickets.create(ticket({ reporterId: 'asker', resolvedAt: new Date(), firstResolvedAt: new Date() }));
+      const repo = comments();
+      const result = await asRequester(repo).execute({ ...base, ticketId: 't1', ticketName: 'Printer', userId: 'asker', content: 'Still blank pages', windowDays: 14, source: 'ui' });
+      expect(result.status).toBe(TicketStatus.IN_PROGRESS);
+      expect((await tickets.findById('t1'))!.lastReopen).toMatchObject({ reason: TicketReopenReason.REQUESTER });
+      const [reply] = repo.getAll();
+      expect(reply).toMatchObject({ authorId: 'asker' });
+      expect(audit.entries.find((e) => e.action === 'comment-created')).toMatchObject({ source: 'ui', userId: 'asker' });
+    });
+
+    it('is refused to anyone but the requester, and writes nothing', async () => {
+      await tickets.create(ticket({ resolvedAt: new Date(), firstResolvedAt: new Date() }));
+      const repo = comments();
+      await expect(asRequester(repo).execute({ ...base, ticketId: 't1', ticketName: 'Printer', userId: 'agent2', content: 'Still blank pages', windowDays: 14, source: 'ui' }))
+        .rejects.toThrow(AccessDeniedError);
+      expect(repo.getAll()).toEqual([]);
+    });
   });
 });

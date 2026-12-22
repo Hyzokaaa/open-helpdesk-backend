@@ -148,13 +148,13 @@ export class GetUserStatsQuery {
 
     const [totalAssigned] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND "assigneeId" = $2 AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
+       WHERE "workspaceId" = $1 AND EXISTS (SELECT 1 FROM ticket_assignees ta WHERE ta."ticketId" = tickets.id AND ta."userId" = $2) AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId],
     );
 
     const [activeTickets] = await this.dataSource.query(
       `SELECT COUNT(*) as count FROM tickets
-       WHERE "workspaceId" = $1 AND "assigneeId" = $2
+       WHERE "workspaceId" = $1 AND EXISTS (SELECT 1 FROM ticket_assignees ta WHERE ta."ticketId" = tickets.id AND ta."userId" = $2)
          AND status NOT IN ('resolved', 'discarded') AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"`,
       [props.workspaceId, props.targetUserId],
     );
@@ -206,7 +206,7 @@ export class GetUserStatsQuery {
   }
 
   private async getTicketsByStatus(props: Props): Promise<TicketsByStatusRow[]> {
-    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND t."assigneeId" = $2 AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`, [props.workspaceId, props.targetUserId]);
+    return queryTicketsByStatus(this.dataSource, `t."workspaceId" = $1 AND EXISTS (SELECT 1 FROM ticket_assignees ta WHERE ta."ticketId" = t.id AND ta."userId" = $2) AND t."deletedAt" IS NULL AND NOT t."excludedFromMetrics"`, [props.workspaceId, props.targetUserId]);
   }
 
   private async getResolutionTrend(props: Props): Promise<{ date: string; resolved: number }[]> {

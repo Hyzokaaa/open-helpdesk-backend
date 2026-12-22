@@ -1,7 +1,5 @@
 import { htmlToPlainText } from '../../shared/domain/sanitize-plain-text';
-
-/** The markup ExtractMentions reads: `@[Display Name](userId)`. */
-const MENTION_MARKUP = /@\[([^\]]+)\]\([^)]+\)/g;
+import { replaceMentions } from './mention-markup';
 
 /** Longest preview kept in audit metadata. */
 export const COMMENT_PREVIEW_LENGTH = 300;
@@ -12,5 +10,5 @@ export const COMMENT_PREVIEW_LENGTH = 300;
  * the audit log.
  */
 export function commentPreview(content: string, maxLength = COMMENT_PREVIEW_LENGTH): string {
-  return htmlToPlainText(content.replace(MENTION_MARKUP, '@$1'), maxLength);
+  return htmlToPlainText(replaceMentions(content, (name) => `@${name}`), maxLength);
 }

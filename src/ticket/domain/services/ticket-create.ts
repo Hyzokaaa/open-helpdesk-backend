@@ -1,3 +1,5 @@
+import { DepartmentNewTicketAssignees } from '../../../department/domain/services/department-new-ticket-assignees-resolver';
+import { TicketAssignee, hasAssignees, normalizeAssignees } from '../ticket-assignees';
 import { TicketDiscardReason } from "../enums/ticket-discard-reason.enum";
 import { IdGenerator } from '../../../shared/domain/id-generator';
 import { Ticket } from '../entities/ticket';
@@ -35,8 +37,8 @@ interface CreateTicketProps {
   originDate?: Date | null;
   /** The closed ticket it follows up, when its customer wrote to that one after the reopen window. */
   followUpOfId?: string | null;
-  /** Born assigned (an email rule's assignee, already checked to be on the team). */
-  assigneeId?: string | null;
+  /** Born assigned (an email rule's assignees, already checked to be of the workspace). */
+  assignees?: TicketAssignee[];
   /**
    * Born in this workspace status instead of the queue (an email rule). A resolved one is resolved
    * by nobody (see statusCountsInMetrics); a work status with nobody assigned stays in the queue
@@ -59,6 +61,10 @@ export interface CreatedTicket {
   reporterAccess: TicketPortalAccess;
   /** The work status asked for that could not be taken for lack of an assignee: the ticket waits in the queue. */
   unassignedWork?: WorkspaceTicketStatus;
+  /** Nobody was asked for and its department assigned it, as its "new tickets" setting says. */
+  assignedByDepartment?: true;
+  /** Named by its department's setting but not given it, because they asked for it (or are a team of only them). */
+  departmentSkipped?: TicketAssignee[];
 }
 
 export class CreateTicket {
@@ -67,6 +73,8 @@ export class CreateTicket {
     private readonly repository: TicketRepository,
     private readonly ensurePortalAccess: EnsureTicketPortalAccess,
     private readonly statuses: TicketStatusCatalog,
+    /** Who a department's new tickets go to; left out, a department assigns nobody. */
+    private readonly departmentAssignees?: DepartmentNewTicketAssignees,
   ) {}
 
   async execute(props: CreateTicketProps): Promise<CreatedTicket> {
@@ -82,7 +90,7 @@ export class CreateTicket {
       categoryId: props.categoryId,
       workspaceId: props.workspaceId,
       reporterId: props.reporterId,
-      assigneeId: null,
+      assignees: [],
       firstResponseAt: null,
       resolvedAt: null,
       resolvedById: null,
@@ -104,24 +112,37 @@ export class CreateTicket {
       followUpOfId: props.followUpOfId ?? null,
     });
 
-    const unassignedWork = await this.settle(ticket, props);
+    const { unassignedWork, departmentSkipped } = await this.settle(ticket, props);
 
     await this.repository.create(ticket);
     const reporterAccess = await this.ensurePortalAccess.execute({ ticketId: ticket.getId(), userId: ticket.reporterId });
-    return { ticket, reporterAccess, ...(unassignedWork && { unassignedWork }) };
+    return {
+      ticket, reporterAccess,
+      ...(unassignedWork && { unassignedWork }),
+      ...(!props.assignees?.length && hasAssignees(ticket) && { assignedByDepartment: true as const }),
+      ...(departmentSkipped.length && { departmentSkipped }),
+    };
   }
 
   /** The assignee and the status asked for, fitted together like any assignment; returns a work status left unmet. */
-  private async settle(ticket: Ticket, props: CreateTicketProps): Promise<WorkspaceTicketStatus | undefined> {
-    ticket.assigneeId = props.assigneeId ?? null;
+  private async settle(ticket: Ticket, props: CreateTicketProps): Promise<{ unassignedWork?: WorkspaceTicketStatus; departmentSkipped: TicketAssignee[] }> {
+    // Nobody asked for (a rule assigns, or whoever creates it chooses): its department says who, if anyone
+    const asked = normalizeAssignees(props.assignees ?? []);
     const wanted = props.statusId ? await this.statuses.findById(props.workspaceId, props.statusId) : null;
     let target = wanted && wanted.isActive ? wanted : null;
+    // A status asked for that is not work (the queue on purpose, or born resolved or discarded) has nobody to do it
+    const open = !target || isWorkStatus(target.behaviour);
+    // Never to the one who asked for it: compared with the reporter, not with whoever registered it for them
+    const byDepartment = asked.length || !open || !this.departmentAssignees
+      ? null
+      : await this.departmentAssignees(props.workspaceId, props.departmentId, { reporterId: ticket.reporterId, source: ticket.source });
+    ticket.assignees = byDepartment ? byDepartment.assignees : asked;
     let unassignedWork: WorkspaceTicketStatus | undefined;
-    if (target && isWorkStatus(target.behaviour) && !ticket.assigneeId) {
+    if (target && isWorkStatus(target.behaviour) && !hasAssignees(ticket)) {
       unassignedWork = target;
       target = null;
     }
-    if ((!target || isQueueStatus(target.behaviour)) && ticket.assigneeId) {
+    if ((!target || isQueueStatus(target.behaviour)) && hasAssignees(ticket)) {
       target = await this.statuses.defaultFor(props.workspaceId, TicketStatus.PENDING);
     }
     if (target) applyStatus(ticket, target);
@@ -132,6 +153,6 @@ export class CreateTicket {
       ticket.firstResolvedAt = ticket.resolvedAt;
       ticket.excludedFromMetrics = props.statusCountsInMetrics !== true;
     }
-    return unassignedWork;
+    return { unassignedWork, departmentSkipped: byDepartment?.skippedForRequester ?? [] };
   }
 }

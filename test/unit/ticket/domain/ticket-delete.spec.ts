@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { DeleteTicket } from '../../../../src/ticket/domain/services/ticket-delete';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -19,7 +20,7 @@ describe('DeleteTicket', () => {
     await repository.create(new Ticket({
       id: 'ticket-1', name: 'T', description: '', priority: TicketPriority.LOW,
       status: TicketStatus.PENDING, statusId: 'status-seeded', categoryId: 'cat-bug', workspaceId: 'ws-1',
-      reporterId: 'u-1', assigneeId: null, resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null, tagIds: [],
+      reporterId: 'u-1', assignees: agentAssignees(null), resolvedAt: null, resolvedById: null, createdAt: new Date(), deletedAt: null, tagIds: [],
       customFields: {}, discardReason: null,
     }));
 

@@ -1,3 +1,8 @@
+import { TicketAssignee, directAgentIds } from '../../domain/ticket-assignees';
+import { TeamRepository } from '../../../team/domain/repositories/team.repository';
+import { requesterReopenUntil } from '../../domain/ticket-requester-reopen';
+import { DEFAULT_REOPEN_WINDOW_DAYS } from '../../domain/ticket-reopen-window';
+import { TicketStatus } from '../../domain/enums/ticket-status.enum';
 import { EmailOptOuts } from '../../../email/domain/services/email-opt-outs';
 import { EmailQuoteRepository } from '../../domain/repositories/email-quote.repository';
 import { EntityNotFoundError } from '../../../shared/domain/errors';
@@ -23,6 +28,8 @@ interface Props {
   workspaceId: string;
   userId: string;
   isSystemAdmin: boolean;
+  /** The workspace's window for its requester to reopen it; left out, the default. */
+  reopenWindowDays?: number;
 }
 
 export interface TicketDetailResponse {
@@ -39,7 +46,11 @@ export interface TicketDetailResponse {
   reporterId: string;
   source: string;
   registeredById: string | null;
-  assigneeId: string | null;
+  /**
+   * Who it is assigned to: agents and, for the staff only, teams. Named when the query can read
+   * people (and teams); a customer never sees the teams that work on it.
+   */
+  assignees: TicketAssigneeDetail[];
   firstResponseAt: Date | null;
   resolvedAt: Date | null;
   resolvedById: string | null;
@@ -58,13 +69,21 @@ export interface TicketDetailResponse {
   /** How long it was stopped before, in seconds: the deadlines move this much later. */
   slaPausedSeconds: number;
   accessLevel: TicketAccessLevel;
+  /**
+   * Whether the viewer is the team on this ticket (sees and writes internal notes). False for an
+   * agent who asked for it and does not have it, unless somebody made them follow it.
+   */
+  viewerIsTeam: boolean;
+  /** Set when the viewer is an agent who asked for it: they cannot make themselves follow it. */
+  viewerIsRequester?: true;
+  /** For that requester, while resolved: until when they can reopen it themselves, or null past the window. */
+  requesterReopenUntil?: string | null;
   descriptionEditedAt: Date | null;
   /** When a person last did anything to the ticket: a change, a comment, a file, an edit... */
   lastActivityAt?: Date | null;
   /** Lines of quoted text folded under the description (the opening email's signature). */
   descriptionQuotedLines?: number;
   reporter?: UserSummary | null;
-  assignee?: UserSummary | null;
   registeredBy?: UserSummary | null;
   resolvedBy?: UserSummary | null;
   /** The first time it was resolved; resolvedAt is the current resolution, empty while reopened. */
@@ -102,10 +121,11 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
     private readonly comments?: CommentRepository,
     private readonly optOuts?: EmailOptOuts,
     private readonly describePeople?: DescribeWorkspacePeople,
+    private readonly teams?: TeamRepository,
   ) {}
 
   async execute(props: Props): Promise<TicketDetailResponse> {
-    const { level: accessLevel, isTeam } = await this.ensureTicketAccess.viewer(props);
+    const { level: accessLevel, isTeam, isStaff, asRequester } = await this.ensureTicketAccess.viewer(props);
 
     const ticket = await this.repository.findById(props.ticketId);
     if (!ticket || ticket.workspaceId !== props.workspaceId) {
@@ -113,7 +133,7 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
     }
 
     const named = [
-      ticket.reporterId, ticket.assigneeId, ticket.registeredById, ticket.resolvedById,
+      ticket.reporterId, ...directAgentIds(ticket), ticket.registeredById, ticket.resolvedById,
       ticket.lastReopen?.byId ?? null, ticket.lastReopen?.previousResolvedById ?? null,
     ];
     const people = this.summarizeUsers ? await this.summarizeUsers.execute(named) : null;
@@ -170,7 +190,8 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       reporterId: ticket.reporterId,
       source: ticket.source,
       registeredById: ticket.registeredById,
-      assigneeId: ticket.assigneeId,
+      // Teams are named to all the staff (as in the list of tickets), never to a customer
+      assignees: await this.assigneesFor(ticket.assignees, isStaff, person),
       firstResponseAt: ticket.firstResponseAt,
       resolvedAt: ticket.resolvedAt,
       resolvedById: ticket.resolvedById,
@@ -187,6 +208,11 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       slaPausedAt: ticket.slaPausedAt,
       slaPausedSeconds: ticket.slaPausedSeconds,
       accessLevel,
+      viewerIsTeam: isTeam,
+      ...(asRequester && { viewerIsRequester: true as const }),
+      ...(asRequester && ticket.status === TicketStatus.RESOLVED && {
+        requesterReopenUntil: requesterReopenUntil(ticket, props.userId, props.reopenWindowDays ?? DEFAULT_REOPEN_WINDOW_DAYS),
+      }),
       // Deprecated: the shared AI results of the description as it is now, in the shape this field had; agents only
       descriptionEditedAt: ticket.descriptionEditedAt,
       firstResolvedAt: ticket.firstResolvedAt,
@@ -203,13 +229,35 @@ export class GetTicketQuery implements Query<Props, TicketDetailResponse> {
       ...(cards && { people: cards }),
       ...(people && {
         reporter: person(ticket.reporterId),
-        assignee: person(ticket.assigneeId),
         registeredBy: person(ticket.registeredById),
         resolvedBy: person(ticket.resolvedById),
       }),
     };
   }
+
+  /** The assignees as the viewer may see them: teams only for the staff, named when it can read them. */
+  private async assigneesFor(
+    assignees: TicketAssignee[],
+    isStaff: boolean,
+    person: (id: string | null) => { firstName: string; lastName: string } | null,
+  ): Promise<TicketAssigneeDetail[]> {
+    const out: TicketAssigneeDetail[] = [];
+    for (const a of assignees) {
+      if (a.type === 'agent') {
+        const p = person(a.id);
+        out.push(p ? { type: 'agent', id: a.id, firstName: p.firstName, lastName: p.lastName } : { type: 'agent', id: a.id });
+      } else if (isStaff) {
+        const team = this.teams ? await this.teams.findById(a.id) : null;
+        out.push(team ? { type: 'team', id: a.id, name: team.name } : { type: 'team', id: a.id });
+      }
+    }
+    return out;
+  }
 }
+
+export type TicketAssigneeDetail =
+  | { type: 'agent'; id: string; firstName?: string; lastName?: string }
+  | { type: 'team'; id: string; name?: string };
 
 function latest(...dates: (Date | null)[]): Date | null {
   const times = dates.filter((d): d is Date => d !== null).map((d) => d.getTime());

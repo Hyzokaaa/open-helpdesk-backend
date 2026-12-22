@@ -16,6 +16,7 @@ const APP_NAME = process.env.APP_NAME || 'Open Helpdesk';
 const TEST_TEXT: Record<MatrixRoomScope, MatrixTextKey> = {
   [MatrixRoomScope.WORKSPACE]: 'test',
   [MatrixRoomScope.DEPARTMENT]: 'testDepartment',
+  [MatrixRoomScope.TEAM]: 'testTeam',
   [MatrixRoomScope.PROJECT]: 'testProject',
   [MatrixRoomScope.ORGANIZATION]: 'testOrganization',
 };

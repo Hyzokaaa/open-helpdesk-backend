@@ -7,6 +7,8 @@ import { isClosedStatus } from '../../src/ticket/domain/ticket-status-behaviour'
 
 export class MockTicketRepository implements TicketRepository {
   private tickets: Ticket[] = [];
+  /** The members of each team, for tickets assigned to a team. */
+  teamMembers = new Map<string, string[]>();
 
   async create(ticket: Ticket): Promise<void> {
     this.tickets.push(ticket);
@@ -29,6 +31,9 @@ export class MockTicketRepository implements TicketRepository {
   async update(ticket: Ticket): Promise<void> {
     const index = this.tickets.findIndex((t) => t.getId() === ticket.getId());
     if (index >= 0) this.tickets[index] = ticket;
+    // A deleted one is still written, as the database does
+    const binned = this.deleted.findIndex((t) => t.getId() === ticket.getId());
+    if (binned >= 0) this.deleted[binned] = ticket;
   }
 
   async softDelete(id: string): Promise<void> {
@@ -77,5 +82,14 @@ export class MockTicketRepository implements TicketRepository {
 
   getAll(): Ticket[] {
     return this.tickets;
+  }
+
+  async isAssignedTo(ticketId: string, userId: string): Promise<boolean> {
+    const ticket = this.tickets.find((t) => t.getId() === ticketId);
+    return !!ticket && ticket.assignees.some((a) => (a.type === 'agent' ? a.id === userId : (this.teamMembers.get(a.id) ?? []).includes(userId)));
+  }
+
+  async findIdsAssignedToTeam(teamId: string): Promise<string[]> {
+    return [...this.tickets, ...this.deleted].filter((t) => t.assignees.some((a) => a.type === 'team' && a.id === teamId)).map((t) => t.getId());
   }
 }

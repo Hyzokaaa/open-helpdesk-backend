@@ -16,6 +16,8 @@ interface KindSql {
   detach?: string;
   /** What else coming back changes, besides the deletion mark */
   restoreSet?: string;
+  /** What it does not get back with it ($1 is its id) */
+  restoreClears?: string;
 }
 
 const KINDS: Record<DeletedItemKind, KindSql> = {
@@ -39,6 +41,9 @@ const KINDS: Record<DeletedItemKind, KindSql> = {
     // Tickets keep their department after it is deleted, with no cascade on the key: they lose it, as with projects and organizations
     detach: `UPDATE tickets SET "departmentId" = NULL WHERE "departmentId" = $1`,
   },
+  // Its agents and its place in departments stay while it is deleted, and come back with it
+  // Not what it followed or collaborated on: deleting it took that away (teams deleted before that, too)
+  [DeletedItemKind.TEAM]: { table: 'teams', reference: null, deletedAction: 'team-deleted', files: null, restoreClears: `DELETE FROM ticket_team_participants WHERE "teamId" = $1` },
   [DeletedItemKind.ORGANIZATION]: {
     table: 'organizations',
     reference: 'x.reference',
@@ -102,9 +107,22 @@ export class TypeOrmDeletedItemsRepository implements DeletedItemsRepository {
     return row ? this.toDomain(kind, row) : null;
   }
 
-  async restore(kind: DeletedItemKind, id: string): Promise<void> {
-    const { table, restoreSet } = KINDS[kind];
-    await this.dataSource.query(`UPDATE ${table} SET "deletedAt" = NULL${restoreSet ?? ''} WHERE id = $1 AND "deletedAt" IS NOT NULL`, [id]);
+  async restore(kind: DeletedItemKind, id: string, name?: string): Promise<void> {
+    const { table, restoreSet, restoreClears } = KINDS[kind];
+    if (restoreClears) await this.dataSource.query(restoreClears, [id]);
+    const rename = name === undefined ? '' : ', name = $2';
+    await this.dataSource.query(
+      `UPDATE ${table} SET "deletedAt" = NULL${restoreSet ?? ''}${rename} WHERE id = $1 AND "deletedAt" IS NOT NULL`,
+      name === undefined ? [id] : [id, name],
+    );
+  }
+
+  async liveNames(kind: DeletedItemKind, workspaceId: string): Promise<string[]> {
+    const rows: { name: string }[] = await this.dataSource.query(
+      `SELECT name FROM ${KINDS[kind].table} WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`,
+      [workspaceId],
+    );
+    return rows.map((r) => r.name);
   }
 
   async findDeletedBefore(kind: DeletedItemKind, before: Date, limit: number): Promise<string[]> {

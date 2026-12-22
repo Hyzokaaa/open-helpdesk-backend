@@ -1,3 +1,4 @@
+import { directAgentIds } from '../../../../src/ticket/domain/ticket-assignees';
 import { CreateTicket } from '../../../../src/ticket/domain/services/ticket-create';
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
 
@@ -37,7 +38,7 @@ describe('CreateTicket', () => {
     expect(ticket.priority).toBe(TicketPriority.HIGH);
     expect(ticket.workspaceId).toBe('ws-1');
     expect(ticket.reporterId).toBe('user-1');
-    expect(ticket.assigneeId).toBeNull();
+    expect(directAgentIds(ticket)[0] ?? null).toBeNull();
     expect(ticket.tagIds).toEqual(['tag-1']);
   });
 

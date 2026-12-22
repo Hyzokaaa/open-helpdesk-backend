@@ -1,5 +1,5 @@
 import { WorkspaceMember } from '../../src/workspace/domain/entities/workspace-member';
-import { STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../src/workspace/domain/workspace-people';
+import { AccountStaffMembership, STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../src/workspace/domain/workspace-people';
 import { WorkspaceMemberRepository } from '../../src/workspace/domain/repositories/workspace-member.repository';
 import { WorkspaceRole } from '../../src/workspace/domain/enums/workspace-role.enum';
 import { PaginatedResult } from '../../src/shared/domain/paginated-result';
@@ -135,6 +135,24 @@ export class MockWorkspaceMemberRepository implements WorkspaceMemberRepository 
   }
 
   private members: WorkspaceMember[] = [];
+  /** Which account each workspace belongs to, and which are deleted: in the database that is the workspaces table. */
+  private workspaceAccounts = new Map<string, { accountId: string; deleted: boolean; suspended: boolean }>();
+
+  setWorkspaceAccount(workspaceId: string, accountId: string, deleted = false, suspended = false): void {
+    this.workspaceAccounts.set(workspaceId, { accountId, deleted, suspended });
+  }
+
+  async findStaffOfAccount(accountId: string): Promise<AccountStaffMembership[]> {
+    return this.members
+      .filter((m) => {
+        const ws = this.workspaceAccounts.get(m.workspaceId);
+        return ws?.accountId === accountId && !ws.deleted && STAFF_ROLES.includes(m.role);
+      })
+      .map((m) => ({
+        userId: m.userId, workspaceId: m.workspaceId, role: m.role,
+        memberSuspended: m.suspended === true, workspaceSuspended: this.workspaceAccounts.get(m.workspaceId)?.suspended === true,
+      }));
+  }
 
   async create(member: WorkspaceMember): Promise<void> {
     this.members.push(member);

@@ -6,6 +6,7 @@ import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketReopen } from '../ticket-reopen';
 import { CustomerNotices, noCustomerNoticesMuted } from '../customer-notices';
 import { TeamNotices, noTeamNoticesMuted } from '../team-notices';
+import { TicketAssignee, normalizeAssignees } from '../ticket-assignees';
 
 interface Props {
   id: string;
@@ -17,7 +18,8 @@ interface Props {
   categoryId: string;
   workspaceId: string;
   reporterId: string;
-  assigneeId: string | null;
+  /** Agents and teams it is assigned to; none while it waits in the queue. */
+  assignees?: TicketAssignee[];
   firstResponseAt?: Date | null;
   resolvedAt: Date | null;
   resolvedById: string | null;
@@ -64,7 +66,8 @@ export class Ticket {
   categoryId: string;
   workspaceId: string;
   reporterId: string;
-  assigneeId: string | null;
+  /** Agents and teams it is assigned to, each once; empty while it waits in the queue. */
+  assignees: TicketAssignee[];
   firstResponseAt: Date | null;
   resolvedAt: Date | null;
   resolvedById: string | null;
@@ -125,7 +128,7 @@ export class Ticket {
     this.categoryId = props.categoryId;
     this.workspaceId = props.workspaceId;
     this.reporterId = props.reporterId;
-    this.assigneeId = props.assigneeId;
+    this.assignees = normalizeAssignees(props.assignees ?? []);
     this.firstResponseAt = props.firstResponseAt ?? null;
     this.resolvedAt = props.resolvedAt;
     this.resolvedById = props.resolvedById ?? null;

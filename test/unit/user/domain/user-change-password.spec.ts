@@ -2,7 +2,7 @@ import { ChangePassword } from '../../../../src/user/domain/services/user-change
 import { User } from '../../../../src/user/domain/entities/user';
 import { FakePasswordHasher } from '../../../mocks/fake-password-hasher';
 import { MockUserRepository } from '../../../mocks/mock-user.repository';
-import { InvalidCredentialsError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
+import { DomainValidationError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 
 describe('ChangePassword', () => {
   let service: ChangePassword;
@@ -39,14 +39,14 @@ describe('ChangePassword', () => {
     expect(user!.password).toBe('hashed:new-password');
   });
 
-  it('should throw InvalidCredentialsError when current password is wrong', async () => {
+  it('a wrong current password is a validation error with its code, not a failed session', async () => {
     await expect(
       service.execute({
         userId: 'user-1',
         currentPassword: 'wrong-password',
         newPassword: 'new-password',
       }),
-    ).rejects.toThrow(InvalidCredentialsError);
+    ).rejects.toMatchObject({ constructor: DomainValidationError, code: 'wrong-current-password' });
   });
 
   it('should throw EntityNotFoundError when user does not exist', async () => {

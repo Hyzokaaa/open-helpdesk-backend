@@ -1,3 +1,7 @@
+import { MockTicketTeamParticipantRepository } from '../../mocks/mock-ticket-participant.repository';
+import { TicketTeamParticipant } from '../../../src/ticket/domain/entities/ticket-team-participant';
+import { ResolveAssigneePeople } from '../../../src/ticket/domain/services/ticket-assignee-people-resolve';
+import { directAgentIds , agentAssignees } from '../../../src/ticket/domain/ticket-assignees';
 import { ResolveUnattendedReplyRecipients } from '../../../src/notification/domain/services/notification-resolve-unattended-reply';
 import { TicketParticipant } from '../../../src/ticket/domain/entities/ticket-participant';
 import { ParticipantRole } from '../../../src/ticket/domain/enums/participant-role.enum';
@@ -50,9 +54,20 @@ describe('ResolveUnattendedReplyRecipients', () => {
     expect(await resolve('carla')).toEqual([]);
   });
 
+  it('stays quiet when a team with agents is on the ticket, not when that agent is who asked', async () => {
+    const teamParticipants = new MockTicketTeamParticipantRepository();
+    await teamParticipants.save(new TicketTeamParticipant({ id: 'tp', ticketId: 'T1', teamId: 'l2', role: ParticipantRole.FOLLOWER }));
+    const staff = { execute: async () => ['pepe'] } as unknown as ResolveAssigneePeople;
+    const ask = () => new ResolveUnattendedReplyRecipients(tickets, participants, members, users, { participants: teamParticipants, people: staff })
+      .execute({ ticketId: 'T1', workspaceId: WS_A, authorId: 'carla' }).then((l) => l.length);
+    expect(await ask()).toBe(0);
+    (await tickets.findById('T1'))!.reporterId = 'pepe';
+    expect(await ask()).toBe(2);
+  });
+
   it('stays quiet when the ticket has an owner', async () => {
     const ticket = (await tickets.findById('T1'))!;
-    ticket.assigneeId = 'pepe';
+    ticket.assignees = agentAssignees('pepe');
     expect(await resolve('carla')).toEqual([]);
   });
 

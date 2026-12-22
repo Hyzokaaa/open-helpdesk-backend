@@ -4,7 +4,8 @@ import { TicketDiscardReason } from '../enums/ticket-discard-reason.enum';
 import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketRepository } from '../repositories/ticket.repository';
 import { markResolved } from '../ticket-resolution';
-import { assigneeForStatus } from '../ticket-assignment-rule';
+import { assigneesForStatus } from '../ticket-assignment-rule';
+import { TicketAssignee } from '../ticket-assignees';
 import { SELECTABLE_STATUSES, isClosedStatus, isDiscardedStatus, isDoneStatus, isQueueStatus } from '../ticket-status-behaviour';
 import { applyStatus } from '../ticket-status-apply';
 import { TicketStatusCatalog, TicketStatusRequest } from '../../../ticket-status/domain/ticket-status-catalog';
@@ -37,7 +38,7 @@ export interface StatusChangePlan {
   /** Null: it keeps the status it has. */
   target: WorkspaceTicketStatus | null;
   status: TicketStatus;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
   discardReason: TicketDiscardReason | null;
 }
 
@@ -79,7 +80,7 @@ export class ChangeTicketStatus {
     }
 
     // The queue lets go of whoever had it; work with nobody takes whoever moved it
-    const assigneeId = assigneeForStatus(status, ticket.assigneeId, props.takerId ?? null);
+    const assignees = assigneesForStatus(status, ticket.assignees, props.takerId ?? null);
 
     // From one discarded status to another the reason stays, unless a new one is given
     const discardReason = isDiscardedStatus(status)
@@ -89,7 +90,7 @@ export class ChangeTicketStatus {
       throw new DomainValidationError('Discard reason is required');
     }
 
-    return { target, status, assigneeId, discardReason };
+    return { target, status, assignees, discardReason };
   }
 
   async execute(props: ChangeTicketStatusProps): Promise<Ticket> {
@@ -98,9 +99,9 @@ export class ChangeTicketStatus {
       throw new EntityNotFoundError('Ticket not found');
     }
 
-    const { target, status, assigneeId, discardReason } = await this.plan(ticket, props);
+    const { target, status, assignees, discardReason } = await this.plan(ticket, props);
     const was = ticket.status;
-    ticket.assigneeId = assigneeId;
+    ticket.assignees = assignees;
     if (target) applyStatus(ticket, target);
 
     if (isDoneStatus(status)) {

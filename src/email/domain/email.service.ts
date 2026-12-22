@@ -36,6 +36,8 @@ export interface SendEmailResult {
    * With nobody left the email is not sent (`success` false); otherwise it went to the others.
    */
   undeliverable?: string[];
+  /** Not sent because the ticket's mailbox cannot send (see Mailbox.sendingProblem): why */
+  cannotSend?: 'mailbox-sending-incomplete' | 'no-workspace-sender';
 }
 
 /** Which recipients cannot receive email, by what their domain publishes; none when the installation turned the check off. */

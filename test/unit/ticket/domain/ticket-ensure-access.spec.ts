@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { EnsureTicketAccess } from '../../../../src/ticket/domain/services/ticket-ensure-access';
 import { EnsureWorkspacePermission } from '../../../../src/workspace/domain/services/workspace-ensure-permission';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
@@ -5,7 +6,7 @@ import { TicketParticipant } from '../../../../src/ticket/domain/entities/ticket
 import { WorkspaceMember } from '../../../../src/workspace/domain/entities/workspace-member';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { ParticipantRole } from '../../../../src/ticket/domain/enums/participant-role.enum';
-import { AccessDeniedError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
+import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
 
@@ -24,7 +25,7 @@ function makeTicket(overrides: Partial<{ id: string; workspaceId: string; report
     categoryId: 'cat-issue',
     workspaceId: overrides.workspaceId ?? 'ws-1',
     reporterId: overrides.reporterId ?? 'creator-1',
-    assigneeId: overrides.assigneeId ?? null,
+    assignees: agentAssignees(overrides.assigneeId ?? null),
     ticketNumber: 1,
     tagIds: [],
     customFields: {},
@@ -197,6 +198,54 @@ describe('EnsureTicketAccess', () => {
       await expect(
         service.execute({ ticketId: 'missing', userId: 'user-1', workspaceId: 'ws-1', isSystemAdmin: false }),
       ).rejects.toThrow(EntityNotFoundError);
+    });
+  });
+  describe('a ticket asked for by someone of the team', () => {
+    const viewer = (userId: string) => service.viewer({ ticketId: 'ticket-1', userId, workspaceId: 'ws-1', isSystemAdmin: false });
+
+    it('an agent who asked for it reads and answers it, without editing it or seeing its internal notes', async () => {
+      memberRepo.seed(makeMember('asker', WorkspaceRole.AGENT));
+      await ticketRepo.create(makeTicket({ reporterId: 'asker', assigneeId: 'agent-2', status: TicketStatus.IN_PROGRESS }));
+      expect(await viewer('asker')).toEqual({ level: 'readonly', isTeam: false, isStaff: true, asRequester: true });
+    });
+
+    it('still sees no internal notes when following it; sees them when collaborating on it', async () => {
+      memberRepo.seed(makeMember('asker', WorkspaceRole.AGENT));
+      await ticketRepo.create(makeTicket({ reporterId: 'asker', assigneeId: 'agent-2', status: TicketStatus.IN_PROGRESS }));
+      participantRepo.seed(makeParticipant('ticket-1', 'asker'));
+      expect(await viewer('asker')).toMatchObject({ level: 'readonly', isTeam: false });
+      await ticketRepo.create(makeTicket({ id: 'ticket-2', reporterId: 'asker', assigneeId: 'agent-2', status: TicketStatus.IN_PROGRESS }));
+      participantRepo.seed(makeParticipant('ticket-2', 'asker', ParticipantRole.COLLABORATOR));
+      expect(await service.viewer({ ticketId: 'ticket-2', userId: 'asker', workspaceId: 'ws-1', isSystemAdmin: false })).toMatchObject({ isTeam: true });
+    });
+
+    it('can take it while it waits in the queue, still without its internal notes', async () => {
+      memberRepo.seed(makeMember('asker', WorkspaceRole.AGENT));
+      await ticketRepo.create(makeTicket({ reporterId: 'asker', assigneeId: null, status: TicketStatus.OPEN }));
+      expect(await viewer('asker')).toMatchObject({ level: 'full', isTeam: false });
+    });
+
+    it('is the team on it once it is assigned to them', async () => {
+      memberRepo.seed(makeMember('asker', WorkspaceRole.AGENT));
+      await ticketRepo.create(makeTicket({ reporterId: 'asker', assigneeId: 'asker', status: TicketStatus.IN_PROGRESS }));
+      expect(await viewer('asker')).toEqual({ level: 'full', isTeam: true, isStaff: true });
+    });
+
+    it.each([WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR])('a %s who asked for it keeps seeing and managing everything', async (role) => {
+      memberRepo.seed(makeMember('asker', role));
+      await ticketRepo.create(makeTicket({ reporterId: 'asker', assigneeId: 'agent-2', status: TicketStatus.IN_PROGRESS }));
+      expect(await viewer('asker')).toEqual({ level: 'full', isTeam: true, isStaff: true });
+    });
+
+    it('an agent who asked for it cannot make themselves follow it; an admin who asked for it can', async () => {
+      memberRepo.seed(makeMember('asker', WorkspaceRole.AGENT));
+      memberRepo.seed(makeMember('boss', WorkspaceRole.ADMIN));
+      await ticketRepo.create(makeTicket({ reporterId: 'asker', assigneeId: 'agent-2', status: TicketStatus.IN_PROGRESS }));
+      await expect(service.ensureCanFollowThemselves({ ticketId: 'ticket-1', userId: 'asker', workspaceId: 'ws-1', isSystemAdmin: false }))
+        .rejects.toThrow(DomainValidationError);
+      await ticketRepo.create(makeTicket({ id: 'ticket-2', reporterId: 'boss', assigneeId: 'agent-2', status: TicketStatus.IN_PROGRESS }));
+      await expect(service.ensureCanFollowThemselves({ ticketId: 'ticket-2', userId: 'boss', workspaceId: 'ws-1', isSystemAdmin: false }))
+        .resolves.toBeUndefined();
     });
   });
 });

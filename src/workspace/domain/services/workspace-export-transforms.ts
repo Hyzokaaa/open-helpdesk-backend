@@ -138,8 +138,16 @@ const TRANSFORMS: Record<string, Transform> = {
     return data;
   },
   // A 1.23 file written by hand may leave out its newer sections: they count as absent
-  '1.23.0': (data) => withAiResults(withEmailQuotes(withTicketReferences(withTicketReference(withAnalytics(withConfigurationSections(data)))))),
+  '1.23.0': (data) => withTeams(withAiResults(withEmailQuotes(withTicketReferences(withTicketReference(withAnalytics(withConfigurationSections(data))))))),
 };
+
+/** A file from before 1.45 carries no teams, and its departments none. */
+function withTeams(data: WorkspaceExportData): WorkspaceExportData {
+  if (data.teams === undefined) data.teams = [];
+  if (data.teamParticipants === undefined) data.teamParticipants = [];
+  for (const d of data.departments ?? []) if (d && typeof d === 'object' && d.teamIds === undefined) d.teamIds = [];
+  return data;
+}
 
 /** A file without the 1.23 section carries no AI results. */
 function withAiResults(data: WorkspaceExportData): WorkspaceExportData {

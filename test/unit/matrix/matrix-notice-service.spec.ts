@@ -10,7 +10,7 @@ describe('MatrixNoticeService', () => {
   const service = (findByWorkspaceId: (id: string) => Promise<unknown[]>) => {
     const rooms = { findByWorkspaceId: jest.fn(findByWorkspaceId) };
     const none = {} as any;
-    const instance = new MatrixNoticeService(none, none, none, none, rooms as any, none, none, none, none, none, none, none, none, none, none, none);
+    const instance = new MatrixNoticeService(none, none, none, none, rooms as any, none, none, none, none, none, none, none, none, none, none, none, none);
     return { instance, rooms };
   };
 
@@ -30,9 +30,9 @@ describe('MatrixNoticeService', () => {
 
   it('leaves an assignment caused by a status change to that change\'s own notice', async () => {
     const { instance, rooms } = service(async () => []);
-    await instance.onTicketAssigned({ ticketId: 't-1', newAssigneeId: 'u', previousAssigneeId: null, followsStatusChange: true, ...workspace } as any);
+    await instance.onTicketAssigned({ ticketId: 't-1', assignees: [{ type: 'agent', id: 'u' }], previousAssignees: [], followsStatusChange: true, ...workspace } as any);
     expect(rooms.findByWorkspaceId).not.toHaveBeenCalled();
-    await instance.onTicketAssigned({ ticketId: 't-1', newAssigneeId: 'u', previousAssigneeId: null, ...workspace } as any);
+    await instance.onTicketAssigned({ ticketId: 't-1', assignees: [{ type: 'agent', id: 'u' }], previousAssignees: [], ...workspace } as any);
     expect(rooms.findByWorkspaceId).toHaveBeenCalledWith('ws-1');
   });
 });

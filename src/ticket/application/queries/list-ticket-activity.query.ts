@@ -1,4 +1,5 @@
 import { Query } from '../../../shared/domain/query';
+import { AccessDeniedError } from '../../../shared/domain/errors';
 import { AuditLogRepository } from '../../../audit-log/domain/repositories/audit-log.repository';
 import { UserRepository } from '../../../user/domain/repositories/user.repository';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
@@ -48,7 +49,10 @@ export class ListTicketActivityQuery implements Query<Props, TicketActivityItem[
       permission: PERMISSIONS.TICKET_ACTIVITY_VIEW,
       isSystemAdmin: props.isSystemAdmin,
     });
-    await this.ensureTicketAccess.execute(props);
+    // The activity is the team's record (internal notes, notices, rules): an agent who asked for the
+    // ticket sees it as anyone who asks, without it, unless somebody made them follow it
+    const { isTeam } = await this.ensureTicketAccess.viewer(props);
+    if (!isTeam) throw new AccessDeniedError('The activity of this ticket is for the agents working on it');
 
     const result = await this.auditLogRepository.findAll(
       props.workspaceId,

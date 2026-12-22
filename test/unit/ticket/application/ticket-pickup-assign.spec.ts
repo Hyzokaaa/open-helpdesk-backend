@@ -1,3 +1,6 @@
+import { EnsureTicketAssignees } from '../../../../src/ticket/domain/services/ticket-ensure-assignees';
+import { MockTeamRepository } from '../../../mocks/mock-team.repository';
+import { directAgentIds, agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -29,7 +32,7 @@ describe('Picking up and assigning tickets', () => {
       await expect(pickup().execute({ ticketId: 'ticket-a', workspaceId: WS_B, userId: 'agent-b', isSystemAdmin: false }))
         .rejects.toThrow(EntityNotFoundError);
       const ticket = await w.tickets.findById('ticket-a');
-      expect(ticket!.assigneeId).toBeNull();
+      expect(directAgentIds(ticket!)[0] ?? null).toBeNull();
       expect(ticket!.status).toBe(TicketStatus.OPEN);
     });
 
@@ -41,7 +44,7 @@ describe('Picking up and assigning tickets', () => {
     it('an agent of the workspace picks up its open ticket, and it is audited there', async () => {
       const result = await pickup().execute({ ticketId: 'ticket-a', workspaceId: WS_A, userId: 'agent-a', isSystemAdmin: false });
       const pending = await w.ticketStatuses.findDefault(WS_A, TicketStatus.PENDING);
-      expect(result).toEqual({ id: 'ticket-a', status: TicketStatus.PENDING, statusId: pending!.getId(), assigneeId: 'agent-a' });
+      expect(result).toEqual({ id: 'ticket-a', status: TicketStatus.PENDING, statusId: pending!.getId(), assignees: agentAssignees('agent-a') });
       expect(w.audit.entries[0].workspaceId).toBe(WS_A);
     });
 
@@ -50,8 +53,8 @@ describe('Picking up and assigning tickets', () => {
       await new PickupTicketCommand(new PickupTicket(w.tickets, w.statuses()), w.ensurePermission(), w.auditLog(), events)
         .execute({ ticketId: 'ticket-a', workspaceId: WS_A, workspaceName: 'A', workspaceSlug: 'a', userId: 'agent-a', isSystemAdmin: false });
       expect(events.events.map((e) => e.event)).toEqual(['ticket.statusChanged', 'ticket.assigned']);
-      expect(events.events[0].data).toMatchObject({ oldStatus: TicketStatus.OPEN, newStatus: TicketStatus.PENDING, changedById: 'agent-a', assigneeChange: { newAssigneeId: 'agent-a' } });
-      expect(events.events[1].data).toMatchObject({ newAssigneeId: 'agent-a', previousAssigneeId: null, assignedById: 'agent-a', followsStatusChange: true });
+      expect(events.events[0].data).toMatchObject({ oldStatus: TicketStatus.OPEN, newStatus: TicketStatus.PENDING, changedById: 'agent-a', assigneeChange: { assignees: agentAssignees('agent-a') } });
+      expect(events.events[1].data).toMatchObject({ assignees: agentAssignees('agent-a'), previousAssignees: [], assignedById: 'agent-a', followsStatusChange: true });
     });
   });
 
@@ -59,27 +62,27 @@ describe('Picking up and assigning tickets', () => {
     let events: FakeEventPublisher;
     beforeEach(() => { events = new FakeEventPublisher(); });
     const assign = () => new AssignTicketCommand(
-      new AssignTicket(w.tickets, w.statuses()), w.tickets, w.ensurePermission(), events, w.auditLog(), new EnsureTicketAssignee(w.members),
+      new AssignTicket(w.tickets, w.statuses()), w.tickets, w.ensurePermission(), events, w.auditLog(), new EnsureTicketAssignees(new EnsureTicketAssignee(w.members), new MockTeamRepository()),
     );
     const statusEntries = () => w.audit.entries.filter((e) => e.action === AuditAction.TICKET_STATUS_CHANGED).map((e) => e.metadata);
     const props = (assigneeId: string | null) => ({
-      ticketId: 'ticket-a', assigneeId, assigneeLabel: null, previousAssigneeLabel: null,
+      ticketId: 'ticket-a', assignees: agentAssignees(assigneeId), labelOf: async () => null,
       workspaceId: WS_A, workspaceName: 'A', workspaceSlug: 'a', userId: 'admin-a', isSystemAdmin: false,
     });
 
     it('a ticket of workspace A cannot be handed to an agent of workspace B', async () => {
       await expect(assign().execute(props('agent-b'))).rejects.toThrow(DomainValidationError);
-      expect((await w.tickets.findById('ticket-a'))!.assigneeId).toBeNull();
+      expect(directAgentIds((await w.tickets.findById('ticket-a'))!)[0] ?? null).toBeNull();
     });
 
     it('a ticket cannot be assigned to a plain user, who could then manage it', async () => {
       await expect(assign().execute(props('user-a'))).rejects.toThrow(DomainValidationError);
-      expect((await w.tickets.findById('ticket-a'))!.assigneeId).toBeNull();
+      expect(directAgentIds((await w.tickets.findById('ticket-a'))!)[0] ?? null).toBeNull();
     });
 
     it('an agent of the workspace can be assigned, and a ticket can still be unassigned', async () => {
-      expect((await assign().execute(props('agent-a'))).assigneeId).toBe('agent-a');
-      expect((await assign().execute(props(null))).assigneeId).toBeNull();
+      expect((await assign().execute(props('agent-a'))).assignees).toEqual([{ type: 'agent', id: 'agent-a' }]);
+      expect((await assign().execute(props(null))).assignees).toEqual([]);
     });
 
     it('assigning an open ticket makes it pending, and leaving it unassigned opens it again, both audited', async () => {
@@ -116,7 +119,7 @@ describe('Picking up and assigning tickets', () => {
     it('the assigned agent lets go of their own ticket, without being able to assign', async () => {
       await assign().execute(props('agent-a'));
       const result = await assign().execute({ ...props(null), userId: 'agent-a' });
-      expect(result.assigneeId).toBeNull();
+      expect(directAgentIds(result)[0] ?? null).toBeNull();
       expect(w.audit.entries.filter((e) => e.action === AuditAction.TICKET_ASSIGNED).at(-1)!.userId).toBe('agent-a');
     });
 
@@ -126,7 +129,7 @@ describe('Picking up and assigning tickets', () => {
       await expect(assign().execute({ ...props(null), userId: 'agent-a' })).rejects.toThrow(AccessDeniedError);
       await assign().execute(props('agent-a'));
       await expect(assign().execute({ ...props('agent2-a'), userId: 'agent-a' })).rejects.toThrow(AccessDeniedError);
-      expect((await w.tickets.findById('ticket-a'))!.assigneeId).toBe('agent-a');
+      expect(directAgentIds((await w.tickets.findById('ticket-a'))!)[0] ?? null).toBe('agent-a');
     });
   });
 });

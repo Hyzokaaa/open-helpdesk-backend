@@ -1,3 +1,4 @@
+import { directAgentIds, agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -99,6 +100,20 @@ describe('Transfer requests', () => {
     });
   });
 
+  describe('offered to the agent who asked for it', () => {
+    it('does not make them follow it: they read it already, and following would show its internal notes before they take it', async () => {
+      await w.tickets.create(makeTicket({ id: 'ticket-asked', reporterId: 'agent2-a', assigneeId: 'agent-a', status: TicketStatus.IN_PROGRESS }));
+      const create = new CreateTransferRequestCommand(
+        new CreateTransferRequest(w.ids, w.tickets, requests),
+        w.ensurePermission(), w.ensureTicketAccess(), new EnsureTicketAssignee(w.members),
+        w.tickets, w.users, events, w.auditLog(), new FollowTicket(new AddTicketParticipant(w.ids, w.participants), w.auditLog(), w.users),
+      );
+      const result = await create.execute({ ticketId: 'ticket-asked', targetUserId: 'agent2-a', ...ws(WS_A), userId: 'agent-a', isSystemAdmin: false });
+      expect(result.status).toBe('pending');
+      expect(await w.participants.exists('ticket-asked', 'agent2-a')).toBe(false);
+    });
+  });
+
   describe('pending read', () => {
     const query = () => new GetPendingTransferRequestQuery(requests, w.users, w.ensureTicketAccess());
 
@@ -118,7 +133,7 @@ describe('Transfer requests', () => {
       requests.seed(makeRequest({ id: 'req-b', ticketId: 'ticket-b', requesterId: 'agent-x', targetUserId: 'agent-b' }));
       await expect(accept().execute({ ticketId: 'ticket-b', requestId: 'req-b', ...ws(WS_A), userId: 'agent-b', isSystemAdmin: false }))
         .rejects.toThrow(EntityNotFoundError);
-      expect((await w.tickets.findById('ticket-b'))!.assigneeId).toBe('agent-b');
+      expect(directAgentIds((await w.tickets.findById('ticket-b'))!)[0] ?? null).toBe('agent-b');
       expect((await requests.findById('req-b'))!.status).toBe(TransferRequestStatus.PENDING);
     });
 
@@ -140,7 +155,7 @@ describe('Transfer requests', () => {
       await expect(reject().execute({ ticketId: 'ticket-a', requestId: 'req-a', ...ws(WS_A), userId: 'agent-b', isSystemAdmin: false }))
         .rejects.toThrow(AccessDeniedError);
       const result = await accept().execute({ ticketId: 'ticket-a', requestId: 'req-a', ...ws(WS_A), userId: 'agent2-a', isSystemAdmin: false });
-      expect(result).toEqual({ id: 'ticket-a', assigneeId: 'agent2-a', status: 'accepted' });
+      expect(result).toEqual({ id: 'ticket-a', assignees: agentAssignees('agent2-a'), status: 'accepted' });
     });
 
     it('an accepted transfer is told as an assignment, so rooms, webhooks and screens hear of it', async () => {
@@ -148,7 +163,7 @@ describe('Transfer requests', () => {
       await accept().execute({ ticketId: 'ticket-a', requestId: 'req-a', ...ws(WS_A), userId: 'agent2-a', isSystemAdmin: false });
       expect(events.events.map((e) => e.event)).toEqual(['transfer-request.resolved', 'ticket.assigned']);
       expect(events.events[1].data).toEqual({
-        ticketId: 'ticket-a', ticketName: expect.any(String), newAssigneeId: 'agent2-a', previousAssigneeId: 'agent-a', assignedById: 'agent2-a',
+        ticketId: 'ticket-a', ticketName: expect.any(String), assignees: agentAssignees('agent2-a'), previousAssignees: agentAssignees('agent-a'), assignedById: 'agent2-a',
         ...ws(WS_A), fromTransfer: true,
       });
     });

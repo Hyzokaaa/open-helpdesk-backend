@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
 import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -25,7 +26,7 @@ const BY_IMPORT: CustomerNotices = { muted: 'all', setBy: { by: 'import', at: '2
 function ticket(id: string, overrides: Partial<{ workspaceId: string; mailboxId: string | null; status: TicketStatus; deletedAt: Date | null; customerNotices: CustomerNotices }> = {}): Ticket {
   return new Ticket({
     id, name: 'Printer', description: '', priority: TicketPriority.MEDIUM, status: overrides.status ?? TicketStatus.OPEN, statusId: 'status',
-    categoryId: 'cat', workspaceId: overrides.workspaceId ?? WS, reporterId: 'reporter', assigneeId: null, ticketNumber: 1,
+    categoryId: 'cat', workspaceId: overrides.workspaceId ?? WS, reporterId: 'reporter', assignees: agentAssignees(null), ticketNumber: 1,
     tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
     createdAt: null, deletedAt: overrides.deletedAt ?? null,
     mailboxId: overrides.mailboxId === undefined ? MAILBOX : overrides.mailboxId,
@@ -151,7 +152,7 @@ describe('A mailbox that sends nothing needs no outbound of its own', () => {
     expect(created.smtpHost).toBeNull();
     expect(created.customerNotices).toEqual({ muted: 'all' });
     // No workspace sender: it has no SMTP of its own to send with
-    expect(created.smtpConfig(null)).toBeNull();
+    expect(created.smtpConfig()).toBeNull();
   });
 
   it('is edited back to sending as the workspace from its own server', async () => {

@@ -7,7 +7,7 @@ import { SaveSentCopy } from '../../mailbox/domain/services/mailbox-save-sent-co
 import { CreateAuditLogEntry } from '../../audit-log/domain/services/audit-log-create';
 import { TypeOrmMailboxRepository } from '../../mailbox/infrastructure/typeorm/repositories/typeorm-mailbox.repository';
 import { TypeOrmWorkspaceEmailSenderRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-email-sender.repository';
-import { EmailOptOuts, isCustomerSide, mutedNoticeOf, recordOptedOut } from '../domain/services/email-opt-outs';
+import { EmailOptOuts, isCustomerSideOf, mutedNoticeOf, recordOptedOut } from '../domain/services/email-opt-outs';
 import { TypeOrmWorkspaceMemberRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
@@ -107,9 +107,10 @@ export class CsatSurveyHandler implements OnModuleInit {
     const creator = await this.userRepository.findById(ticket.reporterId);
     if (!creator) return;
 
-    // A survey is for customers only: someone of the team who opened the ticket is never asked to rate it
+    // A survey is for the ticket's customer side: someone of the team who asked for something is
+    // asked as anyone who asks, but never who had it assigned (they would rate themselves)
     const member = await this.memberRepository.findByWorkspaceAndUser(event.workspaceId, creator.getId());
-    if (!member || !isCustomerSide(member, creator)) return;
+    if (!member || !isCustomerSideOf(ticket, member, creator)) return;
 
     const prefs = await this.preferenceRepository.findByUserId(creator.getId());
     if (prefs && !prefs.emailCsatSurvey) return;

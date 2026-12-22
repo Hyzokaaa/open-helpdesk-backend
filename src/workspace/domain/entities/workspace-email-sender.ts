@@ -78,7 +78,7 @@ export class WorkspaceEmailSender {
    * start, nothing is saved here; should that mailbox not load, the installation sends instead.
    */
   hasServer(): boolean {
-    return !!this.mailbox?.smtpConfig(null) || !!this.smtpHost?.trim();
+    return !!this.mailbox?.smtpConfig() || !!this.smtpHost?.trim();
   }
 
   /**
@@ -87,7 +87,7 @@ export class WorkspaceEmailSender {
    * failures are shown on that mailbox.
    */
   sendingMailbox(): Mailbox | null {
-    return this.mailbox?.smtpConfig(null) ? this.mailbox : null;
+    return this.mailbox?.smtpConfig() ? this.mailbox : null;
   }
 
   /**
@@ -96,7 +96,7 @@ export class WorkspaceEmailSender {
    * mailbox could not be loaded falls back to what is saved, so it never stops every email at once.
    */
   getSmtpConfig(): SmtpConfig {
-    const linked = this.mailbox?.smtpConfig(null);
+    const linked = this.mailbox?.smtpConfig();
     if (linked) return linked;
 
     const email = this.fromEmail || this.smtpFrom;

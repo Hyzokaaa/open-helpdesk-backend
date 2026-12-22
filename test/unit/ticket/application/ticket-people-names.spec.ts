@@ -7,6 +7,10 @@ import { FakeS3Storage } from '../../../mocks/fake-s3-storage';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { MockCommentRepository } from '../../../mocks/mock-comment.repository';
 import { TicketWorld, WS_A, makeTicket, makeUser } from './ticket-security-fixtures';
+import { TicketParticipant } from '../../../../src/ticket/domain/entities/ticket-participant';
+import { ParticipantRole } from '../../../../src/ticket/domain/enums/participant-role.enum';
+import { Team } from '../../../../src/team/domain/entities/team';
+import { MockTeamRepository } from '../../../mocks/mock-team.repository';
 
 // A customer (USER role) cannot list the workspace members, so the ticket and its
 // comments carry the names of the people involved — and nothing else about them.
@@ -65,11 +69,27 @@ describe('People named on a ticket', () => {
     const ticket = await query.execute({ ticketId: 'ticket-a', ...customer });
 
     expect(ticket.reporter).toEqual({ id: 'customer', firstName: 'customer', lastName: 'Test' });
-    expect(ticket.assignee).toEqual({ id: 'agent', firstName: 'agent', lastName: 'Test' });
+    expect(ticket.assignees).toEqual([{ type: 'agent', id: 'agent', firstName: 'agent', lastName: 'Test' }]);
     expect(ticket.registeredBy).toBeNull();
     expect(ticket.resolvedBy).toBeNull();
     expect(ticket.reporterId).toBe('customer');
     expect(JSON.stringify(ticket)).not.toContain('@example.com');
+  });
+
+  it('names the teams it is assigned to for all the staff, also an agent who only follows it, and never for its customer', async () => {
+    world.member('follower', WorkspaceRole.AGENT);
+    const teams = new MockTeamRepository();
+    await teams.create(new Team({ id: 'l2', name: 'Level 2', description: null, workspaceId: WS_A }));
+    const ticket = (await world.tickets.findById('ticket-a'))!;
+    ticket.assignees = [{ type: 'team', id: 'l2' }];
+    await world.tickets.update(ticket);
+    await world.participants.add(new TicketParticipant({ id: 'p-1', ticketId: 'ticket-a', userId: 'follower', role: ParticipantRole.FOLLOWER }));
+    const query = new GetTicketQuery(world.tickets, world.ensureTicketAccess(), new SummarizeUsers(world.users), undefined, undefined, undefined, undefined, undefined, teams);
+
+    const forFollower = await query.execute({ ticketId: 'ticket-a', userId: 'follower', workspaceId: WS_A, isSystemAdmin: false });
+    expect(forFollower.viewerIsTeam).toBe(false);
+    expect(forFollower.assignees).toEqual([{ type: 'team', id: 'l2', name: 'Level 2' }]);
+    expect((await query.execute({ ticketId: 'ticket-a', ...customer })).assignees).toEqual([]);
   });
 
   it('names every comment author, including people no longer in the workspace', async () => {

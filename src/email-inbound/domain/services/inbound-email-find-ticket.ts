@@ -1,5 +1,7 @@
+import { agentAssignees, isDirectAssignee } from '../../../ticket/domain/ticket-assignees';
 import { Ticket } from '../../../ticket/domain/entities/ticket';
 import { TicketRepository } from '../../../ticket/domain/repositories/ticket.repository';
+import { TicketTeamParticipantRepository } from '../../../ticket/domain/repositories/ticket-team-participant.repository';
 import { TicketParticipantRepository } from '../../../ticket/domain/repositories/ticket-participant.repository';
 import { CommentRepository } from '../../../comment/domain/repositories/comment.repository';
 import { ThreadIds } from '../../../email/domain/ticket-email-thread';
@@ -26,6 +28,8 @@ export class FindRepliedTicket {
     private readonly ticketRepository: TicketRepository,
     private readonly commentRepository?: CommentRepository,
     private readonly participantRepository?: TicketParticipantRepository,
+    /** Teams following or collaborating: their staff take part in it too. */
+    private readonly teamParticipants?: TicketTeamParticipantRepository,
   ) {}
 
   async execute(props: FindRepliedTicketProps): Promise<Ticket | null> {
@@ -65,7 +69,10 @@ export class FindRepliedTicket {
   }
 
   private async takesPart(ticket: Ticket, userId: string): Promise<boolean> {
-    if (ticket.reporterId === userId || ticket.assigneeId === userId) return true;
+    if (ticket.reporterId === userId || isDirectAssignee(ticket, userId)) return true;
+    // A member of a team it is assigned to has it too
+    if (await this.ticketRepository.isAssignedTo(ticket.getId(), userId)) return true;
+    if (await this.teamParticipants?.roleThroughTeams(ticket.getId(), userId)) return true;
     if (!this.participantRepository) return false;
     const participants = await this.participantRepository.findByTicketId(ticket.getId());
     return participants.some((p) => p.userId === userId);

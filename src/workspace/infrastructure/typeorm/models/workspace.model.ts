@@ -14,6 +14,9 @@ import { TicketOpenMode } from '../../../../config/domain/enums/ticket-open-mode
 @Index('IDX_workspaces_purge_at', ['purgeAt'])
 // One domain, one workspace: the one that proved it its own (an unverified claim blocks nobody)
 @Index('IDX_workspaces_verified_custom_domain', ['customDomain'], { unique: true, where: '"customDomainVerified" = true AND "customDomain" IS NOT NULL' })
+// Trigram indexes on nameSearch and slugSearch, built by AddConfusableSearchText (gin_trgm_ops, which @Index cannot declare)
+@Index('IDX_workspaces_name_search_trgm', { synchronize: false })
+@Index('IDX_workspaces_slug_search_trgm', { synchronize: false })
 export class WorkspaceModel {
   @PrimaryColumn()
   id!: string;
@@ -26,6 +29,14 @@ export class WorkspaceModel {
 
   @Column({ default: '' })
   description!: string;
+
+  /** The name folded for the administrators' search (shared/domain/search-text), kept by the repository. */
+  @Column({ type: 'varchar', default: '' })
+  nameSearch!: string;
+
+  /** The slug folded the same way; apart from nameSearch because the slug only changes through changeSlug. */
+  @Column({ type: 'varchar', default: '' })
+  slugSearch!: string;
 
   @Column({ type: 'varchar', nullable: true })
   accountId!: string | null;

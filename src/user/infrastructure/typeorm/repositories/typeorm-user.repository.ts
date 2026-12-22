@@ -9,6 +9,7 @@ import { UserSignupMethod } from '../../../domain/enums/user-signup-method.enum'
 import { PaginatedResult } from '../../../../shared/domain/paginated-result';
 import { LIKE_ESCAPE, startsWithPattern } from '../../../../shared/infrastructure/typeorm/like-pattern';
 import { UserDirectoryFilter, UserDirectoryStatus } from '../../../domain/user-directory';
+import { userSearchText } from '../../../../shared/domain/search-text';
 import { applyUserDirectoryFilter, orderUserDirectory, userFullName } from './user-directory-query';
 
 @Injectable()
@@ -138,6 +139,7 @@ export class TypeOrmUserRepository implements UserRepository {
     model.password = user.password;
     model.firstName = user.firstName;
     model.lastName = user.lastName;
+    model.searchText = userSearchText(user.firstName, user.lastName, user.email);
     model.isActive = user.isActive;
     model.suspendedReason = user.suspendedReason;
     model.activeBeforeSuspension = user.activeBeforeSuspension;

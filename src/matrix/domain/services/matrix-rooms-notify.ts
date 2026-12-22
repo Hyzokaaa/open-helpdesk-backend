@@ -1,4 +1,7 @@
+import { TicketAssignee, hasAssignees } from '../../../ticket/domain/ticket-assignees';
+import { TeamRepository } from '../../../team/domain/repositories/team.repository';
 import { commentPreview } from '../../../comment/domain/comment-preview';
+import { isRequesterOnly } from '../../../ticket/domain/ticket-requester-side';
 import { LocalizedName, nameIn } from '../../../shared/domain/localized-name';
 import { TicketRepository } from '../../../ticket/domain/repositories/ticket.repository';
 import { Ticket } from '../../../ticket/domain/entities/ticket';
@@ -44,11 +47,11 @@ export interface StatusMove {
 export type MatrixTicketChange =
   | { event: MatrixNoticeEvent.TICKET_CREATED }
   /** statusChange: the same assignment also moved the status. */
-  | { event: MatrixNoticeEvent.TICKET_ASSIGNED; assigneeId: string | null; statusChange?: StatusMove }
+  | { event: MatrixNoticeEvent.TICKET_ASSIGNED; assignees: TicketAssignee[]; previousAssignees?: TicketAssignee[]; statusChange?: StatusMove }
   /** assigneeChange: the same status change also moved the assignee. */
-  | ({ event: MatrixNoticeEvent.STATUS_CHANGED; reopened: boolean; actorId: string | null; assigneeChange?: { newAssigneeId: string | null } } & StatusMove)
+  | ({ event: MatrixNoticeEvent.STATUS_CHANGED; reopened: boolean; actorId: string | null; assigneeChange?: { assignees: TicketAssignee[]; previousAssignees?: TicketAssignee[] } } & StatusMove)
   /** Any comment: told as a customer reply or a team comment depending on who wrote it. */
-  | { event: MatrixNoticeEvent.CUSTOMER_REPLY; authorId: string; commentId: string; commentText: string }
+  | { event: MatrixNoticeEvent.CUSTOMER_REPLY; authorId: string; commentId: string; commentText: string; /** An internal note: always the team's. */ internal?: boolean }
   | { event: MatrixNoticeEvent.SLA_BREACHED; target: 'first-response' | 'resolution' };
 
 interface Target {
@@ -61,7 +64,7 @@ interface Target {
 type Props = MatrixTicketChange & Target;
 
 /** A change once its author is known: a comment by the team is not a customer reply. */
-type Change = (MatrixTicketChange | { event: MatrixNoticeEvent.TEAM_COMMENT; authorId: string; commentId: string; commentText: string }) & Target;
+type Change = (MatrixTicketChange | { event: MatrixNoticeEvent.TEAM_COMMENT; authorId: string; commentId: string; commentText: string; internal?: boolean }) & Target;
 
 /**
  * Tells the workspace's rooms that hear of this kind of change about it, in the workspace's
@@ -81,6 +84,8 @@ export class NotifyMatrixRooms {
     private readonly throttle: MatrixNoticeThrottle,
     private readonly deliver: DeliverMatrixNotice,
     private readonly files: MatrixFileSource,
+    /** Names the teams a ticket is assigned to; without it they show as "a team". */
+    private readonly teamRepository?: TeamRepository,
   ) {}
 
   async execute(given: Props): Promise<number> {
@@ -89,11 +94,11 @@ export class NotifyMatrixRooms {
 
     const ticket = await this.ticketRepository.findById(given.ticketId);
     if (!ticket || ticket.workspaceId !== given.workspaceId || ticket.deletedAt) return 0;
-    const props = await this.classify(given);
+    const props = await this.classify(given, ticket);
     // What the ticket turns off for its team stays out of the rooms too
     const kind = this.teamNoticeOf(props);
     if (kind && isTeamNoticeMuted(ticket.teamNotices, TeamNoticeChannel.ROOMS, kind)) return 0;
-    const targets = matrixRoomsToTell(rooms.filter((r) => matrixRoomCovers(r, ticket) && hears(r, props, ticket)));
+    const targets = matrixRoomsToTell(rooms.filter((r) => matrixRoomCovers(r, ticket, leavingOf(props)) && hears(r, props, ticket)));
     if (targets.length === 0 || !isNews(props, ticket)) return 0;
 
     const bot = await new ResolveMatrixBot(this.botRepository).execute(props.workspaceId);
@@ -107,8 +112,11 @@ export class NotifyMatrixRooms {
     let sent = 0;
     for (const room of targets) {
       if (!this.throttle.take(room.getId())) continue;
+      // An internal note's text and files only reach the room of a team that has the ticket: its
+      // people read its notes. Any other room hears that there is one, and nothing of it
+      const roomFiles = showsNote(room, props, ticket) ? files : [];
       const notice = await this.notice(props, ticket, room, lang, url);
-      if (files.length > 0) notice.details.push(matrixText(lang, files.length === 1 ? 'filesOne' : 'filesMany', { count: files.length }));
+      if (roomFiles.length > 0) notice.details.push(matrixText(lang, roomFiles.length === 1 ? 'filesOne' : 'filesMany', { count: roomFiles.length }));
       const result = await this.deliver.execute({
         room,
         bot,
@@ -119,7 +127,7 @@ export class NotifyMatrixRooms {
       });
       if (!result.sent) continue;
       sent++;
-      if (room.includeFiles) await this.sendFiles(room, bot, result.eventId, files, txnId, lang);
+      if (room.includeFiles && roomFiles.length > 0) await this.sendFiles(room, bot, result.eventId, roomFiles, txnId, lang);
     }
     return sent;
   }
@@ -137,9 +145,10 @@ export class NotifyMatrixRooms {
     }
   }
 
-  /** A comment is a customer reply unless the team wrote it. */
-  private async classify(props: Props): Promise<Change> {
-    if (props.event !== MatrixNoticeEvent.CUSTOMER_REPLY || !(await this.isTeam(props.workspaceId, props.authorId))) return props;
+  /** A comment is a customer reply unless the team wrote it; its requester writes as anyone who asks, also when on the team. */
+  private async classify(props: Props, ticket: Ticket | null): Promise<Change> {
+    if (props.event !== MatrixNoticeEvent.CUSTOMER_REPLY) return props;
+    if (!props.internal && (isRequesterOnly(ticket, props.authorId) || !(await this.isTeam(props.workspaceId, props.authorId)))) return props;
     return { ...props, event: MatrixNoticeEvent.TEAM_COMMENT };
   }
 
@@ -183,8 +192,8 @@ export class NotifyMatrixRooms {
       case MatrixNoticeEvent.TICKET_CREATED:
         return { ...base, icon: '🎫', headline: matrixText(lang, 'created', { ref }), excerpt: excerpt(ticket.description) };
       case MatrixNoticeEvent.TICKET_ASSIGNED: {
-        const assignee = props.assigneeId ? await this.userRepository.findById(props.assigneeId) : null;
-        const headline = assignee ? matrixText(lang, 'assigned', { ref, name: nameOf(assignee) }) : matrixText(lang, 'unassigned', { ref });
+        const names = await this.assigneeNames(props.assignees);
+        const headline = names ? matrixText(lang, 'assigned', { ref, name: names }) : matrixText(lang, 'unassigned', { ref });
         const status = props.statusChange ? move(lang, props.statusChange) : null;
         return { ...base, icon: '👤', headline: status ? `${headline} · ${status}` : headline };
       }
@@ -193,24 +202,43 @@ export class NotifyMatrixRooms {
         const status = move(lang, props);
         let headline = matrixText(lang, props.reopened ? 'reopened' : 'status', { ref, move: status });
         if (props.assigneeChange) {
-          const assignee = props.assigneeChange.newAssigneeId ? await this.userRepository.findById(props.assigneeChange.newAssigneeId) : null;
-          headline += ` · ${assignee ? matrixText(lang, 'assignedTo', { name: nameOf(assignee) }) : matrixText(lang, 'leftUnassigned')}`;
+          const names = await this.assigneeNames(props.assigneeChange.assignees);
+          headline += ` · ${names ? matrixText(lang, 'assignedTo', { name: names }) : matrixText(lang, 'leftUnassigned')}`;
         }
         return { ...base, icon: props.reopened ? '🔁' : '🔄', headline, details: actor ? [...details, matrixText(lang, 'by', { value: nameOf(actor) })] : details };
       }
       case MatrixNoticeEvent.TEAM_COMMENT: {
         const author = await this.userRepository.findById(props.authorId);
-        return { ...base, icon: '🗨️', headline: matrixText(lang, 'teamComment', { name: author ? nameOf(author) : '?', ref }), excerpt: excerpt(props.commentText) };
+        const name = author ? nameOf(author) : '?';
+        if (props.internal) {
+          return { ...base, icon: '📝', headline: matrixText(lang, 'internalNote', { name, ref }), excerpt: showsNote(room, props, ticket) ? excerpt(props.commentText) : null };
+        }
+        return { ...base, icon: '🗨️', headline: matrixText(lang, 'teamComment', { name, ref }), excerpt: excerpt(props.commentText) };
       }
       case MatrixNoticeEvent.CUSTOMER_REPLY: {
         const author = await this.userRepository.findById(props.authorId);
         const name = author ? nameOf(author) : '?';
-        const headline = ticket.assigneeId ? matrixText(lang, 'reply', { name, ref }) : matrixText(lang, 'replyUnattended', { name, ref });
-        return { ...base, icon: ticket.assigneeId ? '💬' : '📣', headline, excerpt: excerpt(props.commentText) };
+        const headline = hasAssignees(ticket) ? matrixText(lang, 'reply', { name, ref }) : matrixText(lang, 'replyUnattended', { name, ref });
+        return { ...base, icon: hasAssignees(ticket) ? '💬' : '📣', headline, excerpt: excerpt(props.commentText) };
       }
       case MatrixNoticeEvent.SLA_BREACHED:
         return { ...base, icon: '⏰', headline: matrixText(lang, props.target === 'first-response' ? 'slaFirstResponse' : 'slaResolution', { ref }) };
     }
+  }
+
+  /** "Ana López, Level 1": who it is assigned to; null for nobody. */
+  private async assigneeNames(assignees: TicketAssignee[]): Promise<string | null> {
+    const names: string[] = [];
+    for (const a of assignees) {
+      if (a.type === 'agent') {
+        const user = await this.userRepository.findById(a.id);
+        if (user) names.push(nameOf(user));
+      } else {
+        const team = this.teamRepository ? await this.teamRepository.findById(a.id) : null;
+        names.push(team?.name ?? 'a team');
+      }
+    }
+    return names.length ? names.join(', ') : null;
   }
 
   private async isTeam(workspaceId: string, userId: string): Promise<boolean> {
@@ -221,11 +249,24 @@ export class NotifyMatrixRooms {
   }
 }
 
+/** Whether a room may read what the change says: anything but an internal note, which only a team's room that has the ticket reads. */
+function showsNote(room: MatrixRoom, change: Change, ticket: Ticket): boolean {
+  if (change.event !== MatrixNoticeEvent.TEAM_COMMENT || !change.internal) return true;
+  return !!room.teamId && ticket.assignees.some((a) => a.type === 'team' && a.id === room.teamId);
+}
+
 /** Leaves out what is not news: a ticket from an old email. */
 function isNews(change: Change, ticket: Ticket): boolean {
   if (change.event !== MatrixNoticeEvent.TICKET_CREATED) return true;
   const origin = ticket.originDate ?? ticket.createdAt;
   return !origin || Date.now() - origin.getTime() < HISTORICAL_AFTER_MS;
+}
+
+/** Who had the ticket before a change that moves its assignees: a team's room hears that it lost it. */
+function leavingOf(change: Change): TicketAssignee[] {
+  if (change.event === MatrixNoticeEvent.TICKET_ASSIGNED) return change.previousAssignees ?? [];
+  if (change.event === MatrixNoticeEvent.STATUS_CHANGED) return change.assigneeChange?.previousAssignees ?? [];
+  return [];
 }
 
 /**
@@ -236,7 +277,7 @@ function hears(room: MatrixRoom, change: Change, ticket: Ticket): boolean {
   if (room.events.includes(change.event)) return true;
   switch (change.event) {
     case MatrixNoticeEvent.CUSTOMER_REPLY:
-      return !ticket.assigneeId && room.events.includes(MatrixNoticeEvent.UNATTENDED_REPLY);
+      return !hasAssignees(ticket) && room.events.includes(MatrixNoticeEvent.UNATTENDED_REPLY);
     case MatrixNoticeEvent.TICKET_ASSIGNED:
       return !!change.statusChange && room.events.includes(MatrixNoticeEvent.STATUS_CHANGED);
     case MatrixNoticeEvent.STATUS_CHANGED:

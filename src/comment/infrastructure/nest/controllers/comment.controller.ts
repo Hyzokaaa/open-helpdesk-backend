@@ -1,3 +1,8 @@
+import { ResolveAssigneePeople } from '../../../../ticket/domain/services/ticket-assignee-people-resolve';
+import { TicketTeamParticipate } from '../../../../ticket/domain/services/ticket-team-participate';
+import { TypeOrmTeamRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team.repository';
+import { TypeOrmTeamMemberRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
+import { TypeOrmTicketTeamParticipantRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
 import {
   Body,
   Controller,
@@ -69,6 +74,9 @@ export class CommentController {
     @Inject() private readonly attachmentRepository: TypeOrmAttachmentRepository,
     @Inject() private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
+    @Inject() private readonly teamRepository: TypeOrmTeamRepository,
+    @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
   ) {}
 
   @Post()
@@ -80,7 +88,7 @@ export class CommentController {
   ) {
     const service = new CreateComment(this.idGenerator, this.commentRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const followTicket = new FollowTicket(new AddTicketParticipant(this.idGenerator, this.participantRepository), auditLog, this.userRepository);
+    const followTicket = new FollowTicket(new AddTicketParticipant(this.idGenerator, this.participantRepository), auditLog, this.userRepository, this.participantRepository);
     const command = new CreateCommentCommand(
       service,
       this.createEnsureTicketAccess(),
@@ -97,6 +105,10 @@ export class CommentController {
       this.createSendAs(auditLog),
       this.createRecordReply(auditLog),
       new IsWorkspaceTeamMember(this.memberRepository, this.userRepository),
+      {
+        participate: new TicketTeamParticipate(this.idGenerator, this.ticketTeamParticipantRepository, this.teamRepository, auditLog),
+        people: new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository),
+      },
     );
     return command.execute({
       content: body.content,
@@ -211,7 +223,7 @@ export class CommentController {
 
   private createEnsureTicketAccess() {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
-    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository);
+    return new EnsureTicketAccess(this.ticketRepository, ensurePermission, this.participantRepository, this.ticketTeamParticipantRepository);
   }
 
   private async resolveWorkspace(slug: string) {

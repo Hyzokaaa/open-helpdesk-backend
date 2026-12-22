@@ -1,3 +1,4 @@
+import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { EnsureTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-ensure';
 import { ResolveTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-resolve';
 import { RevokeTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-revoke';
@@ -151,7 +152,7 @@ describe('Ticket portal links', () => {
       const inB = await ensure().execute({ ticketId: 'ticket-b', userId: 'colleague' });
       const other = await ensure().execute({ ticketId: 'ticket-a', userId: 'reporter' });
 
-      await new PortalAccessCleanupService(accesses as any).onMemberRemoved({ workspaceId: 'ws-a', userId: 'colleague' });
+      await new PortalAccessCleanupService(accesses as any).onMemberRemoved({ workspaceId: 'ws-a', userId: 'colleague', role: WorkspaceRole.AGENT });
 
       expect(await accesses.findByToken(inA.token)).toBeNull();
       expect(await accesses.findByToken(inB.token)).not.toBeNull();

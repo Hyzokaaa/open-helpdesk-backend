@@ -140,7 +140,7 @@ describe('A status change email asks for the status-changed kind', () => {
 describe('A reopened email asks for the reopened kind', () => {
   const event: TicketReopenedEvent = {
     ticketId: 't-1', ticketName: 'Printer', oldStatus: TicketStatus.RESOLVED, newStatus: TicketStatus.IN_PROGRESS, oldStatusId: 'a', newStatusId: 'b',
-    reopenedById: 'agent', byRequester: false, reason: 'not-fixed', note: '', previousResolvedById: null, assigneeId: null, reopenCount: 1,
+    reopenedById: 'agent', byRequester: false, reason: 'not-fixed', note: '', previousResolvedById: null, assignees: [], reopenCount: 1,
     workspaceId: WS, workspaceName: 'Acme', workspaceSlug: 'acme',
   } as TicketReopenedEvent;
   const handler = (d: Deps) => new TicketReopenedHandler(

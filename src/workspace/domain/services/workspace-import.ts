@@ -1,3 +1,5 @@
+import { assignValue, parseAssignTargets } from '../../../email-rule/domain/email-rule-actions';
+import { sendAsAddress } from '../../../mailbox/domain/mailbox-sending';
 import { TicketAiResultKind } from '../../../ticket/domain/enums/ticket-ai-result-kind.enum';
 import { aiSourceHash } from '../../../ticket/domain/ticket-ai-source';
 import { languageName } from '../../../ai/domain/language-name';
@@ -8,7 +10,8 @@ import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { WorkspaceExportAttachment, WorkspaceExportData, WorkspaceExportEmailSender, WorkspaceExportEmailTemplates, WorkspaceExportOrganization } from '../workspace-export';
 import { applyTransforms } from './workspace-export-transforms';
-import { ExtractMentions } from '../../../comment/domain/services/comment-extract-mentions';
+import { ExtractMentions, TEAM_MENTION } from '../../../comment/domain/services/comment-extract-mentions';
+import { mentionMarkup, replaceMentions } from '../../../comment/domain/mention-markup';
 import { DomainValidationError } from '../../../shared/domain/errors';
 import { WorkspaceRole } from '../enums/workspace-role.enum';
 import { TicketPriority } from '../../../ticket/domain/enums/ticket-priority.enum';
@@ -21,6 +24,7 @@ import { CustomFieldType } from '../../../custom-field/domain/enums/custom-field
 import { KbArticleStatus } from '../../../knowledge-base/domain/enums/kb-article-status.enum';
 import { KB_SANITIZE_OPTIONS } from '../../../knowledge-base/domain/services/kb-article-create';
 import { sanitizeHtml } from '../../../shared/domain/sanitize-html';
+import { searchText, userSearchText } from '../../../shared/domain/search-text';
 import { EMAIL_TEMPLATE_KINDS, EmailTemplateKind, fieldsOf } from '../../../email-template/domain/email-template-kind';
 import { cleanTexts, problemsIn } from '../../../email-template/domain/email-template-text';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
@@ -61,6 +65,7 @@ export interface ImportResult {
   membersAdded: number;
   organizationsImported: number;
   departmentsImported: number;
+  teamsImported: number;
   tagsImported: number;
   /** The workspace's own ticket statuses created here (built-in ones map onto the target's). */
   ticketStatusesImported: number;
@@ -357,9 +362,6 @@ const EXISTING_ATTACHMENTS_SQL = `SELECT id, "ticketId", "originalName", size FR
 const sameAttachment = (a: WorkspaceExportAttachment) => (row: ExistingAttachment) =>
   row.originalName === (a.originalName || a.fileName || 'file') && Number(row.size) === Number(a.size);
 
-/** The markup ExtractMentions reads: `@[Display Name](userId)`. */
-const MENTION_MARKUP = /@\[([^\]]+)\]\(([^)]+)\)/g;
-
 const extractMentions = new ExtractMentions();
 
 /** Files exported before 1.14 may carry mentionedUserIds as the raw comma-joined column text. */
@@ -462,7 +464,18 @@ function validateExportData(data: WorkspaceExportData): void {
     text(d, p, 'name');
     optionalText(d, p, 'description');
     if (!Array.isArray(d.memberEmails) || !d.memberEmails.every(isText)) fail(`${p}.memberEmails`, 'must be a list of emails');
+    if (d.teamIds != null && !(Array.isArray(d.teamIds) && d.teamIds.every(isText))) fail(`${p}.teamIds`, 'must be a list of ids');
+    if (d.newTicketAssignees != null && !isAssigneeList(d.newTicketAssignees)) {
+      fail(`${p}.newTicketAssignees`, 'must be a list of agents (email) and teams (teamId)');
+    }
     optionalDate(d, p, 'createdAt');
+  });
+  each('teams', data.teams, (t, p) => {
+    text(t, p, 'id');
+    text(t, p, 'name');
+    optionalText(t, p, 'description');
+    if (!Array.isArray(t.memberEmails) || !t.memberEmails.every(isText)) fail(`${p}.memberEmails`, 'must be a list of emails');
+    optionalDate(t, p, 'createdAt');
   });
   each('tags', data.tags, (t, p) => { text(t, p, 'id'); text(t, p, 'name'); });
   each('categories', data.categories, (c, p) => { text(c, p, 'slug'); text(c, p, 'name'); });
@@ -478,6 +491,9 @@ function validateExportData(data: WorkspaceExportData): void {
     text(t, p, 'name');
     text(t, p, 'reporterEmail');
     optionalText(t, p, 'assigneeEmail');
+    if (t.assignees != null && !isAssigneeList(t.assignees)) {
+      fail(`${p}.assignees`, 'must be a list of agents (email) and teams (teamId)');
+    }
     optionalText(t, p, 'resolvedByEmail');
     date(t, p, 'createdAt');
     optionalDate(t, p, 'updatedAt');
@@ -603,6 +619,11 @@ function validateExportData(data: WorkspaceExportData): void {
   each('participants', data.participants, (pt, p) => {
     text(pt, p, 'ticketId');
     optionalText(pt, p, 'userEmail');
+    member(pt, p, 'role', oneOf(ParticipantRole));
+  });
+  each('teamParticipants', data.teamParticipants, (pt, p) => {
+    text(pt, p, 'ticketId');
+    text(pt, p, 'teamId');
     member(pt, p, 'role', oneOf(ParticipantRole));
   });
   each('cannedResponses', data.cannedResponses, (cr, p) => {
@@ -757,7 +778,7 @@ function validateExportData(data: WorkspaceExportData): void {
   if (typeof data.credentialsIncluded !== 'boolean') fail('"credentialsIncluded"', 'must be true or false');
 
   const identified = [
-    'organizations', 'departments', 'tags', 'categories', 'projects', 'tickets', 'comments', 'descriptionEdits',
+    'organizations', 'departments', 'teams', 'tags', 'categories', 'projects', 'tickets', 'comments', 'descriptionEdits',
     'commentEdits', 'attachments', 'cannedResponses', 'customFields', 'kbCategories', 'kbArticles',
     'mailboxes', 'emailRules', 'webhooks',
   ] as const;
@@ -777,6 +798,12 @@ function validateExportData(data: WorkspaceExportData): void {
     member(a, p, 'level', oneOf(AuditLevel), true);
     optionalText(a, p, 'source');
   });
+}
+
+/** Agents by email and teams by their id in the file. */
+function isAssigneeList(value: unknown): boolean {
+  const filled = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+  return Array.isArray(value) && value.every((a) => a && ((a.type === 'agent' && filled(a.email)) || (a.type === 'team' && filled(a.teamId))));
 }
 
 function slugToName(slug: string): string {
@@ -807,6 +834,7 @@ export interface ImportPreview {
     categories: number;
     organizations: number;
     departments: number;
+    teams: number;
     projects: number;
     kbArticles: number;
     customFields: number;
@@ -877,6 +905,7 @@ export function buildImportPreview(
       categories: count(data.categories),
       organizations: count(data.organizations),
       departments: count(data.departments),
+      teams: count(data.teams),
       projects: count(data.projects),
       kbArticles: count(data.kbArticles),
       customFields: count(data.customFields),
@@ -993,7 +1022,7 @@ export class ImportWorkspace {
     const use = (key: string) => { usedKeys.add(key); return key; };
 
     const result: ImportResult = {
-      usersCreated: 0, membersAdded: 0, organizationsImported: 0, departmentsImported: 0, tagsImported: 0, ticketStatusesImported: 0, ticketStatusesSkipped: 0, categoriesImported: 0, projectsImported: 0, ticketsImported: 0,
+      usersCreated: 0, membersAdded: 0, organizationsImported: 0, departmentsImported: 0, teamsImported: 0, tagsImported: 0, ticketStatusesImported: 0, ticketStatusesSkipped: 0, categoriesImported: 0, projectsImported: 0, ticketsImported: 0,
       ticketsAlreadyPresent: 0, commentsImported: 0, commentsSkipped: 0, descriptionEditsImported: 0, aiResultsImported: 0, commentEditsImported: 0, attachmentsImported: 0, attachmentsSkipped: 0,
       ticketsCompleted: 0, attachmentsOfExistingTickets: 0, participantsImported: 0,
       cannedResponsesImported: 0, customFieldsImported: 0, csatResponsesImported: 0,
@@ -1133,6 +1162,7 @@ export class ImportWorkspace {
             set((v) => `"domainVerificationToken" = ${v}`, `oh-verify=${randomBytes(16).toString('hex')}`);
           } else if (key === 'name' && present(ws.name)) {
             set((v) => `name = ${v}`, ws.name);
+            set((v) => `"nameSearch" = ${v}`, searchText(ws.name!));
           } else if (key === 'palette' && present(ws.metadata?.palette)) {
             set((v) => `metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('palette', ${v}::text)`, ws.metadata?.palette);
           } else if (key === 'sla' && present(ws.slaPolicy)) {
@@ -1152,6 +1182,7 @@ export class ImportWorkspace {
         for (const t of data.tickets) {
           allEmailsSet.add(t.reporterEmail);
           if (t.assigneeEmail) allEmailsSet.add(t.assigneeEmail);
+          for (const a of t.assignees ?? []) if (a.type === 'agent') allEmailsSet.add(a.email);
           if (t.resolvedByEmail) allEmailsSet.add(t.resolvedByEmail);
           if (t.registeredByEmail) allEmailsSet.add(t.registeredByEmail);
         }
@@ -1161,6 +1192,8 @@ export class ImportWorkspace {
         for (const p of data.participants) { if (p.userEmail) allEmailsSet.add(p.userEmail); }
         for (const a of data.kbArticles) { if (a.createdByEmail) allEmailsSet.add(a.createdByEmail); }
         for (const d of data.departments) for (const email of d.memberEmails) allEmailsSet.add(email);
+        for (const d of data.departments) for (const a of d.newTicketAssignees ?? []) if (a.type === 'agent') allEmailsSet.add(a.email);
+        for (const t of data.teams) for (const email of t.memberEmails) allEmailsSet.add(email);
         // System and anonymous portal events have no user; they keep a null userId on import
         for (const a of data.auditLog) { if (a.userEmail) allEmailsSet.add(a.userEmail); }
 
@@ -1192,9 +1225,9 @@ export class ImportWorkspace {
             const isActive = known?.isActive !== false;
             const firstName = known?.firstName ?? email.split('@')[0];
             await qr.query(`
-              INSERT INTO users (id, email, password, "firstName", "lastName", "isActive", "isSystemAdmin", "isEmailVerified", "autoCreated")
-              VALUES ($1, $2, $3, $4, $5, $6, false, false, $7)
-            `, [id, email, unusablePassword, firstName, known?.lastName ?? '', isActive, !member]);
+              INSERT INTO users (id, email, password, "firstName", "lastName", "isActive", "isSystemAdmin", "isEmailVerified", "autoCreated", "searchText")
+              VALUES ($1, $2, $3, $4, $5, $6, false, false, $7, $8)
+            `, [id, email, unusablePassword, firstName, known?.lastName ?? '', isActive, !member, userSearchText(firstName, known?.lastName ?? '', email)]);
             emailToUserId.set(email, id);
             result.usersCreated++;
             if (member && isActive) newMembers.push({ userId: id, email, firstName });
@@ -1226,9 +1259,12 @@ export class ImportWorkspace {
           for (const u of sameInstance) sourceUserIdMap.set(u.id, u.id);
         }
         // Mentions point at target users; a mention of someone unknown here degrades to plain text
-        const remapMentionMarkup = (content: string) => content.replace(MENTION_MARKUP, (_markup: string, name: string, id: string) => {
-          const targetId = sourceUserIdMap.get(id);
-          return targetId ? `@[${name}](${targetId})` : `@${name}`;
+        // (teams too: their ids are mapped below, before any comment is written)
+        const remapMentionMarkup = (content: string) => replaceMentions(content, (name, id) => {
+          const isTeam = id.startsWith(TEAM_MENTION);
+          const mapped = isTeam ? teamIdMap.get(id.slice(TEAM_MENTION.length)) : sourceUserIdMap.get(id);
+          const targetId = mapped && isTeam ? TEAM_MENTION + mapped : mapped;
+          return targetId ? mentionMarkup(name, targetId) : `@${name}`;
         });
 
         // Identity: what earlier imports created or matched here. Every entity this import creates
@@ -1333,9 +1369,45 @@ export class ImportWorkspace {
           }
         }
 
+        // 2a. Teams and their agents — before departments, which may count them. One the target
+        // workspace already has (by identity, else by name) is reused; its agents are added to.
+        const teamIdMap = new Map<string, string>();
+        const existingTeams = await qr.query(
+          `SELECT id, name FROM teams WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`, [targetWorkspaceId],
+        );
+        const existingTeamIds = idsOf(existingTeams);
+        const teamIdByName = new Map<string, string>(existingTeams.map((t: any) => [t.name, t.id]));
+        for (const t of data.teams) {
+          let targetId = identity.find(LINK.team, originOf(t), (id) => existingTeamIds.has(id)) ?? teamIdByName.get(t.name);
+          if (!targetId) {
+            targetId = ulid();
+            await qr.query(`
+              INSERT INTO teams (id, name, description, "workspaceId", "createdAt")
+              VALUES ($1, $2, $3, $4, $5)
+            `, [targetId, t.name, t.description ?? null, targetWorkspaceId, t.createdAt ?? new Date().toISOString()]);
+            teamIdByName.set(t.name, targetId);
+            result.teamsImported++;
+          }
+          teamIdMap.set(t.id, targetId);
+          links.record(LINK.team, originOf(t), targetId);
+          for (const email of t.memberEmails) {
+            const userId = userIdFor(email);
+            if (!userId) continue;
+            await qr.query(`
+              INSERT INTO team_members (id, "teamId", "userId")
+              VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+            `, [ulid(), targetId, userId]);
+          }
+        }
+
         // 2b. Departments and their members — before tickets. One the target workspace already has
         // (by identity, else by name) is reused; its members are added to, never replaced.
         const departmentIdMap = new Map<string, string>();
+        // Who its new tickets go to, as found here; a department already here keeps its own setting
+        const newTicketAssigneesOf = (d: (typeof data.departments)[number]) => (d.newTicketAssignees ?? []).flatMap((a) => {
+          const id = a.type === 'agent' ? userIdFor(a.email) : teamIdMap.get(a.teamId);
+          return id ? [{ type: a.type, id }] : [];
+        });
         const existingDepartments = await qr.query(
           `SELECT id, name FROM departments WHERE "workspaceId" = $1 AND "deletedAt" IS NULL`, [targetWorkspaceId],
         );
@@ -1347,9 +1419,9 @@ export class ImportWorkspace {
           if (!targetId) {
             targetId = ulid();
             await qr.query(`
-              INSERT INTO departments (id, name, description, "workspaceId", "createdAt")
-              VALUES ($1, $2, $3, $4, $5)
-            `, [targetId, d.name, d.description ?? null, targetWorkspaceId, d.createdAt ?? new Date().toISOString()]);
+              INSERT INTO departments (id, name, description, "workspaceId", "createdAt", "newTicketAssignees")
+              VALUES ($1, $2, $3, $4, $5, $6)
+            `, [targetId, d.name, d.description ?? null, targetWorkspaceId, d.createdAt ?? new Date().toISOString(), JSON.stringify(newTicketAssigneesOf(d))]);
             departmentIdByName.set(d.name, targetId);
             result.departmentsImported++;
           }
@@ -1362,6 +1434,14 @@ export class ImportWorkspace {
               INSERT INTO department_members (id, "departmentId", "userId")
               VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
             `, [ulid(), targetId, userId]);
+          }
+          for (const sourceTeamId of d.teamIds ?? []) {
+            const teamId = teamIdMap.get(sourceTeamId);
+            if (!teamId) continue;
+            await qr.query(`
+              INSERT INTO department_teams (id, "departmentId", "teamId")
+              VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+            `, [ulid(), targetId, teamId]);
           }
         }
         const departmentIdFor = (id: string | null | undefined) => id ? (departmentIdMap.get(id) ?? null) : null;
@@ -1538,9 +1618,9 @@ export class ImportWorkspace {
                 id, address, "workspaceId", "isActive", type, "imapHost", "imapPort", "imapUser", "imapPass",
                 encryption, "imapFolder", "pollInterval", "addressMode", "acceptedAddresses", "customerNotices",
                 "postProcessAction", "postProcessFolder",
-                "sendMode", "smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpEncryption", "fromName", "catchAllRemoved",
+                "sendMode", "smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpEncryption", "fromName", "fromAddress", "catchAllRemoved",
                 "readFrom", "pausedAt", "saveSentCopy", "sentFolder"
-              ) VALUES ($1, $2, $3, false, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, now(), $26, $27)
+              ) VALUES ($1, $2, $3, false, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, now(), $27, $28)
             `, [
               targetId, m.address, targetWorkspaceId, m.type, m.imapHost ?? null, m.imapPort ?? null, m.imapUser ?? null,
               present(m.imapPass) ? this.secrets.encrypt(m.imapPass!) : null, m.encryption || 'tls', m.imapFolder ?? 'INBOX', m.pollInterval ?? DEFAULT_POLL_INTERVAL,
@@ -1616,7 +1696,13 @@ export class ImportWorkspace {
             case EmailRuleActionType.SET_DEPARTMENT: return one(departmentIdMap);
             case EmailRuleActionType.SET_CATEGORY: return one(categoryIdBySourceId);
             case EmailRuleActionType.SET_ORGANIZATION: return one(organizationIdMap);
-            case EmailRuleActionType.ASSIGN_TO: return one(sourceUserIdMap);
+            case EmailRuleActionType.ASSIGN_TO: {
+              const assignees = parseAssignTargets(action.value ?? undefined).flatMap((a) => {
+                const id = (a.type === 'team' ? teamIdMap : sourceUserIdMap).get(a.id);
+                return id ? [{ type: a.type, id }] : [];
+              });
+              return assignees.length ? { type: action.type, value: assignValue(assignees) } : null;
+            }
             case EmailRuleActionType.ADD_TAGS: {
               const tagIds = (action.value ?? '').split(',').map((id) => tagIdMap.get(id)).filter((id): id is string => !!id);
               return tagIds.length ? { type: action.type, value: tagIds.join(',') } : null;
@@ -1630,7 +1716,7 @@ export class ImportWorkspace {
             case EmailRuleActionType.NOTIFY: {
               const targets = (action.value ?? '').split(',').map((t) => t.trim()).map((t) => {
                 const [kind, id] = [t.slice(0, t.indexOf(':')), t.slice(t.indexOf(':') + 1)];
-                const mapped = kind === 'user' ? sourceUserIdMap.get(id) : kind === 'department' ? departmentIdMap.get(id) : undefined;
+                const mapped = kind === 'user' ? sourceUserIdMap.get(id) : kind === 'department' ? departmentIdMap.get(id) : kind === 'team' ? teamIdMap.get(id) : undefined;
                 return mapped ? `${kind}:${mapped}` : null;
               }).filter((t): t is string => !!t);
               return targets.length ? { type: action.type, value: [...new Set(targets)].join(',') } : null;
@@ -1853,10 +1939,20 @@ export class ImportWorkspace {
           }
           takenReferences.add(reference);
           takenCodes.add(ticketReferenceWithoutOrganization(reference));
+          // Its assignees: agents found by email, teams of the file; an older file names one agent
+          const assigneeRows = (t.assignees ?? (t.assigneeEmail ? [{ type: 'agent' as const, email: t.assigneeEmail }] : []))
+            .flatMap((a) => {
+              const userId = a.type === 'agent' ? userIdFor(a.email) : null;
+              const teamId = a.type === 'team' ? teamIdMap.get(a.teamId) ?? null : null;
+              return userId || teamId ? [{ userId, teamId }] : [];
+            });
+          // Work needs somebody: with nobody found here it waits in the queue, as when its last assignee leaves
+          const settled = assigneeRows.length || ![TicketStatus.PENDING, TicketStatus.IN_PROGRESS, TicketStatus.WAITING].includes(t.status as TicketStatus)
+            ? t : { ...t, status: TicketStatus.OPEN as string, statusId: undefined };
           await qr.query(`
             INSERT INTO tickets (
               id, name, description, priority, status, "categoryId",
-              "workspaceId", "reporterId", "assigneeId", "ticketNumber",
+              "workspaceId", "reporterId", "ticketNumber",
               "customFields", "discardReason",
               "firstResponseAt", "resolvedAt", "resolvedById",
               "firstResponseBreached", "resolutionBreached", "createdAt", "updatedAt",
@@ -1864,10 +1960,10 @@ export class ImportWorkspace {
               source, "registeredById", "originDate", "descriptionEditedAt", "mailboxId", reference,
               "firstResolvedAt", "reopenCount", "lastReopen", "statusId", "slaPausedAt", "slaPausedSeconds",
               "customerNotices", "receivedAddress", "excludedFromMetrics", "lastActivityAt", "teamNotices"
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39)
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)
           `, [
-            newId, t.name, sanitizeHtml(t.description ?? ''), t.priority, t.status, categoryIdFor(t.category),
-            targetWorkspaceId, userIdFor(t.reporterEmail), userIdFor(t.assigneeEmail), ticketNumber,
+            newId, t.name, sanitizeHtml(t.description ?? ''), t.priority, settled.status, categoryIdFor(t.category),
+            targetWorkspaceId, userIdFor(t.reporterEmail), ticketNumber,
             JSON.stringify(remapCustomFields(t.customFields)), t.discardReason,
             t.firstResponseAt, t.resolvedAt, userIdFor(t.resolvedByEmail),
             t.firstResponseBreached, t.resolutionBreached, t.createdAt, t.updatedAt,
@@ -1886,9 +1982,9 @@ export class ImportWorkspace {
                 previousResolvedAt: t.lastReopen.previousResolvedAt ?? null,
               })
               : null,
-            statusIdFor(t),
+            statusIdFor(settled),
             // The clock only stops while the ticket waits
-            t.status === TicketStatus.WAITING ? t.slaPausedAt ?? t.updatedAt ?? null : null,
+            settled.status === TicketStatus.WAITING ? t.slaPausedAt ?? t.updatedAt ?? null : null,
             t.slaPausedSeconds ?? 0,
             // What its customers do not get travels with it; an older file maps as the migration did
             JSON.stringify(importedTicketNotices(t)),
@@ -1902,6 +1998,13 @@ export class ImportWorkspace {
           ]);
           ticketIdMap.set(t.id, newId);
           links.record(LINK.ticket, originOf(t), newId);
+
+          for (const [position, a] of assigneeRows.entries()) {
+            await qr.query(
+              `INSERT INTO ticket_assignees ("ticketId", "userId", "teamId", position) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+              [newId, a.userId, a.teamId, position],
+            );
+          }
 
           // ticket_tag
           for (const oldTagId of t.tagIds) {
@@ -2202,6 +2305,22 @@ export class ImportWorkspace {
           }
         }
 
+        // The teams on it, as the teams they are here
+        for (const p of data.teamParticipants) {
+          const completingTicketId = completing.get(p.ticketId);
+          const newTicketId = ticketIdMap.get(p.ticketId) ?? completingTicketId;
+          const teamId = teamIdMap.get(p.teamId);
+          if (!newTicketId || !teamId) continue;
+          const inserted = await qr.query(`
+            INSERT INTO ticket_team_participants (id, "ticketId", "teamId", role)
+            VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING id
+          `, [ulid(), newTicketId, teamId, p.role]);
+          if (inserted.length) {
+            result.participantsImported++;
+            if (completingTicketId) completedTickets.add(completingTicketId);
+          }
+        }
+
         // A ticket matched here counts as completed when something was added to it, else as present
         result.ticketsCompleted = completedTickets.size;
         result.ticketsAlreadyPresent = [...alreadyImportedTicketIds.values()].filter((id) => !completedTickets.has(id)).length;
@@ -2352,6 +2471,7 @@ export class ImportWorkspace {
           csat: csatIdMap,
           organization: organizationIdMap,
           department: departmentIdMap,
+          team: teamIdMap,
           project: projectIdMap,
           'kb-category': kbCategoryIdMap,
           'kb-article': kbArticleIdMap,
@@ -2371,6 +2491,7 @@ export class ImportWorkspace {
           categoryId: categoryIdMap,
           organizationId: organizationIdMap,
           departmentId: departmentIdMap,
+          teamId: teamIdMap,
           projectId: projectIdMap,
           mailboxId: mailboxIdBySourceId,
           webhookId: webhookIdBySourceId,
@@ -2642,14 +2763,16 @@ export class ImportWorkspace {
    * password, or the server is the IMAP one (which lends its password); otherwise it would send
    * nothing, so it sends as the workspace until an admin types the password.
    */
-  private importedSending(m: { sendMode?: string; smtpHost?: string | null; smtpPort?: number | null; smtpUser?: string | null; smtpPass?: string | null; smtpEncryption?: string | null; fromName?: string | null; imapHost?: string | null }): unknown[] {
+  private importedSending(m: { address: string; sendMode?: string; smtpHost?: string | null; smtpPort?: number | null; smtpUser?: string | null; smtpPass?: string | null; smtpEncryption?: string | null; fromName?: string | null; fromAddress?: string | null; imapHost?: string | null }): unknown[] {
     const sameServer = !!m.smtpHost && !!m.imapHost && m.smtpHost.trim().toLowerCase() === m.imapHost.trim().toLowerCase();
-    const known = ['workspace', 'workspace-as-address', 'own-smtp'];
-    let mode = known.includes(m.sendMode ?? '') ? m.sendMode! : 'workspace';
+    // Files from before "workspace-as-address" was removed: it sends as itself, so it is read as its own server
+    const sendMode = m.sendMode === 'workspace-as-address' ? 'own-smtp' : m.sendMode;
+    let mode = ['workspace', 'own-smtp'].includes(sendMode ?? '') ? sendMode! : 'workspace';
     if (mode === 'own-smtp' && !(m.smtpHost && m.smtpPort && (present(m.smtpPass) || sameServer))) mode = 'workspace';
     return [
       mode, m.smtpHost ?? null, m.smtpPort ?? null, m.smtpUser ?? null,
       present(m.smtpPass) ? this.secrets.encrypt(m.smtpPass!) : null, m.smtpEncryption ?? null, m.fromName ?? null,
+      importedSendAs(m.fromAddress, m.address),
     ];
   }
 }
@@ -2668,4 +2791,13 @@ function importedTicketReference(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const reference = value.trim().toUpperCase();
   return reference && reference.length <= 40 ? reference : null;
+}
+
+/** The address an imported mailbox sends as: one that is not valid is dropped, so it sends as itself. */
+function importedSendAs(value: string | null | undefined, address: string): string | null {
+  try {
+    return sendAsAddress(value, address);
+  } catch {
+    return null;
+  }
 }

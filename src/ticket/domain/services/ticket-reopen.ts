@@ -1,3 +1,4 @@
+import { TicketAssignee, agentAssignees, normalizeAssignees } from '../ticket-assignees';
 import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
 import { Ticket } from '../entities/ticket';
 import { TicketReopenReason } from '../enums/ticket-reopen-reason.enum';
@@ -42,8 +43,8 @@ interface ReopenTicketProps extends TicketStatusRequest {
   windowDays?: number;
   reason: TicketReopenReason;
   note: string;
-  /** Who takes it; left out, whoever had it (or resolved it). Only the team chooses. */
-  assigneeId?: string | null;
+  /** Who takes it (agents and teams); left out, whoever had it (or who resolved it). Only the team chooses. */
+  assignees?: TicketAssignee[];
   now?: Date;
 }
 
@@ -51,7 +52,7 @@ export interface ReopenTicketResult {
   ticket: Ticket;
   previousStatus: TicketStatus;
   previousStatusId: string;
-  previousAssigneeId: string | null;
+  previousAssignees: TicketAssignee[];
   reopen: TicketReopen;
 }
 
@@ -99,14 +100,16 @@ export class ReopenTicket {
 
     const previousStatus = ticket.status;
     const previousStatusId = ticket.statusId;
-    const previousAssigneeId = ticket.assigneeId;
-    // Back to the queue takes nobody unless asked; back to work takes whoever had it
-    const wanted = !byCustomer && props.assigneeId !== undefined
-      ? props.assigneeId
-      : isQueueStatus(target) ? null : ticket.assigneeId ?? ticket.resolvedById;
-    const assigneeId = wanted && (await this.isOnTeam(ticket.workspaceId, wanted)) ? wanted : null;
+    const previousAssignees = ticket.assignees;
+    // Back to the queue takes nobody unless asked; back to work takes whoever had it, or who resolved it
+    const wanted: TicketAssignee[] = !byCustomer && props.assignees !== undefined
+      ? normalizeAssignees(props.assignees)
+      : isQueueStatus(target) ? [] : ticket.assignees.length ? ticket.assignees : agentAssignees(ticket.resolvedById);
+    // Agents who left the team drop out; teams stay (a deleted team has already left its tickets)
+    const assignees: TicketAssignee[] = [];
+    for (const a of wanted) if (a.type === 'team' || (await this.isOnTeam(ticket.workspaceId, a.id))) assignees.push(a);
     // The queue is checked against who was asked for; work against who can take it
-    const status = settleAssignment(target, isQueueStatus(target) ? wanted : assigneeId);
+    const status = settleAssignment(target, isQueueStatus(target) ? wanted : assignees);
 
     const reopen: TicketReopen = {
       byId: props.userId,
@@ -120,7 +123,7 @@ export class ReopenTicket {
 
     // The status chosen, unless nobody can take it and it falls back to the queue
     applyStatus(ticket, status === target ? chosen : await this.statuses.defaultFor(ticket.workspaceId, status));
-    ticket.assigneeId = assigneeId;
+    ticket.assignees = assignees;
     ticket.resolvedAt = null;
     ticket.resolvedById = null;
     ticket.discardReason = null;
@@ -130,7 +133,7 @@ export class ReopenTicket {
     ticket.lastReopen = reopen;
 
     await this.repository.update(ticket);
-    return { ticket, previousStatus, previousStatusId, previousAssigneeId, reopen };
+    return { ticket, previousStatus, previousStatusId, previousAssignees, reopen };
   }
 
   /** Where it goes back to (status or statusId); left out, In progress. Only the team chooses. */

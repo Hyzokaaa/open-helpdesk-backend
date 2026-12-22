@@ -1,8 +1,16 @@
+import { TypeOrmTicketTeamParticipantRepository } from '../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
+import { ResolveAssigneePeople } from '../../../ticket/domain/services/ticket-assignee-people-resolve';
+import { departmentNewTicketAssignees } from '../../../department/domain/services/department-new-ticket-assignees-resolver';
+import { TypeOrmDepartmentRepository } from '../../../department/infrastructure/typeorm/repositories/typeorm-department.repository';
+import { TypeOrmTeamRepository } from '../../../team/infrastructure/typeorm/repositories/typeorm-team.repository';
 import { TypeOrmSystemSafetySettingsRepository } from '../../../config/infrastructure/typeorm/repositories/typeorm-system-safety-settings.repository';
 import { MailWhileSuspended } from '../../../config/domain/enums/mail-while-suspended.enum';
 import { mailboxTakes } from '../../domain/services/route-inbound-email';
 import { inboxRivals } from '../../../mailbox/domain/mailbox-address-match';
 import { TypeOrmDepartmentMemberRepository } from '../../../department/infrastructure/typeorm/repositories/typeorm-department-member.repository';
+import { TypeOrmDepartmentTeamRepository } from '../../../department/infrastructure/typeorm/repositories/typeorm-department-team.repository';
+import { TypeOrmTeamMemberRepository } from '../../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
+import { FindDepartmentAgents } from '../../../department/domain/services/department-agents-find';
 import { TypeOrmCustomFieldDefinitionRepository } from '../../../custom-field/infrastructure/typeorm/repositories/typeorm-custom-field-definition.repository';
 import { TypeOrmProjectRepository } from '../../../project/infrastructure/typeorm/repositories/typeorm-project.repository';
 import { NoticeService } from '../../../notification/infrastructure/nest/services/notice.service';
@@ -13,6 +21,9 @@ import { IsWorkspaceTeamMember } from '../../../workspace/domain/services/worksp
 import { createHash } from 'crypto';
 import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { ModuleRef } from '@nestjs/core';
+import { INBOUND_MAIL_HOLD, INBOUND_MAIL_HOLD_CHANGED_EVENT, InboundMailHold } from '../../domain/inbound-mail-hold';
+import { FindUnreadMailWorkspaces } from '../../domain/services/inbound-mail-unread-workspaces-find';
 import { WORKSPACE_REACTIVATED_EVENT, WORKSPACE_SUSPENDED_EVENT } from '../../../workspace/domain/suspension-events';
 import { UlidGenerator } from '../../../shared/infrastructure/ulid-generator';
 import { NestEventPublisher } from '../../../shared/infrastructure/nest-event-publisher';
@@ -86,6 +97,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
   private pollers = new Map<string, PollerState>();
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
+  /** Set by an extension (none in the core): workspaces whose mail is held without being suspended. */
+  private mailHold: InboundMailHold | null = null;
 
   constructor(
     @Inject() private readonly mailboxRepository: TypeOrmMailboxRepository,
@@ -110,6 +123,8 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly emailQuoteRepository: TypeOrmEmailQuoteRepository,
     @Inject() private readonly languageSettingsRepository: TypeOrmSystemLanguageSettingsRepository,
     @Inject() private readonly departmentMemberRepository: TypeOrmDepartmentMemberRepository,
+    @Inject() private readonly departmentTeamRepository: TypeOrmDepartmentTeamRepository,
+    @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
     @Inject() private readonly customFieldRepository: TypeOrmCustomFieldDefinitionRepository,
     @Inject() private readonly projectRepository: TypeOrmProjectRepository,
     @Inject() private readonly notices: NoticeService,
@@ -117,9 +132,20 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly emailSenderRepository: TypeOrmWorkspaceEmailSenderRepository,
     /** What happens to mail received while its workspace was suspended (the installation chooses) */
     @Inject() private readonly safetySettings: TypeOrmSystemSafetySettingsRepository,
+    @Inject() private readonly departmentRepository: TypeOrmDepartmentRepository,
+    @Inject() private readonly teamRepository: TypeOrmTeamRepository,
+    @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
+    /** To find an optional inbound mail hold an extension may register */
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   async onModuleInit() {
+    try {
+      this.mailHold = this.moduleRef.get<InboundMailHold>(INBOUND_MAIL_HOLD, { strict: false });
+      this.logger.log('Inbound mail hold found: held workspaces are not read');
+    } catch {
+      this.mailHold = null;
+    }
     await this.refreshPollers();
     this.refreshTimer = setInterval(() => this.refreshPollers(), REFRESH_INTERVAL);
   }
@@ -182,9 +208,10 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     await this.refreshPollers().catch((err) => this.logger.warn(`Refreshing the IMAP pollers failed: ${err instanceof Error ? err.message : err}`));
   }
 
-  /** A workspace suspended or reactivated: its mailboxes stop or start now, not at the next refresh */
+  /** A workspace suspended, reactivated, held or released: its mailboxes stop or start now, not at the next refresh */
   @OnEvent(WORKSPACE_SUSPENDED_EVENT)
   @OnEvent(WORKSPACE_REACTIVATED_EVENT)
+  @OnEvent(INBOUND_MAIL_HOLD_CHANGED_EVENT)
   async handleWorkspaceSuspension(): Promise<void> {
     await this.refreshPollers().catch((err) => this.logger.warn(`Refreshing the IMAP pollers failed: ${err instanceof Error ? err.message : err}`));
   }
@@ -209,13 +236,15 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     // Load IMAP mailboxes from DB; a deleted workspace's are not polled until it is restored,
     // and its mail waits on the server (the first poll after a restore fetches it, deduplicated)
     // A suspended workspace's are not polled either: its mail waits on the server until it is reactivated
-    const deletedWorkspaceIds = new Set([
-      ...(await this.workspaceRepository.findDeleted()).map((w) => w.getId()),
-      ...(await this.workspaceRepository.findSuspendedIds()),
-    ]);
+    // A held one's (an extension may hold some) likewise; a hold that fails holds nothing
+    const unreadWorkspaceIds = await new FindUnreadMailWorkspaces(
+      this.workspaceRepository,
+      this.mailHold,
+      (err) => this.logger.warn(`The inbound mail hold failed, no workspace held: ${err instanceof Error ? err.message : err}`),
+    ).execute();
     const dbMailboxes = (await this.mailboxRepository.findAllByType(MailboxType.IMAP))
       // Only workspace mailboxes: the installation no longer has one of its own
-      .filter((m) => !!m.workspaceId && !deletedWorkspaceIds.has(m.workspaceId));
+      .filter((m) => !!m.workspaceId && !unreadWorkspaceIds.has(m.workspaceId));
 
     // Build active set
     const activeIds = new Set<string>();
@@ -606,7 +635,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
   private createRouter(): RouteInboundEmail {
     const createUser = new CreateUser(this.idGenerator, this.userRepository, this.passwordHasher, this.languageSettingsRepository);
     const addMember = new AddWorkspaceMember(this.idGenerator, this.memberRepository);
-    const createTicket = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator));
+    const createTicket = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator), departmentNewTicketAssignees({ departments: this.departmentRepository, teams: this.teamRepository, teamMembers: this.teamMemberRepository, members: this.memberRepository }));
     const createComment = new CreateComment(this.idGenerator, this.commentRepository);
     const createAttachment = new CreateAttachment(this.idGenerator, this.attachmentRepository, this.storage);
     const evaluateRules = new EvaluateEmailRules(this.emailRuleRepository);
@@ -627,15 +656,15 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       this.organizationRepository,
       this.ticketCategoryRepository,
       new RecordAutoCreated(new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository)),
-      new FindRepliedTicket(this.ticketRepository, this.commentRepository, this.participantRepository),
-      new FollowTicket(new AddTicketParticipant(this.idGenerator, this.participantRepository), new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository), this.userRepository),
+      new FindRepliedTicket(this.ticketRepository, this.commentRepository, this.participantRepository, this.ticketTeamParticipantRepository),
+      new FollowTicket(new AddTicketParticipant(this.idGenerator, this.participantRepository), new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository), this.userRepository, this.participantRepository),
       new KeepEmailQuote(this.idGenerator, this.emailQuoteRepository),
       new RecordTicketReplyCommand(
         new RecordTicketReply(this.ticketRepository, new IsWorkspaceTeamMember(this.memberRepository, this.userRepository), new TicketStatusCatalog(this.ticketStatusRepository, this.idGenerator)),
         this.eventPublisher,
         new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
       ),
-      new ApplyEmailRuleEffects(this.idGenerator, this.memberRepository, this.departmentMemberRepository, this.customFieldRepository, this.projectRepository, this.participantRepository, this.notices),
+      new ApplyEmailRuleEffects(this.idGenerator, this.memberRepository, new FindDepartmentAgents(this.departmentMemberRepository, this.departmentTeamRepository, this.teamMemberRepository), this.customFieldRepository, this.projectRepository, this.participantRepository, this.notices, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository), this.teamRepository),
       this.emailSenderRepository,
       // The customer answering a resolved ticket within the window reopens it, as from the portal
       {

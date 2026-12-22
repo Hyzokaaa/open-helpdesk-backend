@@ -1,3 +1,4 @@
+import { TypeOrmTeamRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team.repository';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import { CurrentUser } from '../../../../shared/nest/decorators/current-user.decorator';
 import { AuthUser } from '../../../../shared/nest/strategies/jwt.strategy';
@@ -69,6 +70,7 @@ export class WorkspaceMatrixController {
     @Inject() private readonly departmentRepository: TypeOrmDepartmentRepository,
     @Inject() private readonly projectRepository: TypeOrmProjectRepository,
     @Inject() private readonly organizationRepository: TypeOrmOrganizationRepository,
+    @Inject() private readonly teamRepository: TypeOrmTeamRepository,
   ) {}
 
   @Get()
@@ -169,7 +171,7 @@ export class WorkspaceMatrixController {
   }
 
   private findScope(): FindMatrixRoomScope {
-    return new FindMatrixRoomScope(this.departmentRepository, this.projectRepository, this.organizationRepository);
+    return new FindMatrixRoomScope(this.departmentRepository, this.projectRepository, this.organizationRepository, this.teamRepository);
   }
 
   private saveCommand(): SaveMatrixRoomCommand {

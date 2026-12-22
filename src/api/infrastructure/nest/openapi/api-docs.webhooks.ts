@@ -1,3 +1,4 @@
+import { ApiTicketAssignee } from '../dto/api-responses';
 import { privateNetworkUrlsAllowed } from '../../../../shared/infrastructure/private-network';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { EVENT_LISTENER_METADATA } from '@nestjs/event-emitter/dist/constants';
@@ -139,8 +140,8 @@ export class WebhookTicketReopenedData extends WebhookWorkspaceFields {
   @ApiProperty({ type: String, nullable: true, example: ULID, description: 'Who had resolved it; null when it was discarded unresolved.' })
   previousResolvedById!: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: ULID })
-  assigneeId!: string | null;
+  @ApiProperty({ type: () => [ApiTicketAssignee], description: 'Who it is assigned to now: agents and teams.' })
+  assignees!: ApiTicketAssignee[];
 
   @ApiProperty({ example: 1, description: 'How many times it has been reopened, this one included.' })
   reopenCount!: number;
@@ -154,11 +155,11 @@ export class WebhookTicketAssignedData extends WebhookWorkspaceFields {
   @ApiProperty({ example: 'Cannot log in to the portal', description: 'Ticket title.' })
   ticketName!: string;
 
-  @ApiProperty({ type: String, nullable: true, example: ULID, description: 'New assignee; null when the ticket was unassigned.' })
-  newAssigneeId!: string | null;
+  @ApiProperty({ type: () => [ApiTicketAssignee], description: 'Who it is assigned to now: agents and teams. Empty when it was left with nobody.' })
+  assignees!: ApiTicketAssignee[];
 
-  @ApiProperty({ type: String, nullable: true, description: 'Assignee before the change; null when it had none.' })
-  previousAssigneeId!: string | null;
+  @ApiProperty({ type: () => [ApiTicketAssignee], description: 'Who it was assigned to before the change.' })
+  previousAssignees!: ApiTicketAssignee[];
 }
 
 /** Mirrors NewCommentEvent as emitted by CreateCommentCommand, the portal and inbound email replies. */
@@ -184,8 +185,8 @@ export class WebhookCommentCreatedData extends WebhookWorkspaceFields {
   @ApiProperty({ example: 'I reset your password, please try again.', description: 'Full text of the comment, as stored.' })
   commentContent!: string;
 
-  @ApiProperty({ type: String, nullable: true, description: 'Assignee of the ticket when the comment was added.' })
-  assigneeId!: string | null;
+  @ApiProperty({ type: () => [ApiTicketAssignee], description: 'Who the ticket was assigned to when the comment was added: agents and teams.' })
+  assignees!: ApiTicketAssignee[];
 
   @ApiProperty({ type: [String], description: 'Users mentioned in the comment. Always empty for portal and email comments.' })
   mentionedUserIds!: string[];
@@ -356,7 +357,7 @@ const WEBHOOK_EVENT_DOCS: Record<WebhookEvent, WebhookEventDoc> = {
   },
   [WebhookEvent.TICKET_ASSIGNED]: {
     summary: 'Ticket assigned',
-    description: 'A ticket was assigned, reassigned or unassigned, in the web app or through the public API. A status change sends it too when it moves the assignee: to `open` unassigns, and an unassigned ticket moved to work (`pending`, `in-progress` or `waiting`) is assigned to whoever moved it.',
+    description: 'Who a ticket is assigned to changed (agents and teams added or taken out), in the web app, through the public API, or because a team it had was deleted. A status change sends it too when it moves the assignees: to `open` unassigns, and an unassigned ticket moved to work (`pending`, `in-progress` or `waiting`) is assigned to whoever moved it.',
     payload: WebhookTicketAssignedPayload,
   },
   [WebhookEvent.TICKET_DELETED]: {

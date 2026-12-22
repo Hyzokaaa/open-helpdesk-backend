@@ -4,6 +4,7 @@ import { TicketStatus } from '../enums/ticket-status.enum';
 import { TicketRepository } from '../repositories/ticket.repository';
 import { markResolved } from '../ticket-resolution';
 import { ensureAssignmentFits } from '../ticket-assignment-rule';
+import { agentAssignee } from '../ticket-assignees';
 import { isDoneStatus, isQueueStatus } from '../ticket-status-behaviour';
 import { applyStatus } from '../ticket-status-apply';
 import { TicketStatusCatalog, TicketStatusRequest } from '../../../ticket-status/domain/ticket-status-catalog';
@@ -47,9 +48,9 @@ export class PickupTicket {
     }
 
     // Whoever picks it up has it, so every pickup status fits the rule
-    ensureAssignmentFits(targetStatus, props.userId);
+    ensureAssignmentFits(targetStatus, [agentAssignee(props.userId)]);
     const previousStatusId = ticket.statusId;
-    ticket.assigneeId = props.userId;
+    ticket.assignees = [agentAssignee(props.userId)];
     applyStatus(ticket, target);
     // Resolved straight from the queue: who and when count, as for any resolution
     if (isDoneStatus(targetStatus)) markResolved(ticket, props.userId);

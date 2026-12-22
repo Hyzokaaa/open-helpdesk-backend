@@ -74,13 +74,41 @@ describe('Saving a copy of a ticket email in the mailbox Sent folder', () => {
     expect(result).toEqual({ success: true, messageId: '<reply-1@itss.example>', response: '250 OK', via: 'mailbox', mailboxId: 'mb-abuse' });
   });
 
-  it('also when the mailbox borrows the workspace server', async () => {
-    const { service, store } = setup([mailbox({ sendMode: MailboxSendMode.WORKSPACE_AS_ADDRESS })]);
+  it('also when the workspace sender is linked to the mailbox: the copy goes where it was sent from', async () => {
+    const linked = mailbox({ sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'mail.itss.example', smtpPort: 465 });
+    const receiving = mailbox({ id: 'mb-sales', address: 'sales@itss.example', sendMode: MailboxSendMode.WORKSPACE });
+    const { service, store } = setup([linked, receiving], new WorkspaceEmailSender({ id: 's', workspaceId: 'ws', smtpHost: '', smtpPort: 0, smtpUser: '', smtpPass: '', smtpFrom: '', mailboxId: 'mb-abuse', mailbox: linked }));
     smtp.mockResolvedValueOnce(sentOk());
-    const sender = await service.resolve('ws', 'mb-abuse');
-    expect(sender.via).toBe('mailbox');
+    const sender = await service.resolve('ws', 'mb-sales');
+    expect(sender.via).toBe('workspace');
     await service.send(sender, params);
     expect(store.saved).toHaveLength(1);
+    expect(store.saved[0].mailboxId).toBe('mb-abuse');
+  });
+
+  it('never for a notice to the agents: it is not the customer\'s conversation', async () => {
+    const { service, store } = setup([mailbox()]);
+    smtp.mockResolvedValueOnce(sentOk());
+    await service.send(await service.resolve('ws', 'mb-abuse'), params, { toTeam: true });
+    expect(store.saved).toEqual([]);
+  });
+
+  it('goes to the mailbox of the address it sends as, when that is one of the workspace\'s, with that mailbox\'s setting', async () => {
+    const sales = mailbox({ fromAddress: 'noreply@itss.example' });
+    const noreply = mailbox({ id: 'mb-noreply', address: 'noreply@itss.example', saveSentCopy: true });
+    const { service, store } = setup([sales, noreply]);
+    smtp.mockResolvedValueOnce(sentOk());
+    const sender = await service.resolve('ws', 'mb-abuse');
+    expect(sender.config?.from).toBe('noreply@itss.example');
+    await service.send(sender, params);
+    expect(store.saved.map((c) => c.mailboxId)).toEqual(['mb-noreply']);
+  });
+
+  it('is not saved anywhere when the address it sends as is not one of the workspace\'s mailboxes', async () => {
+    const { service, store } = setup([mailbox({ fromAddress: 'noreply@elsewhere.example' })]);
+    smtp.mockResolvedValueOnce(sentOk());
+    await service.send(await service.resolve('ws', 'mb-abuse'), params);
+    expect(store.saved).toEqual([]);
   });
 
   it('never when the send failed', async () => {

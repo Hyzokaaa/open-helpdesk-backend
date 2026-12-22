@@ -1,3 +1,4 @@
+import { agentAssignees } from '../../../src/ticket/domain/ticket-assignees';
 import { TeamNoticeChannel, TicketTeamNotice } from '../../../src/ticket/domain/enums/ticket-team-notice.enum';
 import { MatrixBot } from '../../../src/matrix/domain/entities/matrix-bot';
 import { MatrixRoom } from '../../../src/matrix/domain/entities/matrix-room';
@@ -32,7 +33,7 @@ const user = (id: string, firstName: string) => new User({
 const ticket = (overrides: Partial<ConstructorParameters<typeof Ticket>[0]> = {}) => new Ticket({
   id: 'ticket-1', name: 'Printer on fire', description: '<p>The printer <b>burns</b>. My password is hunter2.</p>',
   priority: TicketPriority.HIGH, status: TicketStatus.OPEN, statusId: 'status-seeded', categoryId: 'cat', workspaceId: 'ws-1', reporterId: 'bob',
-  assigneeId: null, ticketNumber: 7, tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
+  assignees: agentAssignees(null), ticketNumber: 7, tagIds: [], customFields: {}, discardReason: null, resolvedAt: null, resolvedById: null,
   createdAt: new Date(), deletedAt: null, ...overrides,
 });
 
@@ -100,10 +101,39 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(quoted.endsWith('...')).toBe(true);
   });
 
+  it('a team\'s room hears of the tickets assigned to it, and of the change that takes one off it', async () => {
+    await rooms.save(room({ teamId: 'l1', events: [MatrixNoticeEvent.TICKET_ASSIGNED, MatrixNoticeEvent.TICKET_CREATED] }));
+    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_CREATED, occurrence: 'c1' })).toBe(0);
+    const mine = ticket();
+    mine.assignees = [{ type: 'team', id: 'l1' }];
+    await tickets.update(mine);
+    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_CREATED, occurrence: 'c2' })).toBe(1);
+    const lost = ticket();
+    lost.assignees = agentAssignees('ana');
+    await tickets.update(lost);
+    const change = { ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED as const, assignees: lost.assignees };
+    expect(await notify.execute({ ...change, previousAssignees: [{ type: 'team', id: 'l1' }], occurrence: 'a1' })).toBe(1);
+    expect(await notify.execute({ ...change, previousAssignees: agentAssignees('bob'), occurrence: 'a2' })).toBe(0);
+  });
+
+  it('an internal note reaches every room that hears of comments as a notice only; its text, only the room of a team that has the ticket', async () => {
+    await rooms.save(room({ includeText: true, events: [MatrixNoticeEvent.TEAM_COMMENT] }));
+    await rooms.save(room({ id: 'room-l1', roomId: '!l1', teamId: 'l1', includeText: true, events: [MatrixNoticeEvent.TEAM_COMMENT] }));
+    const mine = ticket();
+    mine.assignees = [{ type: 'team', id: 'l1' }];
+    await tickets.update(mine);
+    const note = { ...base, event: MatrixNoticeEvent.CUSTOMER_REPLY as const, authorId: 'ana', commentId: 'c-n', commentText: '<p>the admin password is hunter2</p>', internal: true, occurrence: 'c-n' };
+    expect(await notify.execute(note)).toBe(2);
+    const byRoom = Object.fromEntries(client.sent.map((m) => [m.roomId, String(m.content.body)]));
+    expect(byRoom['!acme']).toContain('📝 Ana Test wrote an internal note on TK-000007');
+    expect(byRoom['!acme']).not.toContain('hunter2');
+    expect(byRoom['!l1']).toContain('hunter2');
+  });
+
   it('tells only the rooms that hear of that kind of change', async () => {
-    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: 'ana', occurrence: 'a' })).toBe(0);
+    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assignees: agentAssignees('ana'), occurrence: 'a' })).toBe(0);
     await rooms.save(room({ events: [MatrixNoticeEvent.TICKET_ASSIGNED] }));
-    await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: 'ana', occurrence: 'a' });
+    await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assignees: agentAssignees('ana'), occurrence: 'a' });
     expect(bodies()[0]).toContain('👤 TK-000007 assigned to Ana Test');
   });
 
@@ -121,7 +151,7 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(await reply('ana', 'c-2')).toBe(0);
     expect(await notify.execute({ ...base, event: MatrixNoticeEvent.STATUS_CHANGED, oldStatus: 'resolved', newStatus: 'open', reopened: true, actorId: 'bob', occurrence: 'r-1' })).toBe(0);
     expect(await notify.execute({ ...base, event: MatrixNoticeEvent.SLA_BREACHED, target: 'first-response', occurrence: 's' })).toBe(0);
-    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assigneeId: 'ana', occurrence: 'a' })).toBe(0);
+    expect(await notify.execute({ ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED, assignees: agentAssignees('ana'), occurrence: 'a' })).toBe(0);
 
     // Only some events: the others are told
     await tickets.update(ticket({ teamNotices: { muted: [TicketTeamNotice.CREATED, TicketTeamNotice.TEAM_COMMENT], mutedChannels: [], setBy } }));
@@ -158,7 +188,7 @@ describe('Notifying the Matrix rooms of a ticket', () => {
     expect(bodies()[0]).toContain('📣 Unattended reply from Bob Test on TK-000007');
     expect(bodies()[0]).not.toContain('Still burning');
 
-    await tickets.update(ticket({ assigneeId: 'ana' }));
+    await tickets.update(ticket({ assignees: agentAssignees('ana')}));
     expect(await notify.execute(reply('bob'))).toBe(0);
     await rooms.save(room({ events: [MatrixNoticeEvent.CUSTOMER_REPLY] }));
     expect(await notify.execute({ ...reply('bob'), occurrence: 'c-2' })).toBe(1);
@@ -256,12 +286,12 @@ describe('Notifying the Matrix rooms of a ticket', () => {
   });
 
   it('tells a status change that also assigned the ticket in one notice, to rooms that want either', async () => {
-    const change = { ...base, event: MatrixNoticeEvent.STATUS_CHANGED as const, oldStatus: 'open', newStatus: 'pending', reopened: false, actorId: 'ana', assigneeChange: { newAssigneeId: 'ana' }, occurrence: 's' };
+    const change = { ...base, event: MatrixNoticeEvent.STATUS_CHANGED as const, oldStatus: 'open', newStatus: 'pending', reopened: false, actorId: 'ana', assigneeChange: { assignees: agentAssignees('ana') }, occurrence: 's' };
     await rooms.save(room({ events: [MatrixNoticeEvent.TICKET_ASSIGNED] }));
     expect(await notify.execute(change)).toBe(1);
     expect(bodies()[0]).toContain('🔄 TK-000007: open → assigned · assigned to Ana Test');
 
-    await notify.execute({ ...change, newStatus: 'open', oldStatus: 'pending', assigneeChange: { newAssigneeId: null }, occurrence: 's2' });
+    await notify.execute({ ...change, newStatus: 'open', oldStatus: 'pending', assigneeChange: { assignees: agentAssignees(null)}, occurrence: 's2' });
     expect(bodies()[1]).toContain('TK-000007: assigned → open · unassigned');
 
     await rooms.save(room({ events: [MatrixNoticeEvent.TICKET_CREATED] }));
@@ -269,12 +299,22 @@ describe('Notifying the Matrix rooms of a ticket', () => {
   });
 
   it('tells an assignment that also moved the status in one notice, to rooms that want either', async () => {
-    const assigned = { ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED as const, assigneeId: 'ana', statusChange: { oldStatus: 'open', newStatus: 'pending' }, occurrence: 'a' };
+    const assigned = { ...base, event: MatrixNoticeEvent.TICKET_ASSIGNED as const, assignees: agentAssignees('ana'), statusChange: { oldStatus: 'open', newStatus: 'pending' }, occurrence: 'a' };
     await rooms.save(room({ events: [MatrixNoticeEvent.STATUS_CHANGED] }));
     expect(await notify.execute(assigned)).toBe(1);
     expect(bodies()[0]).toContain('👤 TK-000007 assigned to Ana Test · open → assigned');
     // Without a status change, a room that only wants status changes does not hear of it
     expect(await notify.execute({ ...assigned, statusChange: undefined, occurrence: 'a2' })).toBe(0);
+  });
+
+  it('tells of what an agent who asked for the ticket writes as a customer reply; an internal note is always the team\'s', async () => {
+    await tickets.update(ticket({ reporterId: 'ana', assignees: agentAssignees(null)}));
+    await rooms.save(room({ events: [MatrixNoticeEvent.CUSTOMER_REPLY, MatrixNoticeEvent.UNATTENDED_REPLY] }));
+    const reply = { ...base, event: MatrixNoticeEvent.CUSTOMER_REPLY as const, authorId: 'ana', commentId: 'c-ana', commentText: 'Still burning', occurrence: 'c-ana' };
+    expect(await notify.execute(reply)).toBe(1);
+    expect(bodies()[0]).toContain('Ana Test');
+    // Their internal note (once they follow it) is not a customer reply
+    expect(await notify.execute({ ...reply, internal: true, commentId: 'c-note', occurrence: 'c-note' })).toBe(0);
   });
 
   it('tells of the team\'s comments only to rooms that want them', async () => {

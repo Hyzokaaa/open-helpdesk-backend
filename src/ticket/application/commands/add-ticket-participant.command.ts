@@ -1,3 +1,7 @@
+import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
+import { AccessDeniedError } from '../../../shared/domain/errors';
+import { EnsureCanManageCollaborators } from '../../domain/services/ticket-ensure-can-manage-collaborators';
+import { TicketParticipantRepository } from '../../domain/repositories/ticket-participant.repository';
 import { Command } from '../../../shared/domain/command';
 import { DomainValidationError } from '../../../shared/domain/errors';
 import { ParticipantRole } from '../../domain/enums/participant-role.enum';
@@ -28,7 +32,8 @@ export type AddTicketParticipantResponse =
   | { added: false; reason: string };
 
 /**
- * Anyone who can see a ticket may follow it themselves. Adding someone else needs full
+ * Anyone who can see a ticket may follow it themselves, except an agent who asked for it and does
+ * not have it (see EnsureTicketAccess.ensureCanFollowThemselves). Adding someone else needs full
  * access plus `ticket.participants.manage`, and that someone must belong to the workspace,
  * since following grants them read access to the ticket.
  */
@@ -40,13 +45,17 @@ export class AddTicketParticipantCommand implements Command<Props, AddTicketPart
     private readonly memberRepository: WorkspaceMemberRepository,
     private readonly createAuditLog: CreateAuditLogEntry,
     private readonly userRepository?: UserRepository,
+    /** Who may make someone a collaborator; left out, nobody can be made one here. */
+    private readonly canManageCollaborators?: EnsureCanManageCollaborators,
+    /** To turn a follower into a collaborator. */
+    private readonly participants?: TicketParticipantRepository,
   ) {}
 
   async execute(props: Props): Promise<AddTicketParticipantResponse> {
     const access = { ticketId: props.ticketId, workspaceId: props.workspaceId, userId: props.userId, isSystemAdmin: props.isSystemAdmin };
 
     if (props.targetUserId === props.userId) {
-      await this.ensureTicketAccess.execute(access);
+      await this.ensureTicketAccess.ensureCanFollowThemselves(access);
     } else {
       await this.ensureTicketAccess.ensureFull(access);
       await this.ensurePermission.execute({
@@ -57,15 +66,30 @@ export class AddTicketParticipantCommand implements Command<Props, AddTicketPart
       });
     }
 
+    const collaborator = props.role === ParticipantRole.COLLABORATOR;
+    if (collaborator) {
+      if (!this.canManageCollaborators) throw new AccessDeniedError('Collaborators cannot be chosen here');
+      await this.canManageCollaborators.execute(access);
+    }
+
     const member = await this.memberRepository.findByWorkspaceAndUser(props.workspaceId, props.targetUserId);
     if (!member) throw new DomainValidationError('User is not a member of this workspace');
+    // Collaborating is reading and writing its internal notes: a contact never does
+    if (collaborator && member.role === WorkspaceRole.USER) throw new DomainValidationError('Only agents can collaborate on a ticket');
 
     const participant = await this.addParticipant.execute({
       ticketId: props.ticketId,
       userId: props.targetUserId,
       role: props.role,
     });
-    if (!participant) return { added: false, reason: 'already a participant' };
+    if (!participant) {
+      // A follower made a collaborator; a collaborator is never made a follower again here
+      const current = collaborator && this.participants
+        ? (await this.participants.findByTicketId(props.ticketId)).find((p) => p.userId === props.targetUserId)
+        : undefined;
+      if (!current || current.role === ParticipantRole.COLLABORATOR) return { added: false, reason: 'already a participant' };
+      await this.participants!.setRole(props.ticketId, props.targetUserId, ParticipantRole.COLLABORATOR);
+    }
 
     await this.createAuditLog.execute({
       action: AuditAction.PARTICIPANT_ADDED,

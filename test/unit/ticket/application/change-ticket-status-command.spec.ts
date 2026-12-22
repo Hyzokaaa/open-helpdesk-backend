@@ -1,3 +1,5 @@
+import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
+import { directAgentIds } from '../../../../src/ticket/domain/ticket-assignees';
 import { ChangeTicketStatusCommand } from '../../../../src/ticket/application/commands/change-ticket-status.command';
 import { ChangeTicketStatus } from '../../../../src/ticket/domain/services/ticket-change-status';
 import { EnsureWorkspacePermission } from '../../../../src/workspace/domain/services/workspace-ensure-permission';
@@ -38,7 +40,7 @@ describe('ChangeTicketStatusCommand', () => {
       categoryId: 'cat-1',
       workspaceId: 'ws-1',
       reporterId: 'reporter-1',
-      assigneeId,
+      assignees: agentAssignees(assigneeId),
       resolvedAt: null,
       createdAt: new Date(),
       deletedAt: null,
@@ -133,7 +135,7 @@ describe('ChangeTicketStatusCommand', () => {
 
     expect(result.status).toBe(TicketStatus.IN_PROGRESS);
     const ticket = await ticketRepository.findById('ticket-1');
-    expect(ticket!.assigneeId).toBe('agent-1');
+    expect(directAgentIds(ticket!)[0] ?? null).toBe('agent-1');
   });
 
   it('a supervisor moving an unassigned open ticket to work takes it, told as an assignment', async () => {
@@ -143,10 +145,10 @@ describe('ChangeTicketStatusCommand', () => {
     const result = await run('sup-1', TicketStatus.IN_PROGRESS);
 
     expect(result.status).toBe(TicketStatus.IN_PROGRESS);
-    expect(result.assigneeId).toBe('sup-1');
+    expect(directAgentIds(result)[0] ?? null).toBe('sup-1');
     expect(emitted).toEqual(['ticket.statusChanged', 'ticket.assigned']);
     // One action: the status change says whom it assigned, and the assignment says what caused it
-    expect(payloads['ticket.statusChanged'].assigneeChange).toEqual({ newAssigneeId: 'sup-1' });
+    expect(payloads['ticket.statusChanged'].assigneeChange).toEqual({ assignees: agentAssignees('sup-1'), previousAssignees: [] });
     expect(payloads['ticket.assigned'].followsStatusChange).toBe(true);
     expect(audited.map((e) => e.action)).toEqual([AuditAction.TICKET_STATUS_CHANGED, AuditAction.TICKET_ASSIGNED]);
     expect(audited[1].metadata).toMatchObject({ reason: 'status-changed' });
@@ -158,7 +160,7 @@ describe('ChangeTicketStatusCommand', () => {
 
     const result = await run('sup-1', TicketStatus.OPEN);
 
-    expect(result).toMatchObject({ status: TicketStatus.OPEN, assigneeId: null });
+    expect(result).toMatchObject({ status: TicketStatus.OPEN, assignees: [] });
     expect(emitted).toEqual(['ticket.statusChanged', 'ticket.assigned']);
   });
 

@@ -13,6 +13,10 @@ import { MockWorkspaceMemberRepository } from '../../mocks/mock-workspace-member
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
 import { MockWorkspaceTicketStatusRepository } from '../../mocks/mock-workspace-ticket-status.repository';
 import { SeedDefaultTicketStatuses } from '../../../src/ticket-status/domain/services/ticket-status-seed';
+import { FindOrCreateOwnerAccount } from '../../../src/account/domain/services/account-find-or-create-for-owner';
+import { MockAccountRepository } from '../../mocks/mock-account.repository';
+import { Account } from '../../../src/account/domain/entities/account';
+import { WORKSPACE_CREATED_EVENT } from '../../../src/workspace/domain/workspace-created-event';
 
 class InMemorySettings implements WorkspaceCreationSettingsRepository {
   settings: WorkspaceCreationSettings | null = null;
@@ -65,6 +69,58 @@ describe('workspace creation', () => {
       const seeded = await statuses.findByWorkspaceId(id);
       expect(seeded).toHaveLength(6);
       expect(seeded.every((s) => s.isDefault && s.isSystem)).toBe(true);
+    });
+
+    it('gives a creator without an account one, puts the workspace in it, and says it was created', async () => {
+      const accounts = new MockAccountRepository();
+      const emitted: Array<{ name: string; data: any }> = [];
+      const ids = new FakeIdGenerator();
+      const cmd = new CreateWorkspaceCommand(
+        new CreateWorkspace(ids, workspaces),
+        new EnsureCanCreateWorkspace(new ResolveWorkspaceCreationPolicy(settings, null)),
+        new AddWorkspaceMember(ids, new MockWorkspaceMemberRepository()),
+        new CreateAuditLogEntry(ids, { create: async () => {} } as any),
+        undefined,
+        undefined,
+        new FindOrCreateOwnerAccount(ids, accounts),
+        { emit: (name: string, data: unknown) => { emitted.push({ name, data }); } },
+      );
+
+      const { id } = await cmd.execute({ name: 'Mine', description: '', creatorUserId: 'user-1', creatorIsSystemAdmin: true, creatorFirstName: 'Ana' });
+
+      const account = await accounts.findByOwnerId('user-1');
+      expect(account).not.toBeNull();
+      expect((await workspaces.findById(id))?.accountId).toBe(account!.getId());
+      expect(emitted).toEqual([{ name: WORKSPACE_CREATED_EVENT, data: { workspaceId: id, accountId: account!.getId(), creatorUserId: 'user-1' } }]);
+    });
+
+    it('reuses the account the creator already owns', async () => {
+      const accounts = new MockAccountRepository();
+      await accounts.create(new Account({ id: 'acc-1', ownerId: 'user-1', name: 'Ana' }));
+      const ids = new FakeIdGenerator();
+      const cmd = new CreateWorkspaceCommand(
+        new CreateWorkspace(ids, workspaces),
+        new EnsureCanCreateWorkspace(new ResolveWorkspaceCreationPolicy(settings, null)),
+        new AddWorkspaceMember(ids, new MockWorkspaceMemberRepository()),
+        new CreateAuditLogEntry(ids, { create: async () => {} } as any),
+        undefined, undefined, new FindOrCreateOwnerAccount(ids, accounts),
+      );
+      const { id } = await cmd.execute({ name: 'Mine', description: '', creatorUserId: 'user-1', creatorIsSystemAdmin: true });
+      expect((await workspaces.findById(id))?.accountId).toBe('acc-1');
+    });
+
+    it('creates no account for someone who may not create the workspace', async () => {
+      const accounts = new MockAccountRepository();
+      const ids = new FakeIdGenerator();
+      const cmd = new CreateWorkspaceCommand(
+        new CreateWorkspace(ids, workspaces),
+        new EnsureCanCreateWorkspace(new ResolveWorkspaceCreationPolicy(settings, null)),
+        new AddWorkspaceMember(ids, new MockWorkspaceMemberRepository()),
+        new CreateAuditLogEntry(ids, { create: async () => {} } as any),
+        undefined, undefined, new FindOrCreateOwnerAccount(ids, accounts),
+      );
+      await expect(cmd.execute({ name: 'Mine', description: '', creatorUserId: 'user-1', creatorIsSystemAdmin: false })).rejects.toThrow(AccessDeniedError);
+      expect(await accounts.findByOwnerId('user-1')).toBeNull();
     });
 
     it('always lets a system admin create a workspace', async () => {

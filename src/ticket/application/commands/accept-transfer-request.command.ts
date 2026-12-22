@@ -1,3 +1,4 @@
+import { TicketAssignee } from '../../domain/ticket-assignees';
 import { Command } from '../../../shared/domain/command';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
 import { AcceptTransferRequest } from '../../domain/services/transfer-request-accept';
@@ -21,7 +22,7 @@ interface Props {
 
 export interface AcceptTransferRequestResponse {
   id: string;
-  assigneeId: string | null;
+  assignees: TicketAssignee[];
   status: 'accepted';
 }
 
@@ -41,7 +42,7 @@ export class AcceptTransferRequestCommand implements Command<Props, AcceptTransf
       isSystemAdmin: props.isSystemAdmin,
     });
 
-    const { request, ticket, previousAssigneeId, previousStatus, previousStatusId } = await this.acceptTransferRequest.execute({
+    const { request, ticket, previousAssignees, previousStatus, previousStatusId } = await this.acceptTransferRequest.execute({
       requestId: props.requestId,
       ticketId: props.ticketId,
       workspaceId: props.workspaceId,
@@ -77,8 +78,8 @@ export class AcceptTransferRequestCommand implements Command<Props, AcceptTransf
     const assigned: TicketAssignedEvent = {
       ticketId: props.ticketId,
       ticketName: ticket.name,
-      newAssigneeId: ticket.assigneeId,
-      previousAssigneeId,
+      assignees: ticket.assignees,
+      previousAssignees,
       assignedById: props.userId,
       workspaceId: props.workspaceId,
       workspaceName: props.workspaceName,
@@ -88,6 +89,6 @@ export class AcceptTransferRequestCommand implements Command<Props, AcceptTransf
     };
     this.eventPublisher.emit('ticket.assigned', assigned);
 
-    return { id: ticket.getId(), assigneeId: ticket.assigneeId, status: 'accepted' };
+    return { id: ticket.getId(), assignees: ticket.assignees, status: 'accepted' };
   }
 }

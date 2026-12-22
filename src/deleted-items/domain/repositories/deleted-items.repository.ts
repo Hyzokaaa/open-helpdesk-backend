@@ -15,7 +15,10 @@ export interface DeletedItemFilters {
 export interface DeletedItemsRepository {
   findPage(kind: DeletedItemKind, filters: DeletedItemFilters, page: number, limit: number): Promise<PaginatedResult<DeletedItem>>;
   findById(kind: DeletedItemKind, id: string): Promise<DeletedItem | null>;
-  restore(kind: DeletedItemKind, id: string): Promise<void>;
+  /** Brings it back; with a name, under that one (its own is in use by another now) */
+  restore(kind: DeletedItemKind, id: string, name?: string): Promise<void>;
+  /** The names of the live items of this kind in a workspace */
+  liveNames(kind: DeletedItemKind, workspaceId: string): Promise<string[]>;
   /** Ids of the items deleted before this moment, any workspace, at most `limit` */
   findDeletedBefore(kind: DeletedItemKind, before: Date, limit: number): Promise<string[]>;
   /** The storage keys of an item's files (a ticket's attachments, an organization's logo) */

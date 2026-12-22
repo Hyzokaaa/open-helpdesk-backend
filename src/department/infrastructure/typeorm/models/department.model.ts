@@ -21,6 +21,10 @@ export class DepartmentModel {
   @Column({ type: 'varchar', nullable: true })
   description!: string | null;
 
+  /** Who its new tickets are assigned to: [{ type: 'agent' | 'team', id }]; empty leaves them in the queue. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  newTicketAssignees!: { type: 'agent' | 'team'; id: string }[];
+
   @ManyToOne(() => WorkspaceModel, { onDelete: 'CASCADE' })
   workspace!: WorkspaceModel;
 

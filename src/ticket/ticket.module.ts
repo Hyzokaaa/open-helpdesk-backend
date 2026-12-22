@@ -1,9 +1,13 @@
+import { TicketTeamParticipantModel } from './infrastructure/typeorm/models/ticket-team-participant.model';
+import { TypeOrmTicketTeamParticipantRepository } from './infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
+import { TeamDeletedListener } from './infrastructure/nest/services/team-deleted.listener';
 import { TicketLastActivitySubscriber } from './infrastructure/typeorm/subscribers/ticket-last-activity.subscriber';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SharedModule } from '../shared/shared.module';
 import { UserModule } from '../user/user.module';
 import { WorkspaceModule } from '../workspace/workspace.module';
+import { WorkspaceWriteGateResolver } from '../workspace/infrastructure/nest/services/workspace-write-gate.resolver';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { CustomFieldModule } from '../custom-field/custom-field.module';
 import { AttachmentModule } from '../attachment/attachment.module';
@@ -15,6 +19,7 @@ import { OrganizationModule } from '../organization/organization.module';
 import { ProjectModule } from '../project/project.module';
 import { TagModule } from '../tag/tag.module';
 import { TicketStatusModule } from '../ticket-status/ticket-status.module';
+import { TicketAssigneeModel } from './infrastructure/typeorm/models/ticket-assignee.model';
 import { TicketModel } from './infrastructure/typeorm/models/ticket.model';
 import { TicketParticipantModel } from './infrastructure/typeorm/models/ticket-participant.model';
 import { TicketPortalAccessModel } from './infrastructure/typeorm/models/ticket-portal-access.model';
@@ -39,9 +44,9 @@ import { SlaBreachCheckerService } from './infrastructure/nest/services/sla-brea
 import { TransferRequestExpiryService } from './infrastructure/nest/services/transfer-request-expiry.service';
 
 @Module({
-  imports: [SharedModule, UserModule, WorkspaceModule, AuditLogModule, CustomFieldModule, AttachmentModule, MulterModule.registerAsync({ inject: [ConfigService], useFactory: attachmentUploadOptions }), DepartmentModule, OrganizationModule, ProjectModule, TagModule, TicketStatusModule, TypeOrmModule.forFeature([TicketModel, TicketParticipantModel, TicketPortalAccessModel, EmailQuoteModel, TransferRequestModel, TicketDescriptionEditModel, TicketAiResultModel, CommentModel])],
+  imports: [SharedModule, UserModule, WorkspaceModule, AuditLogModule, CustomFieldModule, AttachmentModule, MulterModule.registerAsync({ inject: [ConfigService], useFactory: attachmentUploadOptions }), DepartmentModule, OrganizationModule, ProjectModule, TagModule, TicketStatusModule, TypeOrmModule.forFeature([TicketModel, TicketAssigneeModel, TicketTeamParticipantModel, TicketParticipantModel, TicketPortalAccessModel, EmailQuoteModel, TransferRequestModel, TicketDescriptionEditModel, TicketAiResultModel, CommentModel])],
   controllers: [TicketController, PortalController, PortalLinkController],
-  providers: [TicketLastActivitySubscriber, TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmTicketAiResultRepository, TypeOrmCommentRepository, SlaBreachCheckerService, TransferRequestExpiryService, PortalAccessCleanupService],
-  exports: [TicketStatusModule, TypeOrmTicketRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmTicketAiResultRepository],
+  providers: [WorkspaceWriteGateResolver, TicketLastActivitySubscriber, TypeOrmTicketRepository, TypeOrmTicketTeamParticipantRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmTicketAiResultRepository, TypeOrmCommentRepository, SlaBreachCheckerService, TransferRequestExpiryService, PortalAccessCleanupService, TeamDeletedListener],
+  exports: [TicketStatusModule, TypeOrmTicketRepository, TypeOrmTicketTeamParticipantRepository, TypeOrmTicketParticipantRepository, TypeOrmTicketPortalAccessRepository, TypeOrmEmailQuoteRepository, TypeOrmTransferRequestRepository, TypeOrmTicketDescriptionEditRepository, TypeOrmTicketAiResultRepository],
 })
 export class TicketModule {}

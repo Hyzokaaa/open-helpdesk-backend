@@ -1,3 +1,5 @@
+import { TicketTeamParticipantModel } from '../ticket/infrastructure/typeorm/models/ticket-team-participant.model';
+import { TypeOrmTicketTeamParticipantRepository } from '../ticket/infrastructure/typeorm/repositories/typeorm-ticket-team-participant.repository';
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MulterModule } from '@nestjs/platform-express';
@@ -5,6 +7,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { SharedModule } from '../shared/shared.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { WorkspaceModule } from '../workspace/workspace.module';
+import { WorkspaceWriteGateResolver } from '../workspace/infrastructure/nest/services/workspace-write-gate.resolver';
 import { UserModule } from '../user/user.module';
 import { AttachmentModel } from './infrastructure/typeorm/models/attachment.model';
 import { TypeOrmAttachmentRepository } from './infrastructure/typeorm/repositories/typeorm-attachment.repository';
@@ -27,13 +30,15 @@ import { TypeOrmCommentRepository } from '../comment/infrastructure/typeorm/repo
     WorkspaceModule,
     UserModule,
     MulterModule.registerAsync({ inject: [ConfigService], useFactory: attachmentUploadOptions }),
-    TypeOrmModule.forFeature([AttachmentModel, TicketModel, TicketParticipantModel, CommentModel]),
+    TypeOrmModule.forFeature([AttachmentModel, TicketModel, TicketParticipantModel, TicketTeamParticipantModel, CommentModel]),
   ],
   controllers: [AttachmentController],
   providers: [
+    WorkspaceWriteGateResolver,
     TypeOrmAttachmentRepository,
     TypeOrmTicketRepository,
     TypeOrmTicketParticipantRepository,
+    TypeOrmTicketTeamParticipantRepository,
     TypeOrmCommentRepository,
     StagedUploadCleanupService,
   ],

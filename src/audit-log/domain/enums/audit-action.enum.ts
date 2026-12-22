@@ -223,6 +223,14 @@ export enum AuditAction {
   DEPARTMENT_RESTORED = 'department-restored',
   DEPARTMENT_MEMBER_ADDED = 'department-member-added',
   DEPARTMENT_MEMBER_REMOVED = 'department-member-removed',
+  DEPARTMENT_TEAM_ADDED = 'department-team-added',
+  DEPARTMENT_TEAM_REMOVED = 'department-team-removed',
+  TEAM_CREATED = 'team-created',
+  TEAM_UPDATED = 'team-updated',
+  TEAM_DELETED = 'team-deleted',
+  TEAM_RESTORED = 'team-restored',
+  TEAM_MEMBER_ADDED = 'team-member-added',
+  TEAM_MEMBER_REMOVED = 'team-member-removed',
 
   // Organizations
   ORGANIZATION_CREATED = 'organization-created',

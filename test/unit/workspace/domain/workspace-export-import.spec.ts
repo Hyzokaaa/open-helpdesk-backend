@@ -70,6 +70,7 @@ function emptyExport(overrides: Partial<WorkspaceExportData> = {}): WorkspaceExp
     users: [],
     organizations: [],
     departments: [],
+    teams: [],
     tags: [],
     categories: [],
     projects: [],
@@ -79,6 +80,7 @@ function emptyExport(overrides: Partial<WorkspaceExportData> = {}): WorkspaceExp
     commentEdits: [],
     attachments: [],
     participants: [],
+    teamParticipants: [],
     emailQuotes: [],
     aiResults: [],
     cannedResponses: [],
@@ -300,7 +302,7 @@ describe('ExportWorkspace', () => {
     expect(qr.find(/FROM departments WHERE/)[0].sql).toMatch(/"deletedAt" IS NULL/);
     expect(qr.find(/FROM department_members dm/)[0].sql).toMatch(/d\."deletedAt" IS NULL/);
     expect(result.departments).toEqual([
-      { id: 'd-1', originId: 'd-1', name: 'Billing', description: 'money', memberEmails: ['a@example.com'], createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'd-1', originId: 'd-1', name: 'Billing', description: 'money', memberEmails: ['a@example.com'], teamIds: [], newTicketAssignees: [], createdAt: '2026-01-01T00:00:00.000Z' },
     ]);
     expect(result.tickets[0].departmentId).toBe('d-1');
   });
@@ -489,7 +491,7 @@ describe('ExportWorkspace configuration', () => {
       imapUser: 'support', encryption: 'tls', imapFolder: 'INBOX', pollInterval: 30, addressMode: 'all',
       acceptedAddresses: ['help@acme.com'], customerNotices: { muted: ['received'] }, readFrom: '2026-11-28T10:15:00.000Z',
       postProcessAction: 'none', postProcessFolder: null,
-      sendMode: 'workspace', smtpHost: null, smtpPort: null, smtpUser: null, smtpEncryption: null, fromName: null,
+      sendMode: 'workspace', smtpHost: null, smtpPort: null, smtpUser: null, smtpEncryption: null, fromName: null, fromAddress: null,
       // A row from before the Sent copy (no columns): off, detected
       saveSentCopy: false, sentFolder: null,
     }]);
@@ -711,7 +713,7 @@ describe('ImportWorkspace', () => {
     expect(JSON.parse((seed.params[7] as string[])[0])).toEqual({ en: 'Open', es: 'Abierto' });
     const inserts = qr.find(/INSERT INTO tickets/);
     expect(qr.queries.indexOf(seed)).toBeLessThan(qr.queries.indexOf(inserts[0]));
-    expect(inserts.map((q) => [q.params[4], q.params[31]])).toEqual([['open', 'st-open'], ['resolved', 'st-resolved']]);
+    expect(inserts.map((q) => [q.params[4], q.params[30]])).toEqual([['open', 'st-open'], ['resolved', 'st-resolved']]);
   });
 
   describe('the workspace statuses of the file (1.41+)', () => {
@@ -770,16 +772,24 @@ describe('ImportWorkspace', () => {
       expect(result.result.ticketStatusesSkipped).toBe(0);
     });
 
+    it('a ticket in work with nobody found here waits in the queue', async () => {
+      const lost = { ...ticket('t-1', null), assignees: [{ type: 'team' as const, teamId: 'not-in-the-file' }], status: 'in-progress' };
+      const { qr } = await run([lost]);
+      const [insert] = qr.find(/INSERT INTO tickets/);
+      expect(insert.params[4]).toBe('open');
+      expect(qr.find(/INSERT INTO ticket_assignees/)).toEqual([]);
+    });
+
     it('puts each ticket in the status its own maps onto, and keeps a waiting ticket\'s SLA pause', async () => {
-      const waiting = { ...ticket('t-1', null), status: 'waiting', statusId: 'src-approval', slaPausedAt: '2026-11-20T10:00:00.000Z', slaPausedSeconds: 600 };
-      const deploying = { ...ticket('t-2', null), ticketNumber: 2, status: 'in-progress', statusId: 'src-deploy' };
+      const waiting = { ...ticket('t-1', null), assigneeEmail: 'alice@example.com', status: 'waiting', statusId: 'src-approval', slaPausedAt: '2026-11-20T10:00:00.000Z', slaPausedSeconds: 600 };
+      const deploying = { ...ticket('t-2', null), assigneeEmail: 'alice@example.com', ticketNumber: 2, status: 'in-progress', statusId: 'src-deploy' };
       // A status that does something else than the ticket says is not trusted: the behaviour's default
       const wrong = { ...ticket('t-3', null), ticketNumber: 3, status: 'open', statusId: 'src-deploy', slaPausedAt: '2026-11-20T10:00:00.000Z' };
       const { qr } = await run([waiting, deploying, wrong]);
       const created = qr.find(/INSERT INTO ticket_statuses \(id, "workspaceId", behaviour, name, "nameLanguage", translations, color, position, "isDefault", "isActive", "isSystem"\)\s+VALUES/);
       const deployId = created[0].params[0];
       const inserts = qr.find(/INSERT INTO tickets/);
-      expect(inserts.map((q) => [q.params[31], q.params[32], q.params[33]])).toEqual([
+      expect(inserts.map((q) => [q.params[30], q.params[31], q.params[32]])).toEqual([
         ['st-approval', '2026-11-20T10:00:00.000Z', 600],
         [deployId, null, 0],
         ['st-open', null, 0],
@@ -819,7 +829,7 @@ describe('ImportWorkspace', () => {
     expect(lockIndex).toBeLessThan(maxIndex);
 
     const inserts = qr.find(/INSERT INTO tickets/);
-    expect(inserts.map((q) => [q.params[1], q.params[9]])).toEqual([['Ticket t-1', 42], ['Ticket t-2', 43]]);
+    expect(inserts.map((q) => [q.params[1], q.params[8]])).toEqual([['Ticket t-1', 42], ['Ticket t-2', 43]]);
   });
 
   it('counts only the participants actually inserted, not the ones ON CONFLICT skipped', async () => {
@@ -887,7 +897,7 @@ describe('ImportWorkspace', () => {
     const fieldsIndex = qr.queries.indexOf(fieldInserts[0]);
     const [ticketInsert] = qr.find(/INSERT INTO tickets/);
     expect(fieldsIndex).toBeLessThan(qr.queries.indexOf(ticketInsert));
-    expect(JSON.parse(ticketInsert.params[10] as string)).toEqual({ [planId]: 'pro', [noteId as string]: 'hi' });
+    expect(JSON.parse(ticketInsert.params[9] as string)).toEqual({ [planId]: 'pro', [noteId as string]: 'hi' });
     expect(result.customFieldsImported).toBe(2);
   });
 
@@ -908,7 +918,7 @@ describe('ImportWorkspace', () => {
 
     expect(qr.find(/INSERT INTO custom_field_definitions/)).toHaveLength(0);
     const [ticketInsert] = qr.find(/INSERT INTO tickets/);
-    expect(JSON.parse(ticketInsert.params[10] as string)).toEqual({ 'cf-existing': 'free' });
+    expect(JSON.parse(ticketInsert.params[9] as string)).toEqual({ 'cf-existing': 'free' });
     expect(result.customFieldsImported).toBe(0);
   });
 
@@ -968,7 +978,8 @@ describe('ImportWorkspace', () => {
     const { result, newMembers } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [userInsert] = qr.find(/INSERT INTO users/);
-    expect(userInsert.params.slice(1)).toEqual(['former@example.com', expect.any(String), 'Former', 'F', true, true]);
+    // The last one: the folded name and email the administrators' search looks in
+    expect(userInsert.params.slice(1)).toEqual(['former@example.com', expect.any(String), 'Former', 'F', true, true, 'former f\nformer@example.com']);
     expect(newMembers).toEqual([]);
     expect(qr.find(/INSERT INTO workspace_members/).map((q) => q.params[2])).toEqual(['u-1']);
     // An automatic message has no author by design: it comes, still naming its rule
@@ -1000,7 +1011,7 @@ describe('ImportWorkspace', () => {
     const goneId = userInserts[0].params[0];
     expect(newMembers.map((m) => m.email)).toEqual(['new@example.com']);
     expect(qr.find(/INSERT INTO workspace_members/).map((q) => [q.params[2], q.params[3]])).toContainEqual([goneId, 'agent']);
-    expect(qr.find(/INSERT INTO tickets/)[0].params[8]).toBe(goneId);
+    expect(qr.find(/INSERT INTO ticket_assignees/)[0].params[1]).toBe(goneId);
     expect(qr.find(/INSERT INTO comments/)[0].params[3]).toBe(goneId);
     expect(result.commentsSkipped).toBe(0);
   });
@@ -1192,7 +1203,7 @@ describe('ImportWorkspace organizations', () => {
     const memberInserts = qr.find(/INSERT INTO workspace_members/);
     expect(qr.queries.indexOf(orgInserts[0])).toBeLessThan(qr.queries.indexOf(memberInserts[0]));
     expect(memberInserts.map((q) => q.params[4])).toEqual(['org-existing', initechId]);
-    expect(qr.find(/INSERT INTO tickets/).map((q) => q.params[19])).toEqual([initechId, null]);
+    expect(qr.find(/INSERT INTO tickets/).map((q) => q.params[18])).toEqual([initechId, null]);
 
     const [audit] = qr.find(/INSERT INTO audit_log_entries/);
     expect(audit.params[3]).toBe(initechId);
@@ -1294,7 +1305,7 @@ describe('ImportWorkspace departments', () => {
     expect(memberInserts.map((q) => q.params.slice(1))).toEqual([
       ['dept-existing', 'u-1'], [techId, 'u-1'], [techId, carlId],
     ]);
-    expect(qr.find(/INSERT INTO tickets/).map((q) => q.params[20])).toEqual([techId, null]);
+    expect(qr.find(/INSERT INTO tickets/).map((q) => q.params[19])).toEqual([techId, null]);
     const [audit] = qr.find(/INSERT INTO audit_log_entries/);
     expect(audit.params[3]).toBe(techId);
     expect(withoutImportMark(audit.params[6])).toEqual({ departmentId: 'dept-existing' });
@@ -1306,6 +1317,52 @@ describe('ImportWorkspace departments', () => {
     const data = emptyExport({ departments: [{ id: 'd', name: 'D', description: null, memberEmails: [''], createdAt: at }] });
     await expect(new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data))
       .rejects.toThrow('Invalid export file: departments[0].memberEmails must be a list of emails');
+  });
+
+  it('imports teams with their agents, reusing one by name, and puts them in their departments', async () => {
+    const qr = new FakeQueryRunner((sql) => {
+      if (/FROM users WHERE email = ANY/.test(sql)) return [{ id: 'u-1', email: 'alice@example.com' }];
+      if (/FROM teams WHERE/.test(sql)) return [{ id: 'team-existing', name: 'Night shift' }];
+      if (/INSERT INTO ticket_team_participants/.test(sql)) return [{ id: 'tp' }];
+      if (/MAX\("ticketNumber"\)/.test(sql)) return [{ max: 0 }];
+      return [];
+    });
+    const data = emptyExport({
+      users: [{ id: 'src-alice', email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'agent' }],
+      teams: [
+        { id: 'src-night', name: 'Night shift', description: null, memberEmails: ['alice@example.com'], createdAt: at },
+        { id: 'src-l1', name: 'Level 1', description: null, memberEmails: ['alice@example.com'], createdAt: at },
+      ],
+      departments: [{ id: 'src-tech', name: 'Tech', description: null, memberEmails: [], teamIds: ['src-night', 'src-l1', 'src-gone'], newTicketAssignees: [{ type: 'team', teamId: 'src-l1' }, { type: 'agent', email: 'alice@example.com' }, { type: 'team', teamId: 'src-gone' }], createdAt: at }],
+      tickets: [ticket('t-team', null)],
+      teamParticipants: [{ ticketId: 't-team', teamId: 'src-night', role: 'collaborator' }, { ticketId: 't-team', teamId: 'src-gone', role: 'follower' }],
+      comments: [{ id: 'c-team', content: 'ask @[Night [EU\\]](team:src-night) or @[Gone](team:src-gone)', ticketId: 't-team', authorEmail: 'alice@example.com', mentionedUserIds: [], createdAt: at }],
+    });
+
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    const teamInserts = qr.find(/INSERT INTO teams/);
+    expect(teamInserts.map((q) => q.params.slice(1, 4))).toEqual([['Level 1', null, 'ws-target']]);
+    const l1Id = teamInserts[0].params[0];
+    expect(qr.find(/INSERT INTO team_members/).map((q) => q.params.slice(1))).toEqual([['team-existing', 'u-1'], [l1Id, 'u-1']]);
+    const techId = qr.find(/INSERT INTO departments/)[0].params[0];
+    // Where its new tickets go, as found here
+    expect(JSON.parse(qr.find(/INSERT INTO departments/)[0].params[5] as string)).toEqual([{ type: 'team', id: l1Id }, { type: 'agent', id: 'u-1' }]);
+    expect(qr.find(/INSERT INTO department_teams/).map((q) => q.params.slice(1))).toEqual([[techId, 'team-existing'], [techId, l1Id]]);
+    expect(result.teamsImported).toBe(1);
+    const ticketId = qr.find(/INSERT INTO tickets/)[0].params[0];
+    expect(qr.find(/INSERT INTO ticket_team_participants/).map((q) => q.params.slice(1))).toEqual([[ticketId, 'team-existing', 'collaborator']]);
+    // A team mentioned in a comment points at the team found here; one that is not here reads as text
+    expect(qr.find(/INSERT INTO comments/)[0].params[1]).toBe('ask @[Night [EU\\]](team:team-existing) or @Gone');
+  });
+
+  it('a file without teams still imports, with departments that have none', async () => {
+    const qr = new FakeQueryRunner((sql) => (/MAX\("ticketNumber"\)/.test(sql) ? [{ max: 0 }] : []));
+    const data = emptyExport({ departments: [{ id: 'd', name: 'D', description: null, memberEmails: [], createdAt: at }] });
+    delete (data as Partial<typeof data>).teams;
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+    expect(result.teamsImported).toBe(0);
+    expect(qr.find(/INSERT INTO department_teams/)).toEqual([]);
   });
 });
 
@@ -1341,7 +1398,7 @@ describe('ImportWorkspace projects', () => {
     expect(qr.find(/INSERT INTO project_categories/).map((q) => q.params)).toEqual([
       ['proj-existing', 'cat-existing'], [appId, 'cat-existing'], [appId, featureInsert.params[0]],
     ]);
-    expect(qr.find(/INSERT INTO tickets/).map((q) => q.params[21])).toEqual([appId, 'proj-existing']);
+    expect(qr.find(/INSERT INTO tickets/).map((q) => q.params[20])).toEqual([appId, 'proj-existing']);
     const [audit] = qr.find(/INSERT INTO audit_log_entries/);
     expect(audit.params[3]).toBe(appId);
     expect(withoutImportMark(audit.params[6])).toEqual({ projectId: 'proj-existing' });
@@ -1370,7 +1427,7 @@ describe('ImportWorkspace ticket fields', () => {
 
     const [insert] = qr.find(/INSERT INTO tickets/);
     expect(insert.sql).toMatch(/source, "registeredById", "originDate", "descriptionEditedAt"/);
-    expect(insert.params.slice(22, 27)).toEqual(['portal', 'u-1', '2025-12-31T00:00:00.000Z', '2026-01-02T00:00:00.000Z', null]);
+    expect(insert.params.slice(21, 26)).toEqual(['portal', 'u-1', '2025-12-31T00:00:00.000Z', '2026-01-02T00:00:00.000Z', null]);
   });
 
   it('imports a ticket from an older file as created from the UI with no registrar', async () => {
@@ -1383,7 +1440,7 @@ describe('ImportWorkspace ticket fields', () => {
 
     await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
-    expect(qr.find(/INSERT INTO tickets/)[0].params.slice(22, 27)).toEqual(['ui', null, null, null, null]);
+    expect(qr.find(/INSERT INTO tickets/)[0].params.slice(21, 26)).toEqual(['ui', null, null, null, null]);
   });
 
   it('carries what the customer side does not get, without source ids, and the address it was received on', async () => {
@@ -1405,10 +1462,10 @@ describe('ImportWorkspace ticket fields', () => {
 
     const [insert] = qr.find(/INSERT INTO tickets/);
     expect(insert.sql).toMatch(/"customerNotices", "receivedAddress"/);
-    expect(JSON.parse(insert.params[34] as string)).toEqual({
+    expect(JSON.parse(insert.params[33] as string)).toEqual({
       muted: ['received', 'satisfaction-survey'], setBy: { by: 'mailbox', label: 'abuse@acme.com', at: '2026-01-01T00:00:00.000Z' },
     });
-    expect(insert.params[35]).toBe('abuse-reports@acme.com');
+    expect(insert.params[34]).toBe('abuse-reports@acme.com');
   });
 
   it('reads an older file: nothing muted, or everything when a rule had stopped the emails', async () => {
@@ -1421,10 +1478,10 @@ describe('ImportWorkspace ticket fields', () => {
     await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const [plain, quiet] = qr.find(/INSERT INTO tickets/);
-    expect(JSON.parse(plain.params[34] as string)).toEqual({ muted: [] });
+    expect(JSON.parse(plain.params[33] as string)).toEqual({ muted: [] });
     // No mailbox here for it: the address it was received on means nothing
-    expect(plain.params[35]).toBeNull();
-    expect(JSON.parse(quiet.params[34] as string)).toEqual({ muted: 'all', setBy: { by: 'rule', at: expect.any(String) } });
+    expect(plain.params[34]).toBeNull();
+    expect(JSON.parse(quiet.params[33] as string)).toEqual({ muted: 'all', setBy: { by: 'rule', at: expect.any(String) } });
   });
 
   it('rejects customer emails that are not an object', async () => {
@@ -1825,7 +1882,7 @@ describe('buildImportPreview', () => {
 
     expect(preview.version).toBe('1.14.0');
     expect(preview.counts).toEqual({
-      tickets: 2, comments: 0, users: 1, categories: 0, organizations: 0, departments: 0,
+      tickets: 2, comments: 0, users: 1, categories: 0, organizations: 0, departments: 0, teams: 0,
       projects: 0, kbArticles: 0, customFields: 0, cannedResponses: 0,
       attachments: 0, files: 0, filesBytes: 0, mailboxes: 0, emailRules: 0, webhooks: 0,
     });
@@ -2478,7 +2535,7 @@ describe('ImportWorkspace identity', () => {
     const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     expect(result).toMatchObject({ organizationsImported: 0, tagsImported: 0 });
-    expect(qr.find(/INSERT INTO tickets/)[0].params[19]).toBe('org-renamed');
+    expect(qr.find(/INSERT INTO tickets/)[0].params[18]).toBe('org-renamed');
     expect(qr.find(/INSERT INTO ticket_tag/)[0].params[1]).toBe('tag-renamed');
   });
 
@@ -2814,9 +2871,9 @@ describe('ImportWorkspace configuration', () => {
       const [insert] = qr.find(/INSERT INTO mailboxes/);
       expect(insert.sql).toMatch(/"customerNotices"/);
       expect(insert.sql).toMatch(/"readFrom", "pausedAt"/);
-      expect(insert.sql).toContain('$25, now(), $26, $27)');
+      expect(insert.sql).toContain('$26, now(), $27, $28)');
       expect(JSON.parse(insert.params[13] as string)).toEqual({ muted: 'all' });
-      expect(insert.params[24]).toBe('2026-11-28T10:15:00.000Z');
+      expect(insert.params[25]).toBe('2026-11-28T10:15:00.000Z');
     });
 
     it('reads the confirmation switch of an older file as the migration did', async () => {
@@ -2826,7 +2883,7 @@ describe('ImportWorkspace configuration', () => {
       const [quiet, plain] = qr.find(/INSERT INTO mailboxes/);
       expect(JSON.parse(quiet.params[13] as string)).toEqual({ muted: ['received'] });
       expect(JSON.parse(plain.params[13] as string)).toEqual({ muted: [] });
-      expect(plain.params[24]).toBeNull();
+      expect(plain.params[25]).toBeNull();
     });
 
     it('carries whether it saves a copy of what it sends and its Sent folder', async () => {
@@ -2834,23 +2891,31 @@ describe('ImportWorkspace configuration', () => {
 
       const [insert] = qr.find(/INSERT INTO mailboxes/);
       expect(insert.sql).toMatch(/"readFrom", "pausedAt", "saveSentCopy", "sentFolder"\s*\) VALUES/);
-      expect(insert.params).toHaveLength(27);
-      expect(insert.params[25]).toBe(true);
-      expect(insert.params[26]).toBe('Sent Items');
+      expect(insert.params).toHaveLength(28);
+      expect(insert.params[26]).toBe(true);
+      expect(insert.params[27]).toBe('Sent Items');
     });
 
     it('reads an older file without them as off, folder detected', async () => {
       const { qr } = await run({}, emptyExport({ mailboxes: [mailbox()] }));
       const [insert] = qr.find(/INSERT INTO mailboxes/);
-      expect(insert.params[25]).toBe(false);
-      expect(insert.params[26]).toBeNull();
+      expect(insert.params[26]).toBe(false);
+      expect(insert.params[27]).toBeNull();
     });
 
     it('drops a Sent folder that is the folder the mailbox reads, so it is detected', async () => {
       const { qr } = await run({}, emptyExport({ mailboxes: [mailbox({ saveSentCopy: true, imapFolder: 'INBOX', sentFolder: 'inbox' })] }));
       const [insert] = qr.find(/INSERT INTO mailboxes/);
-      expect(insert.params[25]).toBe(true);
-      expect(insert.params[26]).toBeNull();
+      expect(insert.params[26]).toBe(true);
+      expect(insert.params[27]).toBeNull();
+    });
+
+    it('carries the address it sends as, and drops one that is not an address', async () => {
+      const { qr } = await run({}, emptyExport({ mailboxes: [mailbox({ fromAddress: 'NoReply@acme.com' }), mailbox({ originId: 'mb-2', address: 'b@acme.com', fromAddress: 'Name <x>' })] }));
+      const [kept, dropped] = qr.find(/INSERT INTO mailboxes/);
+      expect(kept.sql).toMatch(/"fromName", "fromAddress", "catchAllRemoved"/);
+      expect(kept.params[23]).toBe('noreply@acme.com');
+      expect(dropped.params[23]).toBeNull();
     });
 
     it('refuses a file whose saveSentCopy is not true or false', async () => {
@@ -2891,7 +2956,7 @@ describe('ImportWorkspace configuration', () => {
       );
       const [ticketInsert] = created.qr.find(/INSERT INTO tickets/);
       expect(ticketInsert.sql).toMatch(/"mailboxId", reference,\n/);
-      expect(ticketInsert.params[26]).toBe('mb-here');
+      expect(ticketInsert.params[25]).toBe('mb-here');
 
       const here = {
         mailboxes: [{ id: 'mb-here', address: 'support@acme.com' }],
@@ -2925,6 +2990,7 @@ describe('ImportWorkspace configuration', () => {
           users: [alice],
           departments: [{ id: 'dep-src', name: 'Billing', description: null, memberEmails: [], createdAt: at }],
           tags: [{ id: 'tag-src', name: 'vip', color: null, createdAt: at }],
+          teams: [{ id: 'team-src', name: 'Level 1', description: null, memberEmails: [], createdAt: at }],
           mailboxes: [mailbox()],
           emailRules: [rule({
             isActive: false,
@@ -2932,7 +2998,8 @@ describe('ImportWorkspace configuration', () => {
             actions: [
               { type: 'set-department', value: 'dep-src' },
               { type: 'add-tags', value: 'tag-src,tag-unknown' },
-              { type: 'assign-to', value: 'u-src' },
+              { type: 'assign-to', value: 'u-src,team:team-src,team:gone' },
+              { type: 'notify', value: 'team:team-src,user:u-src' },
               { type: 'set-organization', value: 'org-unknown' },
               { type: 'set-priority', value: 'high' },
             ],
@@ -2951,7 +3018,8 @@ describe('ImportWorkspace configuration', () => {
       expect(JSON.parse(actions)).toEqual([
         { type: 'set-department', value: 'dep-here' },
         { type: 'add-tags', value: 'tag-here' },
-        { type: 'assign-to', value: 'u-1' },
+        { type: 'assign-to', value: `u-1,team:${qr.find(/INSERT INTO teams/)[0].params[0]}` },
+        { type: 'notify', value: `team:${qr.find(/INSERT INTO teams/)[0].params[0]},user:u-1` },
         { type: 'set-priority', value: 'high' },
       ]);
       expect(qr.queries.findIndex((q) => /INSERT INTO email_rules/.test(q.sql)))
@@ -3123,9 +3191,9 @@ describe('ImportWorkspace configuration', () => {
       const { qr, result } = await run({}, emptyExport({ customDomain: 'Help.Acme.com' }), { overwrite: ['customDomain', 'name'] });
 
       const [update] = qr.find(/UPDATE workspaces/);
-      expect(update.sql).toBe('UPDATE workspaces SET name = $2, "customDomain" = $3, "customDomainVerified" = false, "domainVerificationToken" = $4 WHERE id = $1');
-      expect(update.params.slice(0, 3)).toEqual(['ws-target', 'Acme', 'help.acme.com']);
-      expect(update.params[3]).toMatch(/^oh-verify=[0-9a-f]{32}$/);
+      expect(update.sql).toBe('UPDATE workspaces SET name = $2, "nameSearch" = $3, "customDomain" = $4, "customDomainVerified" = false, "domainVerificationToken" = $5 WHERE id = $1');
+      expect(update.params.slice(0, 4)).toEqual(['ws-target', 'Acme', 'acme', 'help.acme.com']);
+      expect(update.params[4]).toMatch(/^oh-verify=[0-9a-f]{32}$/);
       expect(result.settingsApplied).toEqual(['name', 'customDomain']);
       expect(result.customDomainSkipped).toBeNull();
     });
@@ -3377,7 +3445,7 @@ describe('ticket reference format in exports', () => {
     const inserts = qr.find(/INSERT INTO tickets/);
     // [name, number, reference]: t-1 keeps its reference (upper case); t-2's is taken in the target,
     // so it gets the next free one in the target format, skipping 11 and 12; t-3's duplicates t-1's
-    expect(inserts.map((q) => [q.params[1], q.params[9], q.params[27]])).toEqual([
+    expect(inserts.map((q) => [q.params[1], q.params[8], q.params[26]])).toEqual([
       ['Ticket t-1', 11, 'OLD-5'],
       ['Ticket t-2', 13, 'ACME-000013'],
       ['Ticket t-3', 14, 'ACME-000014'],
@@ -3436,7 +3504,7 @@ describe('ticket reference format in exports', () => {
 
     await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
-    expect(qr.find(/INSERT INTO tickets/).map((q) => [q.params[9], q.params[27]])).toEqual([
+    expect(qr.find(/INSERT INTO tickets/).map((q) => [q.params[8], q.params[26]])).toEqual([
       [13, 'TK-000013'],
       [14, 'TK-000014'],
     ]);
@@ -3462,7 +3530,7 @@ describe('ticket reference format in exports', () => {
 
     await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
-    expect(qr.find(/INSERT INTO tickets/).map((q) => [q.params[1], q.params[27]])).toEqual([
+    expect(qr.find(/INSERT INTO tickets/).map((q) => [q.params[1], q.params[26]])).toEqual([
       ['Ticket t-1', 'TK-AVM-000011'],
       ['Ticket t-2', 'TK-000004'],
     ]);

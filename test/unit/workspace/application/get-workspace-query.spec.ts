@@ -6,6 +6,8 @@ import { WorkspaceMember } from '../../../../src/workspace/domain/entities/works
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { MockWorkspaceRepository } from '../../../mocks/mock-workspace.repository';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
+import { MockWorkspaceEmailSenderRepository } from '../../../mocks/mock-workspace-email-sender.repository';
+import { WorkspaceEmailSender } from '../../../../src/workspace/domain/entities/workspace-email-sender';
 
 describe('GET /workspaces/:slug (GetWorkspaceQuery)', () => {
   let query: GetWorkspaceQuery;
@@ -54,5 +56,19 @@ describe('GET /workspaces/:slug (GetWorkspaceQuery)', () => {
     await expect(
       query.execute({ slug: 'nope', userId: 'member', isSystemAdmin: false }),
     ).rejects.toThrow(EntityNotFoundError);
+  });
+
+  it('tells any member whether it sends email from its own sender, without its settings', async () => {
+    const workspaces = new MockWorkspaceRepository();
+    workspaces.seed(new Workspace({ id: 'ws-1', name: 'Acme', slug: 'acme', description: '' }));
+    const members = new MockWorkspaceMemberRepository();
+    members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-1', userId: 'sup', role: WorkspaceRole.SUPERVISOR }));
+    const senders = new MockWorkspaceEmailSenderRepository();
+    const withSenders = new GetWorkspaceQuery(workspaces, new EnsureWorkspacePermission(members), undefined, undefined, undefined, members, senders);
+    expect((await withSenders.execute({ slug: 'acme', userId: 'sup', isSystemAdmin: false })).hasEmailSender).toBe(false);
+    await senders.create(new WorkspaceEmailSender({ id: 's', workspaceId: 'ws-1', smtpHost: 'smtp.acme.test', smtpPort: 587, smtpUser: 'u', smtpPass: 'secret', smtpFrom: 'help@acme.test', mailboxId: null } as any));
+    const result = await withSenders.execute({ slug: 'acme', userId: 'sup', isSystemAdmin: false });
+    expect(result.hasEmailSender).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('secret');
   });
 });

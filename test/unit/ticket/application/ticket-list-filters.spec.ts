@@ -28,6 +28,24 @@ describe('Ticket list filters with several values', () => {
     expect((await parse({ priority: 'urgent' })).errors).toEqual(['priority']);
   });
 
+  it('reads "assigned" as mine (the caller, directly or through a team) and/or none (the queue), and "mine" among the teams', async () => {
+    const both = await parse({ assigned: 'mine,none', teamId: 'mine,t-1' });
+    expect(both.errors).toEqual([]);
+    expect(ticketFiltersOf(both.dto, 'u-1')).toMatchObject({ assigned: { toUserId: 'u-1', nobody: true }, assignedTeamIds: ['t-1'], teamsOfUserId: 'u-1' });
+    const queue = ticketFiltersOf((await parse({ assigned: 'none' })).dto, 'u-1');
+    expect(queue.assigned).toEqual({ nobody: true });
+    expect(ticketFiltersOf((await parse({ teamId: 'mine' })).dto, 'u-1').assignedTeamIds).toBeUndefined();
+    expect((await parse({ assigned: 'others' })).errors).toEqual(['assigned']);
+  });
+
+  it('reads assignedDirectly as only what is assigned to the person, for their statistics', async () => {
+    const direct = await parse({ assigneeId: 'u-1', assignedDirectly: 'true' });
+    expect(direct.errors).toEqual([]);
+    expect(ticketFiltersOf(direct.dto)).toMatchObject({ assigneeId: 'u-1', assignedDirectly: true });
+    expect(ticketFiltersOf((await parse({ assigneeId: 'u-1' })).dto).assignedDirectly).toBeUndefined();
+    expect((await parse({ assignedDirectly: 'maybe' })).errors).toEqual(['assignedDirectly']);
+  });
+
   it('reads "none" as the tickets without a department, organization or category', async () => {
     const { dto, errors } = await parse({ departmentId: 'd1,none', organizationId: 'none', categoryId: 'c1' });
     expect(errors).toEqual([]);

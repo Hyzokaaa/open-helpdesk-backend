@@ -1,3 +1,4 @@
+import { directAgentIds , agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { AccessDeniedError, DomainValidationError, EntityNotFoundError } from '../../../../src/shared/domain/errors';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { Workspace } from '../../../../src/workspace/domain/entities/workspace';
@@ -129,7 +130,7 @@ describe('AI results of a ticket', () => {
       w.member('follower-a', WorkspaceRole.AGENT);
       const ticket = (await w.tickets.findById('ticket-a'))!;
       ticket.status = TicketStatus.IN_PROGRESS;
-      ticket.assigneeId = 'agent-a';
+      ticket.assignees = agentAssignees('agent-a');
       await w.tickets.update(ticket);
       w.participants.seed(new TicketParticipant({ id: 'p', ticketId: 'ticket-a', userId: 'follower-a', role: ParticipantRole.FOLLOWER }));
       await expect(request('follower-a', TicketAiResultKind.IMPROVE)).rejects.toThrow(AccessDeniedError);

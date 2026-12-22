@@ -29,11 +29,9 @@ export function providerSavesSentCopy(smtpHost: string | null | undefined): bool
 /**
  * Whether a NEW mailbox saves a copy of what it sends in its Sent folder, when nobody said. The
  * client applies the same rule. Sending as the workspace sends nothing as the mailbox: never.
- * Borrowing the workspace's server: always, nothing else would put the copy in the mailbox.
  * Its own server: always, except providers that already do it themselves.
  */
 export function defaultSaveSentCopy(sendMode: string | null | undefined, smtpHost: string | null | undefined): boolean {
-  if (sendMode === MailboxSendMode.WORKSPACE_AS_ADDRESS) return true;
   if (sendMode === MailboxSendMode.OWN_SMTP) return !providerSavesSentCopy(smtpHost);
   return false;
 }

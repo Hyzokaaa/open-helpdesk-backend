@@ -169,6 +169,9 @@ describe('ownAddressMatch', () => {
     expect(ownAddressMatch('abuse@acme.example', [desk])).toBe('exact');
     expect(ownAddressMatch('security@acme.example', [desk])).toBe('exact');
     expect(ownAddressMatch('x@desk.acme.example', [desk])).toBe('wildcard');
+    // The address a mailbox sends as, when not its own, is the helpdesk's too
+    expect(ownAddressMatch('noreply@acme.example', [desk], null, ['noreply@acme.example'])).toBe('exact');
+    expect(ownAddressMatch('NoReply@Acme.example', [desk], null, ['noreply@acme.example'])).toBe('exact');
     expect(ownAddressMatch('help@acme.example', [desk], 'Acme <help@acme.example>')).toBe('exact');
     expect(ownAddressMatch('someone@isp.example', [desk], 'help@acme.example')).toBeNull();
   });

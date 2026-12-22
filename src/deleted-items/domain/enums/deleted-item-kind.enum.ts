@@ -3,6 +3,7 @@ export enum DeletedItemKind {
   TICKET = 'ticket',
   PROJECT = 'project',
   DEPARTMENT = 'department',
+  TEAM = 'team',
   ORGANIZATION = 'organization',
 }
 

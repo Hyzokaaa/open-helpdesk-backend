@@ -1,3 +1,4 @@
+import { agentAssignees, directAgentIds } from '../../../../src/ticket/domain/ticket-assignees';
 import { PickupTicket } from '../../../../src/ticket/domain/services/ticket-pickup';
 import { Ticket } from '../../../../src/ticket/domain/entities/ticket';
 import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
@@ -18,7 +19,7 @@ function makeTicket(overrides: Partial<{ status: TicketStatus; assigneeId: strin
     categoryId: 'cat-issue',
     workspaceId: 'ws-1',
     reporterId: 'creator-1',
-    assigneeId: overrides.assigneeId ?? null,
+    assignees: agentAssignees(overrides.assigneeId ?? null),
     ticketNumber: 1,
     tagIds: [],
     customFields: {},
@@ -47,7 +48,7 @@ describe('PickupTicket', () => {
 
     const { ticket: result } = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1' });
 
-    expect(result.assigneeId).toBe('agent-1');
+    expect(directAgentIds(result)[0] ?? null).toBe('agent-1');
     expect(result.status).toBe(TicketStatus.PENDING);
   });
 
@@ -56,7 +57,7 @@ describe('PickupTicket', () => {
 
     const { ticket: result } = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1', status: TicketStatus.IN_PROGRESS });
 
-    expect(result.assigneeId).toBe('agent-1');
+    expect(directAgentIds(result)[0] ?? null).toBe('agent-1');
     expect(result.status).toBe(TicketStatus.IN_PROGRESS);
   });
 
@@ -65,7 +66,7 @@ describe('PickupTicket', () => {
 
     const { ticket: result } = await service.execute({ ticketId: 'ticket-1', workspaceId: 'ws-1', userId: 'agent-1', status: TicketStatus.RESOLVED });
 
-    expect(result.assigneeId).toBe('agent-1');
+    expect(directAgentIds(result)[0] ?? null).toBe('agent-1');
     expect(result.status).toBe(TicketStatus.RESOLVED);
   });
 

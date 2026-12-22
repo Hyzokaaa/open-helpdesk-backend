@@ -62,11 +62,6 @@ describe('defaultSaveSentCopy: what a new mailbox does when nobody said', () => 
     expect(defaultSaveSentCopy(MailboxSendMode.OWN_SMTP, '')).toBe(true);
   });
 
-  it('borrowing the workspace server: on, even with a provider host (nothing else puts the copy in the mailbox)', () => {
-    expect(defaultSaveSentCopy(MailboxSendMode.WORKSPACE_AS_ADDRESS, null)).toBe(true);
-    expect(defaultSaveSentCopy(MailboxSendMode.WORKSPACE_AS_ADDRESS, 'smtp.gmail.com')).toBe(true);
-  });
-
   it('sending as the workspace, or no mode: off', () => {
     expect(defaultSaveSentCopy(MailboxSendMode.WORKSPACE, 'mail.itss.example')).toBe(false);
     expect(defaultSaveSentCopy(undefined, 'mail.itss.example')).toBe(false);
@@ -134,10 +129,9 @@ describe('Creating a mailbox: saving a copy of what it sends', () => {
     ...props,
   });
 
-  it('applies the default when it is not said: on for its own server, off for Gmail, on borrowing the workspace server, off as the workspace', async () => {
+  it('applies the default when it is not said: on for its own server, off for Gmail, off as the workspace', async () => {
     expect((await create({ sendMode: 'own-smtp', smtpHost: 'mail.itss.example', smtpPort: 465 })).saveSentCopy).toBe(true);
     expect((await create({ sendMode: 'own-smtp', smtpHost: 'smtp.gmail.com', smtpPort: 465, smtpPass: 's' })).saveSentCopy).toBe(false);
-    expect((await create({ sendMode: 'workspace-as-address' })).saveSentCopy).toBe(true);
     expect((await create()).saveSentCopy).toBe(false);
   });
 
@@ -147,9 +141,9 @@ describe('Creating a mailbox: saving a copy of what it sends', () => {
   });
 
   it('keeps the folder chosen, trimmed; empty or absent detects it', async () => {
-    expect((await create({ sendMode: 'workspace-as-address', sentFolder: ' Sent Items ' })).sentFolder).toBe('Sent Items');
-    expect((await create({ sendMode: 'workspace-as-address', sentFolder: '' })).sentFolder).toBeNull();
-    expect((await create({ sendMode: 'workspace-as-address' })).sentFolder).toBeNull();
+    expect((await create({ sendMode: 'own-smtp', smtpHost: 'mail.itss.example', smtpPort: 465, sentFolder: ' Sent Items ' })).sentFolder).toBe('Sent Items');
+    expect((await create({ sendMode: 'own-smtp', smtpHost: 'mail.itss.example', smtpPort: 465, sentFolder: '' })).sentFolder).toBeNull();
+    expect((await create({ sendMode: 'own-smtp', smtpHost: 'mail.itss.example', smtpPort: 465 })).sentFolder).toBeNull();
   });
 
   it('refuses the folder it reads as Sent folder, saving nothing', async () => {
@@ -166,7 +160,7 @@ describe('Creating a mailbox: saving a copy of what it sends', () => {
   });
 
   it('starts with no copy failure recorded', async () => {
-    const created = await create({ sendMode: 'workspace-as-address' });
+    const created = await create({ sendMode: 'own-smtp', smtpHost: 'mail.itss.example', smtpPort: 465 });
     expect(created.lastSentCopyError).toBeNull();
     expect(created.lastSentCopyErrorAt).toBeNull();
   });
@@ -176,7 +170,7 @@ describe('Editing a mailbox: saving a copy of what it sends', () => {
   const saved = (extra: Partial<ConstructorParameters<typeof Mailbox>[0]> = {}) => new Mailbox({
     id: 'mb', address: 'abuse@itss.example', workspaceId: WS, isActive: true, type: MailboxType.IMAP,
     imapHost: 'mail.itss.example', imapPort: 993, imapUser: 'u', imapPass: 'p', imapFolder: 'INBOX',
-    sendMode: MailboxSendMode.WORKSPACE_AS_ADDRESS, ...extra,
+    sendMode: MailboxSendMode.OWN_SMTP, smtpHost: 'mail.itss.example', smtpPort: 465, ...extra,
   });
   const update = async (m: Mailbox, props: Record<string, unknown>) => {
     const repository = new MockMailboxRepository();

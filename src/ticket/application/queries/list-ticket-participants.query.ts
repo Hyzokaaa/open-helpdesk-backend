@@ -1,3 +1,4 @@
+import { ParticipantRole } from '../../domain/enums/participant-role.enum';
 import { Query } from '../../../shared/domain/query';
 import { TicketParticipantRepository } from '../../domain/repositories/ticket-participant.repository';
 import { EnsureTicketAccess } from '../../domain/services/ticket-ensure-access';
@@ -33,9 +34,11 @@ export class ListTicketParticipantsQuery implements Query<Props, TicketParticipa
   ) {}
 
   async execute(props: Props): Promise<TicketParticipantResponse[]> {
-    const { isTeam } = await this.ensureTicketAccess.viewer(props);
+    const { isTeam, isStaff } = await this.ensureTicketAccess.viewer(props);
 
-    const participants = await this.participantRepository.findByTicketId(props.ticketId);
+    // A customer sees who follows it, never who collaborates: that is the staff's internal side
+    const participants = (await this.participantRepository.findByTicketId(props.ticketId))
+      .filter((p) => isStaff || p.role !== ParticipantRole.COLLABORATOR);
     if (participants.length === 0) return [];
 
     const users = await this.userRepository.findByIds(participants.map((p) => p.userId));

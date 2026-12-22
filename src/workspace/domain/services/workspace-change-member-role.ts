@@ -11,10 +11,16 @@ interface ChangeMemberRoleProps {
   isSystemAdmin: boolean;
 }
 
+export interface ChangedMemberRole {
+  member: WorkspaceMember;
+  /** The role it had before this change (the same as the new one when nothing changed). */
+  previousRole: WorkspaceRole;
+}
+
 export class ChangeWorkspaceMemberRole {
   constructor(private readonly repository: WorkspaceMemberRepository) {}
 
-  async execute(props: ChangeMemberRoleProps): Promise<WorkspaceMember> {
+  async execute(props: ChangeMemberRoleProps): Promise<ChangedMemberRole> {
     const target = await this.repository.findByWorkspaceAndUser(
       props.workspaceId,
       props.targetUserId,
@@ -47,8 +53,9 @@ export class ChangeWorkspaceMemberRole {
       }
     }
 
+    const previousRole = target.role;
     target.role = props.newRole;
     await this.repository.update(target);
-    return target;
+    return { member: target, previousRole };
   }
 }

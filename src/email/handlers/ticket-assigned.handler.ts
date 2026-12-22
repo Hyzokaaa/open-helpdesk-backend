@@ -1,12 +1,12 @@
+import { isRequesterOnly } from '../../ticket/domain/ticket-requester-side';
+import { TypeOrmTeamMemberRepository } from '../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
+import { ResolveAssigneePeople } from '../../ticket/domain/services/ticket-assignee-people-resolve';
 import { TypeOrmWorkspaceMemberRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
 import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
 import { workspaceIsLive } from '../domain/workspace-live';
 import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { SendTicketEmail } from '../domain/services/ticket-email-send';
-import { ImapSentCopyStore } from '../../mailbox/infrastructure/imap/imap-sent-copy-store';
-import { SaveSentCopy } from '../../mailbox/domain/services/mailbox-save-sent-copy';
-import { CreateAuditLogEntry } from '../../audit-log/domain/services/audit-log-create';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { EmailService } from '../domain/email.service';
@@ -50,8 +50,8 @@ export class TicketAssignedHandler {
     /** A deleted or suspended workspace sends nothing */
     private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
-    /** Absent in tests that build the handler by hand: no copy is saved in Sent. */
-    private readonly sentCopyStore?: ImapSentCopyStore,
+    /** Members of the teams a ticket is assigned to; absent in tests that build the handler by hand. */
+    private readonly teamMemberRepository?: TypeOrmTeamMemberRepository,
   ) {}
 
   private isLive(workspaceId: string): Promise<boolean> {
@@ -72,14 +72,21 @@ export class TicketAssignedHandler {
       ? await this.mailboxRepository.findById(ticket.mailboxId)
       : null;
     const emailDomain = mailbox ? mailbox.address.split('@')[1] : null;
-    // Its thread goes out as the mailbox it came in through, when that mailbox sends on its own
-    const ticketEmail = new SendTicketEmail(this.emailService, this.mailboxRepository, this.emailSenderRepository, this.saveSentCopy());
-    const sender = await ticketEmail.resolve(event.workspaceId, ticket?.mailboxId, ticket?.receivedAddress);
+    // Notices to the agents go out as the workspace sender, whatever mailbox the ticket came through
+    const ticketEmail = new SendTicketEmail(this.emailService, this.mailboxRepository, this.emailSenderRepository);
 
-    // Unassigned — notify previous assignee; when they let go of it themselves, as their "my own actions" switches allow.
+    // Who starts and who stops having it: agents named and members of the teams named, each once
+    const changes = await new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository).changes(event.previousAssignees, event.assignees, event.workspaceId);
+    // Who asked for it is its customer side unless assigned by name: their team's work is not news to them as an agent
+    const asAgent = (id: string) => !ticket || !isRequesterOnly({ ...ticket, assignees: event.assignees }, id);
+    const people = { added: changes.added.filter(asAgent), removed: changes.removed.filter((id) => !ticket || !isRequesterOnly({ ...ticket, assignees: event.previousAssignees }, id)) };
+    // A deleted team leaves many tickets at once: its people hear of it in the app only, not once per ticket by email or chat
+    const quiet = !!event.fromTeamDeletion;
+
+    // Unassigned — notify who no longer has it; when they let go of it themselves, as their "my own actions" switches allow.
     // Not after a transfer they asked for: "your transfer was accepted" already tells them
-    if (event.previousAssigneeId && event.previousAssigneeId !== event.newAssigneeId && !event.fromTransfer) {
-      const prevUsers = await this.userRepository.findByIds([event.previousAssigneeId]);
+    if (people.removed.length > 0 && !event.fromTransfer) {
+      const prevUsers = await this.userRepository.findByIds(people.removed);
       if (prevUsers.length > 0) {
         const { emailRecipients } = await dispatch.execute({
           users: prevUsers,
@@ -92,13 +99,13 @@ export class TicketAssignedHandler {
           inAppPrefKey: 'inAppTicketAssigned',
           emailPrefKey: 'emailTicketAssigned',
           actorId: event.assignedById ?? undefined,
-          matrix: { prefKey: 'matrixTicketAssigned', notice: { kind: 'unassigned' } },
+          ...(!quiet && { matrix: { prefKey: 'matrixTicketAssigned', notice: { kind: 'unassigned' as const } } }),
         });
 
-        for (const [lang, emails] of eachEmailRecipient(emailRecipients)) {
+        for (const [lang, emails] of quiet ? [] : eachEmailRecipient(emailRecipients)) {
           const data = { ticketName: event.ticketName, ticketNumber, ticketUrl, workspaceName: event.workspaceName, lang };
           const subject = template.unassignedSubject(data);
-          const result = await ticketEmail.send(sender, {
+          const result = await ticketEmail.sendToTeam(event.workspaceId, {
             ...autoGeneratedHeaders(),
             to: emails,
             subject,
@@ -114,8 +121,8 @@ export class TicketAssignedHandler {
     }
 
     // Assigned — notify new assignee; when they took it themselves (a pickup), as their "my own actions" switches allow
-    if (event.newAssigneeId) {
-      const newUsers = await this.userRepository.findByIds([event.newAssigneeId]);
+    if (people.added.length > 0) {
+      const newUsers = await this.userRepository.findByIds(people.added);
       if (newUsers.length > 0) {
         const { emailRecipients } = await dispatch.execute({
           users: newUsers,
@@ -131,34 +138,32 @@ export class TicketAssignedHandler {
           matrix: { prefKey: 'matrixTicketAssigned', notice: { kind: 'assigned' } },
         });
 
-        for (const [lang, emails] of eachEmailRecipient(emailRecipients)) {
+        // One email each, greeting them by name and showing nobody else's address
+        const byEmail = new Map(newUsers.map((u) => [u.email.toLowerCase(), u]));
+        for (const [lang, emails] of eachEmailRecipient(emailRecipients)) for (const email of emails) {
+          const person = byEmail.get(email.toLowerCase());
           const data = {
             ticketName: event.ticketName,
             ticketNumber,
             ticketUrl,
-            assigneeName: `${newUsers[0].firstName} ${newUsers[0].lastName}`,
+            assigneeName: person ? `${person.firstName} ${person.lastName}`.trim() : '',
             workspaceName: event.workspaceName,
             lang,
           };
           const subject = template.assignedSubject(data);
-          const result = await ticketEmail.send(sender, {
+          const result = await ticketEmail.sendToTeam(event.workspaceId, {
             ...autoGeneratedHeaders(),
-            to: emails,
+            to: [email],
             subject,
             html: template.assignedHtml(data),
             ...(emailDomain && ticketThreadHeaders(event.ticketId, emailDomain, `assign-${event.ticketId}-${Date.now()}`)),
             ...(mailbox && { replyTo: mailbox.address }),
           });
           await new RecordEmailSend(this.idGenerator, this.auditLogRepository).execute({
-            result, type: 'assignment', to: emails, subject, workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName,
+            result, type: 'assignment', to: [email], subject, workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName,
           });
         }
       }
     }
-  }
-
-  /** Saves what goes out as a mailbox in its Sent folder, when the mailbox asks for it. */
-  private saveSentCopy(): SaveSentCopy | undefined {
-    return this.sentCopyStore && new SaveSentCopy(this.sentCopyStore, this.mailboxRepository, new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository));
   }
 }

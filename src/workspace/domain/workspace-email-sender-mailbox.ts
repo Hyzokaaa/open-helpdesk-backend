@@ -11,8 +11,8 @@ export const MAILBOX_CANNOT_BE_WORKSPACE_SENDER = 'mailbox-cannot-be-workspace-s
 
 /**
  * Whether a mailbox can be the workspace sender: one of that workspace that sends with its own
- * server. One replying through the workspace sender ("workspace" or "workspace-as-address") never
- * can: the sender would send through itself.
+ * server. One replying as the workspace sender ("workspace") never can: the sender would send
+ * through itself.
  */
 export function canBeWorkspaceSender(mailbox: Mailbox, workspaceId: string): boolean {
   return mailbox.workspaceId === workspaceId
@@ -57,7 +57,7 @@ export function linkSenderToMailbox(sender: WorkspaceEmailSender, mailbox: Mailb
  * as it did. A password that cannot be read is not copied: it has to be typed again.
  */
 export function copyMailboxServerToSender(sender: WorkspaceEmailSender, mailbox: Mailbox): void {
-  const config = mailbox.smtpConfig(null);
+  const config = mailbox.smtpConfig();
   if (config) {
     sender.smtpHost = config.host;
     sender.smtpPort = config.port;

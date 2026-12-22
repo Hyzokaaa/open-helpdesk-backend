@@ -42,11 +42,18 @@ export class MockDeletedItemsRepository implements DeletedItemsRepository {
     return this.find(kind, id);
   }
 
-  async restore(kind: DeletedItemKind, id: string) {
+  /** Names of live items, by kind and workspace */
+  live: { kind: DeletedItemKind; workspaceId: string; name: string }[] = [];
+
+  async restore(kind: DeletedItemKind, id: string, name?: string) {
     const item = this.find(kind, id);
     if (!item) return;
     this.items = this.items.filter((i) => i !== item);
-    this.restored.push(item);
+    this.restored.push(name === undefined ? item : new DeletedItem({ ...item, name }));
+  }
+
+  async liveNames(kind: DeletedItemKind, workspaceId: string) {
+    return this.live.filter((l) => l.kind === kind && l.workspaceId === workspaceId).map((l) => l.name);
   }
 
   async findDeletedBefore(kind: DeletedItemKind, before: Date, limit: number) {

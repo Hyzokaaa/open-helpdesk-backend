@@ -3,12 +3,15 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { UserSignupSource } from '../../../domain/user-signup-source';
 
 @Entity('users')
+// Trigram index on searchText, built by AddConfusableSearchText (gin_trgm_ops, which @Index cannot declare)
+@Index('IDX_users_search_text_trgm', { synchronize: false })
 export class UserModel {
   @PrimaryColumn()
   id!: string;
@@ -24,6 +27,10 @@ export class UserModel {
 
   @Column()
   lastName!: string;
+
+  /** Full name and email folded for the administrators' search (shared/domain/search-text), kept by the repository. */
+  @Column({ type: 'text', default: '' })
+  searchText!: string;
 
   @Column({ default: true })
   isActive!: boolean;

@@ -18,6 +18,9 @@ import { EnsureWorkspacePermission } from '../../../../workspace/domain/services
 import { GetWorkspaceReportQuery } from '../../../application/queries/get-workspace-report.query';
 import { GetWorkspaceReportOverviewQuery } from '../../../application/queries/get-workspace-report-overview.query';
 import { GetUserStatsQuery } from '../../../application/queries/get-user-stats.query';
+import { GetTeamStatsQuery } from '../../../application/queries/get-team-stats.query';
+import { TypeOrmTeamRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team.repository';
+import { TypeOrmTeamMemberRepository } from '../../../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
 import { ReportFilterDto } from '../dto/report-filter.dto';
 
 @Controller('workspaces/:slug')
@@ -28,6 +31,8 @@ export class ReportController {
     @Inject() private readonly userRepository: TypeOrmUserRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
     private readonly dataSource: DataSource,
+    @Inject() private readonly teamRepository: TypeOrmTeamRepository,
+    @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
   ) {}
 
   @Get('reports/overview')
@@ -89,6 +94,27 @@ export class ReportController {
       dateFrom: filters.dateFrom ? new Date(filters.dateFrom) : null,
       dateTo: filters.dateTo ? new Date(filters.dateTo) : null,
       dateField: filters.dateField ?? 'received',
+    });
+  }
+
+  /** A team's statistics: the tickets assigned to it. For whoever sees reports and its own agents. */
+  @Get('team-stats/:teamId')
+  async getTeamStats(
+    @Param('slug') slug: string,
+    @Param('teamId') teamId: string,
+    @Query() filters: ReportFilterDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const workspace = await this.workspaceRepository.findBySlug(slug);
+    if (!workspace) throw new EntityNotFoundError('Workspace not found');
+    const query = new GetTeamStatsQuery(this.dataSource, new EnsureWorkspacePermission(this.memberRepository), this.teamRepository, this.teamMemberRepository);
+    return query.execute({
+      workspaceId: workspace.getId(),
+      requesterId: user.userId,
+      teamId,
+      isSystemAdmin: user.isSystemAdmin,
+      dateFrom: filters.dateFrom ? new Date(filters.dateFrom) : null,
+      dateTo: filters.dateTo ? new Date(filters.dateTo) : null,
     });
   }
 

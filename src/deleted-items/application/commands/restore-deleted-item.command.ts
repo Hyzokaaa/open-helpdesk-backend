@@ -16,6 +16,7 @@ const RESTORED: Record<DeletedItemKind, { action: AuditAction; category: AuditCa
   [DeletedItemKind.TICKET]: { action: AuditAction.TICKET_RESTORED, category: AuditCategory.TICKET },
   [DeletedItemKind.PROJECT]: { action: AuditAction.PROJECT_RESTORED, category: AuditCategory.CONFIG },
   [DeletedItemKind.DEPARTMENT]: { action: AuditAction.DEPARTMENT_RESTORED, category: AuditCategory.CONFIG },
+  [DeletedItemKind.TEAM]: { action: AuditAction.TEAM_RESTORED, category: AuditCategory.CONFIG },
   [DeletedItemKind.ORGANIZATION]: { action: AuditAction.ORGANIZATION_RESTORED, category: AuditCategory.CONFIG },
 };
 
@@ -27,7 +28,7 @@ export class RestoreDeletedItemCommand implements Command<Props, { id: string; k
   ) {}
 
   async execute(props: Props) {
-    const item = await this.restore.execute({ kind: props.kind, id: props.id });
+    const { item, renamedFrom } = await this.restore.execute({ kind: props.kind, id: props.id });
     const { action, category } = RESTORED[item.kind];
     await this.createAuditLog.execute({
       action,
@@ -38,7 +39,7 @@ export class RestoreDeletedItemCommand implements Command<Props, { id: string; k
       entityId: item.id,
       userId: props.userId,
       workspaceId: item.workspaceId,
-      metadata: { name: item.name, ...(item.reference ? { reference: item.reference } : {}), deletedAt: item.deletedAt.toISOString() },
+      metadata: { name: item.name, ...(renamedFrom ? { renamedFrom } : {}), ...(item.reference ? { reference: item.reference } : {}), deletedAt: item.deletedAt.toISOString() },
     });
     return { id: item.id, kind: item.kind, workspaceSlug: item.workspaceSlug };
   }
