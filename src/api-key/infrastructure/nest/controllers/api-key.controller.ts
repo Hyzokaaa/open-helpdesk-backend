@@ -25,10 +25,13 @@ import { TypeOrmApiKeyRepository } from '../../typeorm/repositories/typeorm-api-
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { EnsureWorkspacePermission } from '../../../../workspace/domain/services/workspace-ensure-permission';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { AllowedWithoutFeature, RequiresFeature } from '../../../../workspace/infrastructure/nest/decorators/requires-feature.decorator';
 import { CreateApiKeyRequest } from '../dto/create-api-key.request';
 import { ApiKeyScope } from '../../../domain/enums/api-key-scope.enum';
 
 @Controller('workspaces/:slug/api-keys')
+@RequiresFeature(WorkspaceFeature.API)
 export class ApiKeyController {
   constructor(
     @Inject() private readonly apiKeyRepository: TypeOrmApiKeyRepository,
@@ -74,6 +77,7 @@ export class ApiKeyController {
     return result;
   }
 
+  @AllowedWithoutFeature('The keys stay visible')
   @Get()
   async list(
     @Param('slug') slug: string,
@@ -89,6 +93,7 @@ export class ApiKeyController {
     });
   }
 
+  @AllowedWithoutFeature('A leaked key can always be deleted')
   @Delete(':id')
   async remove(
     @Param('slug') slug: string,

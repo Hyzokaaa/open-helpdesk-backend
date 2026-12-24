@@ -1,5 +1,5 @@
 import { WorkspaceMember } from '../entities/workspace-member';
-import { AccountStaffMembership, WorkspaceMemberCounts, WorkspacePersonEntry } from '../workspace-people';
+import { AccountStaffMembership, AccountWorkspaceStaff, WorkspaceMemberCounts, WorkspacePersonEntry } from '../workspace-people';
 import { ContactDirectoryFilter, MemberDirectoryFilter, StaffDirectoryFilter, WorkspacePersonRow } from '../workspace-people-directory';
 import { PaginatedResult } from '../../../shared/domain/paginated-result';
 
@@ -20,6 +20,14 @@ export interface WorkspaceMemberRepository {
    * members and suspended workspaces included (flagged); deleted workspaces are left out. A person in two workspaces appears twice.
    */
   findStaffOfAccount(accountId: string): Promise<AccountStaffMembership[]>;
+  /**
+   * Every live workspace of the account (not deleted, not suspended), oldest first, with how many of its
+   * staff are active (not suspended there, their account not deactivated); those left with none are
+   * listed too. One query, so a workspace is never seen without its staff.
+   */
+  findActiveStaffByWorkspace(accountId: string): Promise<AccountWorkspaceStaff[]>;
+  /** The same count for one workspace, also while it is deleted or suspended: who would work in it if it came back. */
+  countActiveStaff(workspaceId: string): Promise<number>;
   /** How many members it has in each role, counted without loading them. */
   countByRole(workspaceId: string): Promise<WorkspaceMemberCounts>;
   /**

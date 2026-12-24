@@ -15,7 +15,7 @@ import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { ValidateCustomFieldValues } from '../../../custom-field/domain/services/custom-field-validate-values';
 import { ResolveTicketReferenceLabels, TicketReferenceLabels, TicketReferenceValues } from '../../domain/services/ticket-resolve-reference-labels';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
-import { TicketFieldChange, TicketUpdatedEvent } from '../../../email/domain/events';
+import { TICKET_MOVED_TO_DEPARTMENT_EVENT, TicketFieldChange, TicketMovedToDepartmentEvent, TicketUpdatedEvent } from '../../../email/domain/events';
 import { ticketReferenceOf } from '../../domain/ticket-reference';
 import { isClosedStatus } from '../../domain/ticket-status-behaviour';
 
@@ -202,8 +202,12 @@ export class UpdateTicketCommand implements Command<Props, UpdateTicketResponse>
       }
     }
 
-    if (this.assignByDepartment && updated.departmentId && updated.departmentId !== before.departmentId) {
-      await this.assignByDepartment.execute({ ticket: updated, workspaceId: props.workspaceId, workspaceName: props.workspaceName, workspaceSlug: props.workspaceSlug, userId: props.userId });
+    if (updated.departmentId && updated.departmentId !== before.departmentId) {
+      const workspace = { workspaceId: props.workspaceId, workspaceName: props.workspaceName, workspaceSlug: props.workspaceSlug };
+      await this.assignByDepartment?.execute({ ticket: updated, ...workspace, userId: props.userId });
+      // After that assignment, so whoever listens sees who has it, if anyone
+      const moved: TicketMovedToDepartmentEvent = { ticketId: updated.getId(), departmentId: updated.departmentId, movedById: props.userId, ...workspace };
+      this.eventPublisher?.emit(TICKET_MOVED_TO_DEPARTMENT_EVENT, moved);
     }
 
     return {

@@ -31,6 +31,13 @@ export interface WorkspaceMembersJoinedEvent {
 
 export const WORKSPACE_MEMBERS_JOINED_EVENT = 'workspace.members.joined';
 
+/**
+ * Published as 'workspace.members.added-silently' when people come into a workspace without its admins
+ * being told: with the data of an imported workspace, or created by an integration that signs them in.
+ * Same data as 'workspace.members.joined'; what has to follow every membership listens to both.
+ */
+export const WORKSPACE_MEMBERS_ADDED_SILENTLY_EVENT = 'workspace.members.added-silently';
+
 /** Published as 'workspace.member.suspension-changed' when a member is suspended in a workspace or let back in. */
 export interface WorkspaceMemberSuspensionChangedEvent {
   workspaceId: string;

@@ -24,6 +24,8 @@ export interface ParsedInboundEmail {
   date?: Date;
   /** Received while the workspace was suspended, taken in quietly: no confirmation to the customer. */
   withoutCustomerEmails?: boolean;
+  /** Not mail that just came in: an admin asked to import it, or it arrived before its mailbox was connected. Its department's agents are not told of each ticket. */
+  oldMail?: boolean;
   /**
    * Why a machine wrote it (an out-of-office reply, a bounce, a list, a robot), when one did; null
    * when a person did. It still reaches a ticket, but the helpdesk never answers it.

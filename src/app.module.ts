@@ -1,5 +1,5 @@
 import { Module } from "@nestjs/common";
-import { APP_GUARD } from "@nestjs/core";
+import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { EventEmitterModule } from "@nestjs/event-emitter";
@@ -13,6 +13,8 @@ import { SharedModule } from "./shared/shared.module";
 import { UserModule } from "./user/user.module";
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { WorkspaceModule } from "./workspace/workspace.module";
+import { WorkspaceFeaturesModule } from "./workspace/workspace-features.module";
+import { WorkspaceFeatureInterceptor } from "./workspace/infrastructure/nest/interceptors/workspace-feature.interceptor";
 import { WorkspaceSuspensionGuard } from "./workspace/infrastructure/nest/guards/workspace-suspension.guard";
 import { RealtimeModule } from "./realtime/realtime.module";
 import { TagModule } from "./tag/tag.module";
@@ -62,6 +64,8 @@ import { WidgetController } from "./shared/infrastructure/nest/controllers/widge
     { provide: APP_GUARD, useClass: EmailVerifiedGuard },
     // After the sign-in guards, so system administrators can be let through
     { provide: APP_GUARD, useClass: WorkspaceSuspensionGuard },
+    // After every guard, an extension's too: features this workspace does not have
+    { provide: APP_INTERCEPTOR, useClass: WorkspaceFeatureInterceptor },
   ],
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -90,6 +94,7 @@ import { WidgetController } from "./shared/infrastructure/nest/controllers/widge
     UserModule,
     OnboardingModule,
     WorkspaceModule,
+    WorkspaceFeaturesModule,
     RealtimeModule,
     TagModule,
     DepartmentModule,

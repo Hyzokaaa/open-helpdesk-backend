@@ -9,6 +9,8 @@ import {
   InvalidCredentialsError,
 } from '../../domain/errors';
 import { WorkspaceWriteRefusedError } from '../../../workspace/domain/workspace-write-gate';
+import { WorkspaceFeatureUnavailableError } from '../../../workspace/domain/workspace-features';
+import { WorkspaceOpeningConfirmationError, WorkspaceOpeningRefusedError } from '../../../workspace/domain/workspace-opening-gate';
 
 const STATUS_MAP: Record<string, number> = {
   EntityNotFoundError: HttpStatus.NOT_FOUND,
@@ -16,6 +18,11 @@ const STATUS_MAP: Record<string, number> = {
   AccessDeniedError: HttpStatus.FORBIDDEN,
   // An installation's write gate stopped a change (e.g. a read-only workspace): its code says why
   WorkspaceWriteRefusedError: HttpStatus.FORBIDDEN,
+  // Its opening gate stopped a workspace from being created or restored, or asks to confirm something first
+  WorkspaceOpeningRefusedError: HttpStatus.FORBIDDEN,
+  WorkspaceOpeningConfirmationError: HttpStatus.CONFLICT,
+  // The installation gives this workspace no such feature: errorCode says why, feature which one
+  WorkspaceFeatureUnavailableError: HttpStatus.FORBIDDEN,
   ConflictError: HttpStatus.CONFLICT,
   DomainValidationError: HttpStatus.BAD_REQUEST,
   InvalidCredentialsError: HttpStatus.UNAUTHORIZED,
@@ -45,8 +52,18 @@ export class DomainExceptionFilter implements ExceptionFilter {
     }
 
     // Same body as the guards that refuse writes on the workspace routes: the reason in errorCode
-    if (exception instanceof WorkspaceWriteRefusedError) {
+    if (exception instanceof WorkspaceWriteRefusedError || exception instanceof WorkspaceOpeningRefusedError) {
       response.status(status).json({ statusCode: status, message: exception.message, errorCode: exception.code });
+      return;
+    }
+
+    if (exception instanceof WorkspaceFeatureUnavailableError) {
+      response.status(status).json({ statusCode: status, message: exception.message, errorCode: exception.code, feature: exception.feature });
+      return;
+    }
+
+    if (exception instanceof WorkspaceOpeningConfirmationError) {
+      response.status(status).json({ statusCode: status, message: exception.message, errorCode: exception.code, details: exception.details });
       return;
     }
 

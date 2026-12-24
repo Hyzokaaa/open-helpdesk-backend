@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../../helpers/workspace-features';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { Workspace } from '../../../../src/workspace/domain/entities/workspace';
 import { UpdateTicket } from '../../../../src/ticket/domain/services/ticket-update';
@@ -54,7 +55,7 @@ describe('readable audit metadata', () => {
   const labels = () => new ResolveTicketReferenceLabels(categories as any, departments as any, projects as any, organizations as any, tags);
   const update = () => new UpdateTicketCommand(
     new UpdateTicket(w.tickets), w.tickets, w.ensurePermission(), w.auditLog(),
-    new ValidateCustomFieldValues({ findByWorkspaceId: async () => [] } as any), undefined, labels(),
+    new ValidateCustomFieldValues({ findByWorkspaceId: async () => [] } as any, EVERY_FEATURE), undefined, labels(),
   );
   const base = { ticketId: 'ticket-a', workspaceId: WS_A, workspaceName: 'Workspace A', workspaceSlug: 'ws-a', userId: 'admin-a', isSystemAdmin: false };
   const lastMetadata = () => w.audit.entries[w.audit.entries.length - 1].metadata as Record<string, any>;

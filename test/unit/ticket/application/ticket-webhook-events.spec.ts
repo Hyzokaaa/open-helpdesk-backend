@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../../helpers/workspace-features';
 import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { UpdateTicket } from '../../../../src/ticket/domain/services/ticket-update';
 import { DeleteTicket } from '../../../../src/ticket/domain/services/ticket-delete';
@@ -30,7 +31,7 @@ describe('ticket.updated and ticket.deleted events', () => {
 
   const update = (publisher: FakeEventPublisher | undefined = events) => new UpdateTicketCommand(
     new UpdateTicket(w.tickets), w.tickets, w.ensurePermission(), w.auditLog(),
-    new ValidateCustomFieldValues({ findByWorkspaceId: async () => [] } as any),
+    new ValidateCustomFieldValues({ findByWorkspaceId: async () => [] } as any, EVERY_FEATURE),
     undefined,
     new ResolveTicketReferenceLabels(categories as any, undefined, undefined, undefined, tags),
     publisher,

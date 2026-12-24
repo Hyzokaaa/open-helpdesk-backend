@@ -5,6 +5,9 @@ import { StorageService } from '../../../../shared/domain/storage-service';
 import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { isCustomDomainTrusted } from '../../../domain/services/workspace-custom-domain-trust';
 import { workspaceLanguage } from '../../../domain/workspace-language';
+import { effectivePalette } from '../../../domain/workspace-effective-palette';
+import { WorkspaceFeatureAccess } from '../services/workspace-feature-access';
+import { WorkspaceFrontendResolver } from '../../../../shared/infrastructure/workspace-frontend-resolver';
 import { Workspace } from '../../../domain/entities/workspace';
 
 @Controller('internal')
@@ -12,16 +15,23 @@ export class DomainCheckController {
   constructor(
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    private readonly features: WorkspaceFeatureAccess,
+    private readonly frontendResolver: WorkspaceFrontendResolver,
   ) {}
+
+  /** What answers on this address now, for each workspace that verified it (one at most). */
+  private async statesOf(host: string) {
+    const workspaces = (await this.workspaceRepository.findByCustomDomain(host.toLowerCase())).filter((w) => w.customDomainVerified);
+    return Promise.all(workspaces.map(async (workspace) => ({ workspace, state: await this.features.stateOf(workspace) })));
+  }
 
   @Public()
   @Get('check-domain')
   async checkDomain(@Query('domain') domain: string) {
     if (!domain) throw new NotFoundException();
 
-    const workspaces = await this.workspaceRepository.findByCustomDomain(domain.toLowerCase());
-    const verified = workspaces.filter((w) => w.customDomainVerified);
-    if (verified.length === 0) throw new NotFoundException();
+    // A domain that only redirects needs its certificate as well
+    if (!(await this.statesOf(domain)).some(({ state }) => state.kind !== 'off')) throw new NotFoundException();
 
     return { ok: true };
   }
@@ -39,15 +49,20 @@ export class DomainCheckController {
   async resolveDomain(@Query('host') host: string) {
     if (!host) throw new NotFoundException();
 
-    const workspaces = await this.workspaceRepository.findByCustomDomain(host.toLowerCase());
-    const verified = workspaces.filter((w) => w.customDomainVerified);
-    if (verified.length === 0) throw new NotFoundException();
+    const states = await this.statesOf(host);
+    const verified = states.filter(({ state }) => state.kind === 'serves').map(({ workspace }) => workspace);
+    if (verified.length === 0) {
+      // Its workspace is no longer served here: the page takes whoever comes to the same page there
+      const moved = states.find(({ state }) => state.kind === 'redirects');
+      if (!moved) throw new NotFoundException();
+      return { workspaces: [], movedTo: { origin: this.frontendResolver.installation(), slug: moved.workspace.slug } };
+    }
 
     const workspaceData = await Promise.all(
       verified.map(async (w) => w.isSuspended() ? this.suspendedDomainWorkspace(w) : ({
         slug: w.slug,
         name: w.name,
-        palette: w.palette,
+        palette: await effectivePalette(this.features, w),
         appName: w.appName,
         appSubtitle: w.appSubtitle,
         logo: w.logo ? await this.storage.getPresignedUrl(w.logo) : null,

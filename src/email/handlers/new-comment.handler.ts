@@ -159,7 +159,8 @@ export class NewCommentHandler {
     // is never emailed about it, so no robot is answered and no customer gets an autoreply
     // Taken quietly after a suspension: likewise, the customers are not written to days late
     // An internal note: the team only, a customer is never told of it, mentioned or not
-    const users = event.automatic || event.withoutCustomerEmails || event.internal ? await this.teamOnly(event, everyone, ticket) : everyone;
+    const forTeam = !!(event.automatic || event.withoutCustomerEmails || event.internal);
+    const users = forTeam ? await this.teamOnly(event, everyone, ticket) : everyone;
     if (users.length === 0) return new Set();
     // What it is for the team: the customer side writing again (its requester also when on the
     // team: they write as anyone who asks), or one of them commenting
@@ -171,6 +172,7 @@ export class NewCommentHandler {
       users,
       actorId: event.authorId,
       teamNotice: fromCustomer ? TicketTeamNotice.CUSTOMER_REPLY : TicketTeamNotice.TEAM_COMMENT,
+      teamOnly: forTeam,
       mentionedUserIds: event.mentionedUserIds,
       authorName: event.authorName,
       ticketName: event.ticketName,

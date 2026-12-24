@@ -21,6 +21,17 @@ export function isReadable(internalDate: Date | null | undefined, readFrom: Date
   return internalDate.getTime() >= readFrom.getTime();
 }
 
+/**
+ * Whether a message is old mail to the mailbox: it arrived before the mailbox was connected, so it is
+ * read only because "read from" reaches further back. How late it is read does not count: mail that
+ * waited out a pause, a suspension or a stopped server is not old. IMAP dates have no fractions of a
+ * second, so the second it was connected in counts as after. Without either date, it is not old.
+ */
+export function arrivedBeforeConnecting(arrivedAt: Date | null | undefined, connectedAt: Date | null | undefined): boolean {
+  if (!arrivedAt || !connectedAt) return false;
+  return arrivedAt.getTime() < Math.floor(connectedAt.getTime() / 1000) * 1000;
+}
+
 /** A "read from" sent by a client: an ISO instant, null for everything, undefined to leave it. Throws on anything else. */
 export function parseReadFrom(raw: string | null | undefined): Date | null | undefined {
   if (raw === undefined) return undefined;

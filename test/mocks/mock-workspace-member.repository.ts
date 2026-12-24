@@ -1,5 +1,5 @@
 import { WorkspaceMember } from '../../src/workspace/domain/entities/workspace-member';
-import { AccountStaffMembership, STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../src/workspace/domain/workspace-people';
+import { AccountStaffMembership, AccountWorkspaceStaff, STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../src/workspace/domain/workspace-people';
 import { WorkspaceMemberRepository } from '../../src/workspace/domain/repositories/workspace-member.repository';
 import { WorkspaceRole } from '../../src/workspace/domain/enums/workspace-role.enum';
 import { PaginatedResult } from '../../src/shared/domain/paginated-result';
@@ -142,6 +142,14 @@ export class MockWorkspaceMemberRepository implements WorkspaceMemberRepository 
     this.workspaceAccounts.set(workspaceId, { accountId, deleted, suspended });
   }
 
+  /** People whose account is deactivated: in the database that is the users table. */
+  private deactivatedUsers = new Set<string>();
+
+  setUserActive(userId: string, active: boolean): void {
+    if (active) this.deactivatedUsers.delete(userId);
+    else this.deactivatedUsers.add(userId);
+  }
+
   async findStaffOfAccount(accountId: string): Promise<AccountStaffMembership[]> {
     return this.members
       .filter((m) => {
@@ -152,6 +160,20 @@ export class MockWorkspaceMemberRepository implements WorkspaceMemberRepository 
         userId: m.userId, workspaceId: m.workspaceId, role: m.role,
         memberSuspended: m.suspended === true, workspaceSuspended: this.workspaceAccounts.get(m.workspaceId)?.suspended === true,
       }));
+  }
+
+  async findActiveStaffByWorkspace(accountId: string): Promise<AccountWorkspaceStaff[]> {
+    return [...this.workspaceAccounts]
+      .filter(([, ws]) => ws.accountId === accountId && !ws.deleted && !ws.suspended)
+      .map(([workspaceId]) => ({
+        workspaceId,
+        workspaceName: workspaceId,
+        activeStaff: this.members.filter((m) => m.workspaceId === workspaceId && STAFF_ROLES.includes(m.role) && !m.suspended && !this.deactivatedUsers.has(m.userId)).length,
+      }));
+  }
+
+  async countActiveStaff(workspaceId: string): Promise<number> {
+    return this.members.filter((m) => m.workspaceId === workspaceId && STAFF_ROLES.includes(m.role) && !m.suspended && !this.deactivatedUsers.has(m.userId)).length;
   }
 
   async create(member: WorkspaceMember): Promise<void> {

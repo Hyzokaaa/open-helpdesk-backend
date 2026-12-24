@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { WorkspaceFrontendResolver } from '../../../src/shared/infrastructure/workspace-frontend-resolver';
 import { Workspace } from '../../../src/workspace/domain/entities/workspace';
 import { MockWorkspaceRepository } from '../../mocks/mock-workspace.repository';
@@ -7,7 +8,7 @@ describe('Where the links of a workspace start', () => {
     const workspaces = new MockWorkspaceRepository();
     workspaces.seed(new Workspace({ id: 'ws-1', name: 'Acme', slug: 'acme', description: '', ...domain } as any));
     const config = { get: () => 'https://app.example.com' } as any;
-    return new WorkspaceFrontendResolver(workspaces as any, config);
+    return new WorkspaceFrontendResolver(workspaces as any, config, EVERY_FEATURE);
   };
 
   it('is its own domain while verified and pointing here, with short links', async () => {

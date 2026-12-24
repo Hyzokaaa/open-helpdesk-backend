@@ -3,6 +3,7 @@ import {
   effectiveRetention,
   normalizeInstallationRetention,
   normalizeWorkspaceRetention,
+  RetentionDays,
 } from '../../../src/audit-log/domain/audit-retention';
 import { AuditRetentionSettings } from '../../../src/audit-log/domain/entities/audit-retention-settings';
 import { PruneAuditLog } from '../../../src/audit-log/domain/services/audit-log-prune';
@@ -24,8 +25,9 @@ class InMemorySettings implements AuditRetentionSettingsRepository {
 
 describe('Audit retention', () => {
   describe('defaults', () => {
-    it('keeps mail a month, access events a quarter, everything else a year', () => {
+    it('keeps mail and personal notices a month, access events a quarter, everything else a year', () => {
       expect(DEFAULT_RETENTION_DAYS.email).toBe(30);
+      expect(DEFAULT_RETENTION_DAYS.notifications).toBe(30);
       expect(DEFAULT_RETENTION_DAYS.security).toBe(90);
       expect(DEFAULT_RETENTION_DAYS.ticket).toBe(365);
       expect(DEFAULT_RETENTION_DAYS.billing).toBe(365);
@@ -132,6 +134,47 @@ describe('Audit retention', () => {
       expect(calls.filter((c) => c.category === 'email')).toHaveLength(3);
       expect(calls.some((c) => c.category === 'billing')).toBe(false);
       expect(calls.find((c) => c.category === 'security')?.days).toBe(90);
+    });
+  });
+
+  describe('a category added after the settings were saved', () => {
+    // As an installation stored them before "notifications" existed
+    const savedDays: RetentionDays = { ...DEFAULT_RETENTION_DAYS, email: 60, billing: null };
+    delete savedDays.notifications;
+    const settings = () => new AuditRetentionSettings({ id: 's', enabled: true, days: { ...savedDays } });
+
+    it('is at its default when the settings are read, and the saved ones stay as they were', () => {
+      expect(settings().days).toEqual({ ...savedDays, notifications: 30 });
+    });
+
+    it('stays at its default when other categories are saved', async () => {
+      const repository = new InMemorySettings();
+      repository.settings = settings();
+      const { after } = await new UpdateAuditRetentionSettings(repository, new FakeIdGenerator()).execute({ days: { email: 45 } });
+      expect(after.days.notifications).toBe(30);
+      expect(after.days.email).toBe(45);
+    });
+
+    it('applies to a workspace at the default, never forever, even from the days as stored', () => {
+      expect(effectiveRetention(settings().days, { ticket: 800 }).notifications).toBe(30);
+      expect(effectiveRetention(savedDays, {}).notifications).toBe(30);
+      expect(effectiveRetention(savedDays, { notifications: 90 }).notifications).toBe(90);
+      expect(effectiveRetention(savedDays, {}).billing).toBeNull();
+    });
+
+    it('can be kept longer by a workspace, but not less than the default', () => {
+      expect(normalizeWorkspaceRetention({ notifications: 90 }, settings().days)).toEqual({ notifications: 90 });
+      expect(() => normalizeWorkspaceRetention({ notifications: 10 }, settings().days)).toThrow(DomainValidationError);
+    });
+
+    it('is pruned at its default', async () => {
+      const repository = new InMemorySettings();
+      repository.settings = settings();
+      const pruned: Record<string, number> = {};
+      await new PruneAuditLog(repository, { pruneBatch: async (category, days) => { pruned[category] = days; return 0; } }).execute();
+      expect(pruned.notifications).toBe(30);
+      expect(pruned.email).toBe(60);
+      expect('billing' in pruned).toBe(false);
     });
   });
 

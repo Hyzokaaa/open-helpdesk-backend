@@ -1,5 +1,7 @@
 import { Query } from '../../../shared/domain/query';
 import { WorkspaceMemberRepository } from '../../domain/repositories/workspace-member.repository';
+import { FeatureCheck } from '../../domain/workspace-features';
+import { effectivePalette } from '../../domain/workspace-effective-palette';
 import { WorkspaceRepository } from '../../domain/repositories/workspace.repository';
 
 interface Props {
@@ -14,6 +16,7 @@ export interface WorkspaceListItem {
   /** Null in the system administrators' directory for a workspace they are not a member of. */
   role: string | null;
   ownerName?: string;
+  /** The colours it is shown in; null for the default ones. */
   palette: string | null;
   customDomain: string | null;
   customDomainVerified: boolean;
@@ -38,6 +41,7 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
   constructor(
     private readonly memberRepository: WorkspaceMemberRepository,
     private readonly workspaceRepository: WorkspaceRepository,
+    private readonly features: FeatureCheck,
   ) {}
 
   async execute(props: Props): Promise<WorkspaceListItem[]> {
@@ -56,7 +60,7 @@ export class ListWorkspacesQuery implements Query<Props, WorkspaceListItem[]> {
           slug: workspace.slug,
           description: workspace.description,
           role: membership.role,
-          palette: workspace.palette,
+          palette: await effectivePalette(this.features, workspace),
           customDomain: workspace.customDomain,
           customDomainVerified: workspace.customDomainVerified,
           suspended: workspace.isSuspended(),

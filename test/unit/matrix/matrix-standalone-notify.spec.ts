@@ -7,6 +7,7 @@ import { MatrixStandaloneNoticeEvent } from '../../../src/notification/domain/ma
 import { User } from '../../../src/user/domain/entities/user';
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
 import { MockAuditLogRepository } from '../../mocks/mock-audit-log.repository';
+import { MatrixApiError } from '../../../src/matrix/domain/matrix-client';
 import { MockUserRepository } from '../../mocks/mock-user.repository';
 import {
   FakeMatrixClient,
@@ -33,6 +34,7 @@ describe('Sending notices that are not about a ticket to the users\' Matrix chat
   let bots: MockMatrixBotRepository;
   let directRooms: MockMatrixDirectRoomRepository;
   let notify: NotifyMatrixStandalone;
+  let audit: MockAuditLogRepository;
 
   const event = (overrides: Partial<MatrixStandaloneNoticeEvent> = {}): MatrixStandaloneNoticeEvent => ({
     kind: 'member-joined',
@@ -50,6 +52,7 @@ describe('Sending notices that are not about a ticket to the users\' Matrix chat
     client = new FakeMatrixClient();
     bots = new MockMatrixBotRepository();
     directRooms = new MockMatrixDirectRoomRepository();
+    audit = new MockAuditLogRepository();
     const identities = new MockMatrixIdentityRepository();
     const users = new MockUserRepository();
     const cipher = new FakeSecretCipher();
@@ -62,7 +65,7 @@ describe('Sending notices that are not about a ticket to the users\' Matrix chat
     await identities.save(identity('pau', { verifiedAt: null, codeHash: 'abc' }));
 
     notify = new NotifyMatrixStandalone(
-      new FakeIdGenerator(), client, cipher, bots, identities, directRooms, users, new MockAuditLogRepository(),
+      new FakeIdGenerator(), client, cipher, bots, identities, directRooms, users, audit,
       new OpenMatrixDirectRoom(new FakeIdGenerator(), client, cipher, directRooms),
       async (workspaceId, path) => (workspaceId ? 'https://help.globex.test' : 'https://helpdesk.example.org') + path,
       new MatrixNoticeThrottle(), async () => undefined,
@@ -103,5 +106,25 @@ describe('Sending notices that are not about a ticket to the users\' Matrix chat
   it('sends nothing without a bot', async () => {
     await bots.delete('bot');
     expect((await notify.execute(event())).sent).toBe(0);
+  });
+
+  it('records each notice: sent, failed, to a paused chat, or with nothing to write it', async () => {
+    await notify.execute(event({ workspaceId: 'ws-2', ticket: { id: 't-9', name: 'VPN down' } }));
+    client.sendFailures.push(new MatrixApiError(400, 'M_TOO_LARGE', 'event too large'));
+    await notify.execute(event());
+    client.memberships['!direct-2:example.org'] = { '@ana:example.org': 'leave' };
+    await notify.execute(event());
+    await notify.execute(event());
+    await bots.delete('bot');
+    await notify.execute(event({ userIds: ['ana', 'eva', 'pau'] }));
+
+    const entries = audit.entries.filter((e) => e.entityType === 'matrix-notice');
+    expect(entries.map((e) => [e.action, e.workspaceId, e.category, e.level, e.metadata])).toEqual([
+      ['matrix-notice-sent', 'ws-2', 'notifications', 'info', { kind: 'member-joined', to: ['ana@acme.test'], bot: '@bot:globex.test', ticketId: 't-9', ticketName: 'VPN down' }],
+      ['matrix-notice-not-sent', null, 'notifications', 'error', { kind: 'member-joined', to: ['ana@acme.test'], bot: '@helpdesk:example.org', reason: 'matrix-send-failed', error: 'event too large', errorCode: 'M_TOO_LARGE' }],
+      ['matrix-notice-not-sent', null, 'notifications', 'info', { kind: 'member-joined', to: ['ana@acme.test'], bot: '@helpdesk:example.org', reason: 'chat-paused' }],
+      ['matrix-notice-not-sent', null, 'notifications', 'info', { kind: 'member-joined', to: ['ana@acme.test'], bot: '@helpdesk:example.org', reason: 'chat-paused' }],
+      ['matrix-notice-not-sent', null, 'notifications', 'warning', { kind: 'member-joined', to: ['ana@acme.test', 'eva@acme.test'], reason: 'no-bot' }],
+    ]);
   });
 });

@@ -6,6 +6,7 @@ import { STORAGE_SERVICE } from '../../../../shared/shared.module';
 import { fileDelivery } from '../../../../shared/infrastructure/file-delivery';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmSystemBrandingRepository } from '../../typeorm/repositories/typeorm-system-branding.repository';
+import { WorkspaceFeatureAccess } from '../../../../workspace/infrastructure/nest/services/workspace-feature-access';
 import { FindBrandIcon } from '../../../domain/services/brand-icon-find';
 import { GetBrandIconQuery } from '../../../application/queries/get-brand-icon.query';
 
@@ -20,12 +21,13 @@ export class BrandIconController {
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly systemBrandingRepository: TypeOrmSystemBrandingRepository,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    private readonly features: WorkspaceFeatureAccess,
   ) {}
 
   /** `host`: the address the web app is on, which may be a workspace's custom domain. */
   @Get('icon')
   async icon(@Query('host') host: string | undefined, @Res() res: Response) {
-    const query = new GetBrandIconQuery(new FindBrandIcon(this.workspaceRepository, this.systemBrandingRepository));
+    const query = new GetBrandIconQuery(new FindBrandIcon(this.workspaceRepository, this.systemBrandingRepository, this.features));
     const key = await query.execute({ host: typeof host === 'string' ? host : null });
     const delivery = key ? fileDelivery(key) : null;
     if (!key || !delivery?.contentType.startsWith('image/') || !(await this.storage.stat(key))) throw new NotFoundException();

@@ -1,4 +1,6 @@
 import { TicketAssignee } from '../../ticket/domain/ticket-assignees';
+import type { SentNotice } from '../../notification/domain/services/notice-send';
+
 export interface TicketCreatedEvent {
   /** Came in while its workspace was suspended and the installation takes that mail quietly: the customer gets no confirmation. */
   withoutCustomerEmails?: boolean;
@@ -21,6 +23,10 @@ export interface TicketCreatedEvent {
   assignedByDepartment?: true;
   /** Named by its department's setting but left out because they asked for it. Not in webhook payloads. */
   departmentSkipped?: { type: 'agent' | 'team'; id: string }[];
+  /** From old mail, imported by an admin or received before its mailbox was connected: its department's agents are not told of each one. Not in webhook payloads. */
+  oldMail?: true;
+  /** Whom an email rule's "notify" already told of it, and how: its department does not tell them again there. Not in webhook payloads. */
+  toldByRule?: SentNotice;
 }
 
 export interface TicketAssignedEvent {
@@ -185,6 +191,22 @@ export interface TicketUpdatedEvent {
   workspaceName: string;
   workspaceSlug: string;
 }
+
+/**
+ * A ticket was moved to another department (never when it is left without one), sent once the
+ * department had its chance to assign it. Only for our own notices: integrations read the change
+ * in ticket.updated.
+ */
+export interface TicketMovedToDepartmentEvent {
+  ticketId: string;
+  departmentId: string;
+  movedById: string;
+  workspaceId: string;
+  workspaceName: string;
+  workspaceSlug: string;
+}
+
+export const TICKET_MOVED_TO_DEPARTMENT_EVENT = 'ticket.movedToDepartment';
 
 /** Emitted after a ticket was deleted (soft delete). Consumed by webhooks only. */
 export interface TicketDeletedEvent {

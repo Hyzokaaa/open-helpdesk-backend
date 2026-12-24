@@ -1,3 +1,5 @@
+import { EVERY_FEATURE, without } from '../../helpers/workspace-features';
+import { WorkspaceFeature } from '../../../src/workspace/domain/workspace-features';
 import { EmailOptOuts, isCustomerSide, recordOptedOut } from '../../../src/email/domain/services/email-opt-outs';
 import { TicketSource } from '../../../src/ticket/domain/enums/ticket-source.enum';
 import { DispatchNotifications } from '../../../src/notification/domain/services/notification-dispatch';
@@ -133,7 +135,7 @@ describe('Satisfaction survey: only to customers, and only when the ticket does 
     changedById: 'agent', workspaceId: WS, workspaceName: 'Acme', workspaceSlug: 'acme',
   };
 
-  async function surveys(reporter: { id: string; role: WorkspaceRole | null }, notices: CustomerNotices, on: { assigneeId?: string; source?: TicketSource } = {}) {
+  async function surveys(reporter: { id: string; role: WorkspaceRole | null }, notices: CustomerNotices, on: { assigneeId?: string; source?: TicketSource; features?: typeof EVERY_FEATURE } = {}) {
     const members = new MockWorkspaceMemberRepository();
     if (reporter.role) members.seed(member(reporter.id, reporter.role));
     const users = new MockUserRepository();
@@ -149,13 +151,21 @@ describe('Satisfaction survey: only to customers, and only when the ticket does 
     const emailService = { send: async (p: unknown) => { sent.push(p); return { success: true }; } };
     const audit = new MockAuditLogRepository();
     const handler = new CsatSurveyHandler(
-      emailService as any, {} as any, users as any, tickets as any, csat as any, new MockNotificationPreferenceRepository() as any, new FakeIdGenerator() as any,
+      emailService as any, on.features ?? EVERY_FEATURE, users as any, tickets as any, csat as any, new MockNotificationPreferenceRepository() as any, new FakeIdGenerator() as any,
       { get: (_k: string, fallback: string) => fallback } as any, audit as any, members as any, new MockMailboxRepository() as any,
       { findByWorkspaceId: async () => null } as any, { findById: async () => ({}) } as any,
     );
     await handler.handle(event);
     return { created, sent, audit };
   }
+
+  it('creates and sends none in a workspace without surveys, and does with them', async () => {
+    const contact = { id: 'contact', role: WorkspaceRole.USER };
+    const off = await surveys(contact, { muted: [] }, { features: without(WorkspaceFeature.SURVEYS) });
+    expect([off.created, off.sent]).toEqual([[], []]);
+    const on = await surveys(contact, { muted: [] }, { features: without(WorkspaceFeature.SLA) });
+    expect([on.created.length, on.sent.length]).toEqual([1, 1]);
+  });
 
   it('asks a contact who opened the ticket', async () => {
     const { created, sent } = await surveys({ id: 'contact', role: WorkspaceRole.USER }, { muted: [] });

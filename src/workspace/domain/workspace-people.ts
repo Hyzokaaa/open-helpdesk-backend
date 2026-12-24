@@ -14,6 +14,14 @@ export interface AccountStaffMembership {
   workspaceSuspended: boolean;
 }
 
+/** A live workspace of an account (neither deleted nor suspended) and how many staff work in it. */
+export interface AccountWorkspaceStaff {
+  workspaceId: string;
+  workspaceName: string;
+  /** Admins, supervisors and agents not suspended there and whose account is active; 0 when there are none. */
+  activeStaff: number;
+}
+
 /** Most people a picker shows at once; with nothing typed, the first ones by name. */
 export const PEOPLE_LOOKUP_MAX = 20;
 

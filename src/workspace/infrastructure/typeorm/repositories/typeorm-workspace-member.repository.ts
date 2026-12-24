@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { containsPattern, LIKE_ESCAPE, startsWithPattern } from '../../../../shared/infrastructure/typeorm/like-pattern';
-import { AccountStaffMembership, STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../../domain/workspace-people';
+import { AccountStaffMembership, AccountWorkspaceStaff, STAFF_ROLES, WorkspaceMemberCounts, WorkspacePersonEntry } from '../../../domain/workspace-people';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { PaginatedResult } from '../../../../shared/domain/paginated-result';
@@ -14,6 +14,8 @@ import { WorkspaceMember } from '../../../domain/entities/workspace-member';
 import { WorkspaceRole } from '../../../domain/enums/workspace-role.enum';
 import { WorkspaceMemberRepository } from '../../../domain/repositories/workspace-member.repository';
 import { WorkspaceMemberModel } from '../models/workspace-member.model';
+import { WorkspaceModel } from '../models/workspace.model';
+import { UserModel } from '../../../../user/infrastructure/typeorm/models/user.model';
 import { TicketCustomerNotice } from '../../../../ticket/domain/enums/ticket-customer-notice.enum';
 
 @Injectable()
@@ -264,6 +266,35 @@ export class TypeOrmWorkspaceMemberRepository implements WorkspaceMemberReposito
       userId: r.userId, workspaceId: r.workspaceId, role: r.role,
       memberSuspended: r.memberSuspended === true, workspaceSuspended: r.workspaceSuspended === true,
     }));
+  }
+
+  async findActiveStaffByWorkspace(accountId: string): Promise<AccountWorkspaceStaff[]> {
+    const rows: { workspaceId: string; workspaceName: string; activeStaff: string }[] = await this.repository.manager
+      .createQueryBuilder(WorkspaceModel, 'workspace')
+      .leftJoin(WorkspaceMemberModel, 'member',
+        '"member"."workspaceId" = "workspace"."id" AND "member"."suspended" = false AND "member"."role" IN (:...roles)', { roles: [...STAFF_ROLES] })
+      .select('"workspace"."id"', 'workspaceId')
+      .addSelect('"workspace"."name"', 'workspaceName')
+      // Only members whose account is active: a deactivated person cannot work anywhere
+      .leftJoin(UserModel, 'user', '"user"."id" = "member"."userId" AND "user"."isActive" = true')
+      .addSelect('COUNT("user"."id")', 'activeStaff')
+      // Deleted ones are left out by the query builder itself (soft delete)
+      .where('"workspace"."accountId" = :accountId', { accountId })
+      .andWhere('"workspace"."suspendedAt" IS NULL')
+      .groupBy('"workspace"."id"')
+      .orderBy('"workspace"."createdAt"', 'ASC')
+      .addOrderBy('"workspace"."id"', 'ASC')
+      .getRawMany();
+    return rows.map((r) => ({ workspaceId: r.workspaceId, workspaceName: r.workspaceName, activeStaff: Number(r.activeStaff) }));
+  }
+
+  async countActiveStaff(workspaceId: string): Promise<number> {
+    return this.repository.createQueryBuilder('member')
+      .innerJoin(UserModel, 'user', '"user"."id" = "member"."userId" AND "user"."isActive" = true')
+      .where('"member"."workspaceId" = :workspaceId', { workspaceId })
+      .andWhere('"member"."suspended" = false')
+      .andWhere('"member"."role" IN (:...roles)', { roles: [...STAFF_ROLES] })
+      .getCount();
   }
 
   async countByOrganizationId(organizationId: string): Promise<number> {

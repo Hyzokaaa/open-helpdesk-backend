@@ -87,6 +87,9 @@ import { ApiTicketFilterDto } from '../dto/api-ticket-filter.dto';
 import { ApiOrganizationFilterDto } from '../dto/api-organization-filter.dto';
 import { ApiMemberFilterDto } from '../dto/api-member-filter.dto';
 import { ListWorkspaceMembersPageQuery } from '../../../../workspace/application/queries/list-workspace-members-page.query';
+import { WorkspaceFeatureAccess } from '../../../../workspace/infrastructure/nest/services/workspace-feature-access';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { RequiresFeature } from '../../../../workspace/infrastructure/nest/decorators/requires-feature.decorator';
 import { CreateApiTicketRequest } from '../dto/create-api-ticket.request';
 import { UpdateApiTicketRequest } from '../dto/update-api-ticket.request';
 import { CreateApiCommentRequest } from '../dto/create-api-comment.request';
@@ -150,6 +153,7 @@ const ORGANIZATION_ID_PARAM = ApiParam({ name: 'id', description: 'Organization 
 
 @Controller('api/v1')
 @ApiKeyAuth()
+@RequiresFeature(WorkspaceFeature.API)
 @ApiBearerAuth(API_KEY_SECURITY_SCHEME)
 @ApiExtraModels(...API_RESPONSE_EXTRA_MODELS)
 @Throttle({ default: PUBLIC_API_THROTTLE })
@@ -182,6 +186,7 @@ export class ApiController {
     @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
     @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
     @Inject() private readonly departmentRepository: TypeOrmDepartmentRepository,
+    private readonly features: WorkspaceFeatureAccess,
   ) {
     this.tokenExchangeTtl = tokenExchangeTtlFromConfig(config);
   }
@@ -325,7 +330,7 @@ export class ApiController {
     // known before the ticket is created, so its reference can go into the ticket's
     const { organizationId } = await new AutoEnrollOrganization(this.organizationRepository).execute(reporter.email, workspace.getId());
 
-    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
+    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository, this.features);
     const command = new CreateTicketCommand(service, ensurePermission, this.userRepository, this.eventPublisher, auditLog, validateCustomFields, undefined, this.createEnsureReferences());
     const result = await command.execute({
       name: body.name,
@@ -443,7 +448,7 @@ export class ApiController {
     if (hasFieldUpdates) {
       const updateService = new UpdateTicket(this.ticketRepository, undefined, this.ticketAiResultRepository);
       const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-      const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
+      const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository, this.features);
       const updateCommand = new UpdateTicketCommand(updateService, this.ticketRepository, ensurePermission, auditLog, validateCustomFields, this.createEnsureReferences(), this.createResolveLabels(), this.eventPublisher);
       return updateCommand.execute({
         ticketId: id,
@@ -750,7 +755,7 @@ export class ApiController {
   @ApiScopedOperation({
     scope: ApiKeyScope.AUTH_EXCHANGE,
     summary: 'Sign in a user (delegated sign-in)',
-    description: "Creates the user if no account has this email, adds them to the key's workspace and returns a session token for them. An existing account must already be a member of the workspace. Supervisors and admins, existing or new, also require scope `auth:exchange:admin`. System administrators and deactivated users are never signed in. See *Delegated sign-in* in the guide.",
+    description: "Creates the user if no account has this email, adds them to the key's workspace and returns a session token for them. Without `role` a new person is created as an agent, not as a customer: send `role: user` for customers. An existing account must already be a member of the workspace. Supervisors and admins, existing or new, also require scope `auth:exchange:admin`. System administrators and deactivated users are never signed in. See *Delegated sign-in* in the guide.",
     validates: true,
   })
   @ApiCreatedResponse({ type: ApiExchangedToken })
@@ -764,7 +769,7 @@ export class ApiController {
     const service = new ExchangeToken(this.idGenerator, this.userRepository, this.passwordHasher, this.memberRepository, this.languageSettingsRepository);
     const addMember = new AddWorkspaceMember(this.idGenerator, this.memberRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new ExchangeTokenCommand(service, addMember, this.tokenService, this.tokenExchangeTtl, auditLog);
+    const command = new ExchangeTokenCommand(service, addMember, this.tokenService, this.tokenExchangeTtl, auditLog, this.eventPublisher);
 
     return command.execute({
       email: body.email,

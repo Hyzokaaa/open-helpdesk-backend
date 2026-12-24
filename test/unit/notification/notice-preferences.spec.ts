@@ -58,6 +58,11 @@ describe('Choosing which notices that are not about a ticket to get', () => {
     expect(await find('cli')).toEqual([]);
   });
 
+  it('leaves out an unlisted kind, one with nothing to choose', async () => {
+    const withUnlisted = new NoticeCatalog([kind('member-joined', 'workspace-admins'), kind('account-notice', 'given', { mandatory: ['email', 'inApp'], unlisted: true })]);
+    expect((await new FindNoticePreferences(withUnlisted, preferences, members, users).execute('ana')).map((k) => k.key)).toEqual(['member-joined']);
+  });
+
   it('shows every channel on until the person chooses, and a mandatory channel as on and locked', async () => {
     const [joined, payment] = await find('ana');
     expect(joined.channels).toEqual({

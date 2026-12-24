@@ -6,6 +6,7 @@ import { User } from '../../../user/domain/entities/user';
 import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.enum';
 import { WorkspaceMemberRepository } from '../../../workspace/domain/repositories/workspace-member.repository';
 import { FindDepartmentAgents } from '../../../department/domain/services/department-agents-find';
+import { FeatureCheck, WorkspaceFeature } from '../../../workspace/domain/workspace-features';
 import { CustomFieldDefinitionRepository } from '../../../custom-field/domain/repositories/custom-field-definition.repository';
 import { ProjectRepository } from '../../../project/domain/repositories/project.repository';
 import { TicketParticipantRepository } from '../../../ticket/domain/repositories/ticket-participant.repository';
@@ -13,10 +14,11 @@ import { TicketParticipant } from '../../../ticket/domain/entities/ticket-partic
 import { ParticipantRole } from '../../../ticket/domain/enums/participant-role.enum';
 import { Ticket } from '../../../ticket/domain/entities/ticket';
 import { WorkspaceTicketStatus } from '../../../ticket-status/domain/entities/workspace-ticket-status';
-import { NoticeSender } from '../../../notification/domain/services/notice-send';
+import { NoticeSender, SentNotice } from '../../../notification/domain/services/notice-send';
 import { EMAIL_RULE_NOTICE, EMAIL_RULE_UNASSIGNED_NOTICE } from '../../../notification/domain/core-notice-kinds';
 import { EmailRuleResult, AppliedEmailRule, CustomerSilence, TeamSilence } from '../../../email-rule/domain/services/email-rule-evaluate';
 import { TicketCustomerNotice } from '../../../ticket/domain/enums/ticket-customer-notice.enum';
+import { EmailRuleActionType } from '../../../email-rule/domain/enums/email-rule-action-type.enum';
 import { ruleCustomFieldValue } from '../../../email-rule/domain/email-rule-custom-field-value';
 
 const TEAM_ROLES = new Set<string>([WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT]);
@@ -37,6 +39,8 @@ export interface TicketFromRules {
 export interface RuleEffects {
   participants?: string[];
   notified?: string[];
+  /** How each of them was told, for the ticket's own notices; not kept in its activity. */
+  noticeSent?: SentNotice;
   /** The rule that stopped emails on this ticket, and whether it flagged the sender for all their tickets. */
   emailsStopped?: AppliedEmailRule & { scope: 'ticket' | 'sender' };
   unassignedWork?: { statusId: string; statusName: string };
@@ -44,6 +48,8 @@ export interface RuleEffects {
   customerMuted?: AppliedEmailRule & { muted: TicketCustomerNotice[] };
   /** What the rules' notifications turned off for the team (events and ways), named after the first rule. */
   teamSilenced?: TeamSilence;
+  /** Actions the workspace has no use for now (EmailRuleActionType), left undone: it does not have what they set. */
+  skippedActions?: EmailRuleActionType[];
 }
 
 /**
@@ -61,6 +67,7 @@ export class ApplyEmailRuleEffects {
     private readonly projects: ProjectRepository,
     private readonly participants: TicketParticipantRepository,
     private readonly notices: NoticeSender,
+    private readonly features: FeatureCheck,
     /** Who has a ticket through a team (its department may assign one); left out, only the agents assigned by name. */
     private readonly people?: ResolveAssigneePeople,
     /** The workspace's teams; left out, a rule reaches no team. */
@@ -86,9 +93,12 @@ export class ApplyEmailRuleEffects {
     }
 
     const customFields: Record<string, unknown> = {};
-    if (result.customFields && Object.keys(result.customFields).length > 0) {
+    const setsFields = !!result.customFields && Object.keys(result.customFields).length > 0;
+    if (setsFields && !(await this.features.isAvailable(workspaceId, WorkspaceFeature.CUSTOM_FIELDS))) {
+      effects.skippedActions = [EmailRuleActionType.SET_CUSTOM_FIELD];
+    } else if (setsFields) {
       const fields = new Map((await this.customFields.findByWorkspaceId(workspaceId)).map((f) => [f.getId(), f]));
-      for (const [fieldId, raw] of Object.entries(result.customFields)) {
+      for (const [fieldId, raw] of Object.entries(result.customFields!)) {
         const field = fields.get(fieldId);
         const value = field ? ruleCustomFieldValue(field, raw) : null;
         if (value !== null) customFields[fieldId] = value;
@@ -153,7 +163,7 @@ export class ApplyEmailRuleEffects {
       const hearsAnyway = (id: string) => !teamSilenced && (have.has(id) || followers.includes(id));
       const told = [...ids].filter((id) => TEAM_ROLES.has(roleOf.get(id) ?? '') && id !== ticket.reporterId && !hearsAnyway(id));
       if (told.length > 0) {
-        await this.notices.send({
+        effects.noticeSent = await this.notices.send({
           kind: EMAIL_RULE_NOTICE.key,
           workspace,
           userIds: told,

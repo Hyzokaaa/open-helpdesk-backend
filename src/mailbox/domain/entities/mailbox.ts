@@ -47,6 +47,7 @@ interface Props {
   sentFolder?: string | null;
   lastSentCopyError?: string | null;
   lastSentCopyErrorAt?: Date | null;
+  createdAt?: Date | null;
 }
 
 /** How a mailbox decides which emails become tickets; catch-all ("all") is no longer offered. */
@@ -126,6 +127,8 @@ export class Mailbox {
   /** The last time saving the copy failed, and why: shown on the mailbox until a copy is saved. */
   lastSentCopyError: string | null;
   lastSentCopyErrorAt: Date | null;
+  /** When it was connected: mail the server received before is old mail (see arrivedBeforeConnecting). Set by the database; null until saved. */
+  readonly createdAt: Date | null;
 
   constructor(props: Props) {
     this.id = new Id(props.id);
@@ -169,6 +172,7 @@ export class Mailbox {
     this.sentFolder = props.sentFolder ?? null;
     this.lastSentCopyError = props.lastSentCopyError ?? null;
     this.lastSentCopyErrorAt = props.lastSentCopyErrorAt ?? null;
+    this.createdAt = props.createdAt ?? null;
   }
 
   /**

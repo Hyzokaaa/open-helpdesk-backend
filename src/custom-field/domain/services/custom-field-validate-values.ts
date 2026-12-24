@@ -1,4 +1,5 @@
 import { DomainValidationError } from '../../../shared/domain/errors';
+import { FeatureCheck, WorkspaceFeature } from '../../../workspace/domain/workspace-features';
 import { CustomFieldType } from '../enums/custom-field-type.enum';
 import { CustomFieldDefinitionRepository } from '../repositories/custom-field-definition.repository';
 
@@ -8,10 +9,24 @@ interface ValidateProps {
   isCreate: boolean;
 }
 
+/**
+ * The custom field values a ticket takes. In a workspace without custom fields none is asked for: a new
+ * ticket is created without them, whatever was sent (a form open since before must not lose it), and
+ * changing one of an existing ticket is refused.
+ */
 export class ValidateCustomFieldValues {
-  constructor(private readonly repository: CustomFieldDefinitionRepository) {}
+  constructor(
+    private readonly repository: CustomFieldDefinitionRepository,
+    private readonly features: FeatureCheck,
+  ) {}
 
   async execute(props: ValidateProps): Promise<Record<string, unknown>> {
+    if (props.isCreate) {
+      if (!(await this.features.isAvailable(props.workspaceId, WorkspaceFeature.CUSTOM_FIELDS))) return {};
+    } else if (Object.keys(props.customFields ?? {}).length > 0) {
+      await this.features.ensureAvailable(props.workspaceId, WorkspaceFeature.CUSTOM_FIELDS);
+    }
+
     const definitions = await this.repository.findByWorkspaceId(props.workspaceId);
     const values = props.customFields ?? {};
     const validated: Record<string, unknown> = {};

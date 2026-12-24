@@ -16,8 +16,10 @@ export interface MatrixDirectChat {
 }
 
 /**
- * The bots that may write to a user on Matrix, one per chat: each workspace's own bot, or the
- * installation's for those without one. So the user knows whose invitations to expect.
+ * The bots that may write to a user on Matrix, one per chat: the own bot of each of their workspaces,
+ * on the team or as a customer, or the installation's for those without one. So the user knows whose
+ * invitations to expect. Not those of a workspace that sends them nothing: suspended or deleted, or
+ * where they are suspended.
  */
 export class ListMatrixDirectChats {
   constructor(
@@ -29,20 +31,24 @@ export class ListMatrixDirectChats {
   ) {}
 
   async execute(userId: string): Promise<MatrixDirectChat[]> {
-    const memberships = (await this.memberRepository.findByUserId(userId)).filter((m) => MATRIX_TEAM_ROLES.has(m.role));
+    const memberships = (await this.memberRepository.findByUserId(userId)).filter((m) => !m.suspended);
     const resolve = new ResolveMatrixBot(this.botRepository);
     const chats = new Map<string, MatrixDirectChat>();
+    let onATeam = false;
     for (const membership of memberships) {
       const bot = await resolve.execute(membership.workspaceId);
       if (!bot) continue;
       const workspace = await this.workspaceRepository.findById(membership.workspaceId);
+      if (!workspace || workspace.isSuspended()) continue;
+      if (MATRIX_TEAM_ROLES.has(membership.role)) onATeam = true;
       const chat = chats.get(bot.getId()) ?? { bot, workspaceNames: [], paused: false };
-      if (workspace) chat.workspaceNames.push(workspace.name);
+      chat.workspaceNames.push(workspace.name);
       chats.set(bot.getId(), chat);
     }
-    if (chats.size === 0 && (await this.userRepository.findById(userId))?.isSystemAdmin) {
+    // A system admin on no team hears of the installation from its bot, whatever they are a customer of
+    if (!onATeam && (await this.userRepository.findById(userId))?.isSystemAdmin) {
       const installation = await this.botRepository.findInstallation();
-      if (installation) chats.set(installation.getId(), { bot: installation, workspaceNames: [], paused: false });
+      if (installation && !chats.has(installation.getId())) chats.set(installation.getId(), { bot: installation, workspaceNames: [], paused: false });
     }
 
     const rooms = await this.directRoomRepository.findByUserId(userId);

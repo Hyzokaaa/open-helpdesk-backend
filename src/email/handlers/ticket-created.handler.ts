@@ -39,7 +39,14 @@ import { TypeOrmAuditLogRepository } from '../../audit-log/infrastructure/typeor
 import { ResolveTicketStakeholders } from '../../notification/domain/services/notification-resolve-ticket-stakeholders';
 import { TicketNoticeSilence } from '../../notification/domain/services/notification-ticket-silence';
 import { TicketTeamNotice } from '../../ticket/domain/enums/ticket-team-notice.enum';
-import { DispatchNotifications } from '../../notification/domain/services/notification-dispatch';
+import { ResolveDepartmentAgents } from '../../notification/domain/services/notification-resolve-department-agents';
+import { FindDepartmentAgents } from '../../department/domain/services/department-agents-find';
+import { TypeOrmDepartmentRepository } from '../../department/infrastructure/typeorm/repositories/typeorm-department.repository';
+import { TypeOrmDepartmentMemberRepository } from '../../department/infrastructure/typeorm/repositories/typeorm-department-member.repository';
+import { TypeOrmDepartmentTeamRepository } from '../../department/infrastructure/typeorm/repositories/typeorm-department-team.repository';
+import { Ticket } from '../../ticket/domain/entities/ticket';
+import { User } from '../../user/domain/entities/user';
+import { DispatchNotifications, NotifiedChannels } from '../../notification/domain/services/notification-dispatch';
 import { NestEventPublisher } from '../../shared/infrastructure/nest-event-publisher';
 import { NotificationType } from '../../notification/domain/enums/notification-type.enum';
 import { WorkspaceFrontendResolver } from '../../shared/infrastructure/workspace-frontend-resolver';
@@ -81,6 +88,10 @@ export class TicketCreatedHandler {
     private readonly teamMemberRepository?: TypeOrmTeamMemberRepository,
     /** Teams following or collaborating; absent in tests that build the handler by hand. */
     private readonly ticketTeamParticipantRepository?: TypeOrmTicketTeamParticipantRepository,
+    /** The ticket's department and its agents; absent in tests that build the handler by hand: a department tells nobody. */
+    private readonly departmentRepository?: TypeOrmDepartmentRepository,
+    private readonly departmentMemberRepository?: TypeOrmDepartmentMemberRepository,
+    private readonly departmentTeamRepository?: TypeOrmDepartmentTeamRepository,
   ) {}
 
   /** The workspace's wording and footer for a customer's email, or the app's text. */
@@ -116,9 +127,13 @@ export class TicketCreatedHandler {
     // Whoever opened it, when on the team, as their "my own actions" switches allow; an agent who
     // asks for something hears of it as its requester instead (the confirmation), not as the team
     const opened = await this.ticketRepository.findById(event.ticketId);
+    // Left in its department's queue: the department's agents too, whoever is not told already (not for each old email, imported or from before the mailbox was connected)
+    const known = [...ticketStakeholders, ...extraAdmins];
+    const knownIds = new Set(known.map((u) => u.getId()));
+    const departmentOnly = opened && !event.oldMail ? (await this.departmentAgents(opened)).filter((u) => !knownIds.has(u.getId())) : [];
     const users = isRequesterOnly(opened, event.reporterId)
-      ? [...ticketStakeholders, ...extraAdmins]
-      : await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...ticketStakeholders, ...extraAdmins], actorId: event.reporterId, workspaceId: event.workspaceId });
+      ? [...known, ...departmentOnly]
+      : await new AddTeamActor(this.memberRepository, this.userRepository).execute({ users: [...known, ...departmentOnly], actorId: event.reporterId, workspaceId: event.workspaceId });
     if (users.length === 0) return;
 
     const dispatch = new DispatchNotifications(
@@ -136,7 +151,9 @@ export class TicketCreatedHandler {
       workspaceId: event.workspaceId,
       inAppPrefKey: 'inAppTicketCreated',
       emailPrefKey: 'emailTicketCreated',
-      actorId: event.reporterId,
+      // An agent who registered it for somebody else knows of it too: told as the department only as their switches allow
+      actorId: [event.reporterId, ...departmentOnly.map((u) => u.getId()).filter((id) => id === opened?.registeredById)],
+      skip: toldByRuleAmong(event, departmentOnly),
       matrix: { prefKey: 'matrixTicketCreated', notice: { kind: 'ticket-created' } },
     });
 
@@ -172,6 +189,14 @@ export class TicketCreatedHandler {
         result, type: 'ticket-notification', to: emails, subject, workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName,
       });
     }
+  }
+
+  /** The agents of the department it waits in with nobody assigned; nobody otherwise. */
+  private async departmentAgents(ticket: Ticket): Promise<User[]> {
+    if (!this.departmentRepository || !this.departmentMemberRepository || !this.departmentTeamRepository || !this.teamMemberRepository) return [];
+    const agents = new FindDepartmentAgents(this.departmentMemberRepository, this.departmentTeamRepository, this.teamMemberRepository);
+    const told = await new ResolveDepartmentAgents(this.departmentRepository, agents, this.memberRepository, this.userRepository).forNewTicket(ticket);
+    return told?.agents ?? [];
   }
 
   private async sendReporterConfirmation(event: TicketCreatedEvent): Promise<void> {
@@ -257,4 +282,13 @@ export class TicketCreatedHandler {
   private saveSentCopy(): SaveSentCopy | undefined {
     return this.sentCopyStore && new SaveSentCopy(this.sentCopyStore, this.mailboxRepository, new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository));
   }
+}
+
+/** Who of the department's agents an email rule's "notify" already told of the ticket, on each channel: once is enough. */
+function toldByRuleAmong(event: TicketCreatedEvent, departmentOnly: User[]): NotifiedChannels | undefined {
+  const told = event.toldByRule;
+  if (!told) return undefined;
+  const ids = new Set(departmentOnly.map((u) => u.getId()));
+  const among = (list: string[]) => new Set(list.filter((id) => ids.has(id)));
+  return { inApp: among(told.inApp), email: among(told.email), matrix: among(told.matrix) };
 }

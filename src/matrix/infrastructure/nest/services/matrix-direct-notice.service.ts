@@ -5,6 +5,7 @@ import { EnvSecretCipher } from '../../../../shared/infrastructure/aes-secret-ci
 import { WorkspaceFrontendResolver } from '../../../../shared/infrastructure/workspace-frontend-resolver';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { TypeOrmTicketRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket.repository';
+import { TypeOrmTicketParticipantRepository } from '../../../../ticket/infrastructure/typeorm/repositories/typeorm-ticket-participant.repository';
 import { TypeOrmUserRepository } from '../../../../user/infrastructure/typeorm/repositories/typeorm-user.repository';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
@@ -32,7 +33,8 @@ interface Lane {
 /**
  * Sends the personal notices users asked for on Matrix. One at a time per workspace, so a slow
  * Matrix server only delays its own workspace's notices; two chats opened at once for the same user
- * are settled when saved. A failure is logged and never reaches the change.
+ * are settled when saved. Each notice is recorded in the audit log, sent or not; a failure is also
+ * logged here in full, and never reaches the change.
  */
 @Injectable()
 export class MatrixDirectNoticeService implements OnModuleInit, OnModuleDestroy {
@@ -53,6 +55,7 @@ export class MatrixDirectNoticeService implements OnModuleInit, OnModuleDestroy 
     @Inject() private readonly userRepository: TypeOrmUserRepository,
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     @Inject() private readonly memberRepository: TypeOrmWorkspaceMemberRepository,
+    @Inject() private readonly participantRepository: TypeOrmTicketParticipantRepository,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     @Inject() private readonly frontendResolver: WorkspaceFrontendResolver,
   ) {}
@@ -119,6 +122,7 @@ export class MatrixDirectNoticeService implements OnModuleInit, OnModuleDestroy 
       this.userRepository,
       this.workspaceRepository,
       this.memberRepository,
+      this.participantRepository,
       this.auditLogRepository,
       new OpenMatrixDirectRoom(this.idGenerator, this.client, this.cipher, this.directRoomRepository),
       (workspaceId, slug) => this.frontendResolver.links(workspaceId, slug),

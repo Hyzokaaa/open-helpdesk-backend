@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../../helpers/workspace-features';
 import { EnsureTicketPortalAccess } from '../../../../src/ticket/domain/services/ticket-portal-access-ensure';
 import { MockTicketPortalAccessRepository } from '../../../mocks/mock-ticket-portal-access.repository';
 import { TicketSource } from '../../../../src/ticket/domain/enums/ticket-source.enum';
@@ -31,7 +32,7 @@ describe('A ticket only points at things in its own workspace', () => {
   let tags: MockTagRepository;
 
   const references = () => new EnsureTicketReferences(categories as any, departments as any, projects as any, organizations as any, tags);
-  const validateCustomFields = () => new ValidateCustomFieldValues({ findByWorkspaceId: async () => [] } as any);
+  const validateCustomFields = () => new ValidateCustomFieldValues({ findByWorkspaceId: async () => [] } as any, EVERY_FEATURE);
   const update = () => new UpdateTicketCommand(new UpdateTicket(w.tickets), w.tickets, w.ensurePermission(), w.auditLog(), validateCustomFields(), references());
   const create = () => new CreateTicketCommand(
     new CreateTicket(w.ids, w.tickets, new EnsureTicketPortalAccess(w.ids, new MockTicketPortalAccessRepository()), w.statuses()), w.ensurePermission(), w.users, new FakeEventPublisher(), w.auditLog(), validateCustomFields(), undefined, references(),

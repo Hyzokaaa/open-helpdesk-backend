@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { MatrixNoticeService } from '../../../src/matrix/infrastructure/nest/services/matrix-notice.service';
 import { SlaBreachCheckerService } from '../../../src/ticket/infrastructure/nest/services/sla-breach-checker.service';
 import { FakeEventPublisher } from '../../mocks/fake-event-publisher';
@@ -49,7 +50,7 @@ describe('SLA breach check', () => {
     const audit = new MockAuditLogRepository();
     const events = new FakeEventPublisher();
 
-    await new SlaBreachCheckerService(dataSource as any, new FakeIdGenerator(), audit as any, events as any).check();
+    await new SlaBreachCheckerService(dataSource as any, new FakeIdGenerator(), audit as any, events as any, EVERY_FEATURE).check();
 
     expect(audit.entries.map((e) => [e.action, e.entityId])).toEqual([['sla-first-response-breached', 't-1'], ['sla-resolution-breached', 't-2']]);
     expect(events.events).toEqual([

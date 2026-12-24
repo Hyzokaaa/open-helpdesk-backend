@@ -11,6 +11,7 @@ import { SeedDefaultCategories } from '../../../project/domain/services/ticket-c
 import { SeedDefaultTicketStatuses } from '../../../ticket-status/domain/services/ticket-status-seed';
 import { FindOrCreateOwnerAccount } from '../../../account/domain/services/account-find-or-create-for-owner';
 import { EventPublisher } from '../../../shared/domain/event-publisher';
+import { openWorkspace, WorkspaceOpeningGate } from '../../domain/workspace-opening-gate';
 import { WORKSPACE_CREATED_EVENT, WorkspaceCreatedEvent } from '../../domain/workspace-created-event';
 
 interface Props {
@@ -25,6 +26,8 @@ interface Props {
   defaultLanguage?: string | null;
   /** Whether defaultLanguage was picked rather than taken from the creator */
   defaultLanguageChosen?: boolean;
+  /** What the creator agreed to beforehand, for the installation's gate (WorkspaceOpeningGate) */
+  confirmation?: unknown;
 }
 
 export interface CreateWorkspaceResponse {
@@ -44,11 +47,20 @@ export class CreateWorkspaceCommand implements Command<Props, CreateWorkspaceRes
     /** Given, a creator without an account gets one, and the workspace belongs to it. */
     private readonly ownerAccount?: FindOrCreateOwnerAccount,
     private readonly eventPublisher?: EventPublisher,
+    /** Given, it decides whether this workspace is created, once the creator may create any. */
+    private readonly openingGate?: WorkspaceOpeningGate | null,
   ) {}
 
   async execute(props: Props): Promise<CreateWorkspaceResponse> {
     await this.ensureCanCreate.execute({ isSystemAdmin: props.creatorIsSystemAdmin });
+    // Always in the creator's own account: nobody creates workspaces in somebody else's
+    return openWorkspace(this.openingGate, {
+      kind: 'create', workspaceId: null, name: props.name, ownerId: props.creatorUserId,
+      userId: props.creatorUserId, isSystemAdmin: props.creatorIsSystemAdmin, confirmation: props.confirmation,
+    }, () => this.create(props));
+  }
 
+  private async create(props: Props): Promise<CreateWorkspaceResponse> {
     const accountId = props.accountId
       ?? (this.ownerAccount ? (await this.ownerAccount.execute({ userId: props.creatorUserId, firstName: props.creatorFirstName ?? '' })).getId() : undefined);
 

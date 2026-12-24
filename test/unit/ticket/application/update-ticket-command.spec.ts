@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../../helpers/workspace-features';
 import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { UpdateTicketCommand } from '../../../../src/ticket/application/commands/update-ticket.command';
 import { UpdateTicket } from '../../../../src/ticket/domain/services/ticket-update';
@@ -52,7 +53,7 @@ describe('UpdateTicketCommand', () => {
     const auditLogRepository = { create: async () => {}, findAll: async () => ({ data: [], total: 0, page: 1, limit: 10 }) };
     const createAuditLog = new CreateAuditLogEntry(new FakeIdGenerator(), auditLogRepository as any);
     const customFieldDefRepository = { findByWorkspaceId: async () => [] } as any;
-    const validateCustomFields = new ValidateCustomFieldValues(customFieldDefRepository);
+    const validateCustomFields = new ValidateCustomFieldValues(customFieldDefRepository, EVERY_FEATURE);
     command = new UpdateTicketCommand(updateService, ticketRepository, ensurePermission, createAuditLog, validateCustomFields);
   });
 

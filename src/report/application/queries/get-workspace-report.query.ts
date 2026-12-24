@@ -1,3 +1,4 @@
+import { WorkspaceFeature } from '../../../workspace/domain/workspace-features';
 import { DataSource } from 'typeorm';
 import { TicketsByStatusRow, queryTicketsByStatus } from './tickets-by-status';
 import { EnsureWorkspacePermission } from '../../../workspace/domain/services/workspace-ensure-permission';
@@ -299,6 +300,12 @@ export class GetWorkspaceReportQuery {
 
     const dc = this.dateClause('"createdAt"', 2, props);
 
+    // What was answered or resolved while the workspace had no SLA was not measured: it counts neither
+    // way, unless its target had been missed before
+    const unmeasured = (at: string, missed: string) => `NOT ${missed} AND EXISTS (SELECT 1 FROM workspace_feature_pauses p
+           WHERE p."workspaceId" = tickets."workspaceId" AND p.feature = '${WorkspaceFeature.SLA}'
+             AND ${at} >= p."startedAt" AND (p."endedAt" IS NULL OR ${at} < p."endedAt"))`;
+
     // First response SLA: tickets with firstResponseAt that were NOT breached
     const [frResult] = await this.dataSource.query(
       `SELECT
@@ -306,7 +313,7 @@ export class GetWorkspaceReportQuery {
         COUNT(*) FILTER (WHERE "firstResponseAt" IS NOT NULL AND "firstResponseBreached" = false) as met
        FROM tickets
        WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
-         AND "discardReason" IS NULL`,
+         AND "discardReason" IS NULL AND NOT (${unmeasured('"firstResponseAt"', '"firstResponseBreached"')})`,
       [props.workspaceId, ...dc.params],
     );
 
@@ -317,7 +324,7 @@ export class GetWorkspaceReportQuery {
         COUNT(*) FILTER (WHERE "resolvedAt" IS NOT NULL AND "resolutionBreached" = false) as met
        FROM tickets
        WHERE "workspaceId" = $1${dc.sql} AND "deletedAt" IS NULL AND NOT "excludedFromMetrics"
-         AND "discardReason" IS NULL`,
+         AND "discardReason" IS NULL AND NOT (${unmeasured('"resolvedAt"', '"resolutionBreached"')})`,
       [props.workspaceId, ...dc.params],
     );
 

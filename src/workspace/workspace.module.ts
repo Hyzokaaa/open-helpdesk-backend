@@ -32,6 +32,7 @@ import { WorkspaceAnalyticsSettingsModel } from './infrastructure/typeorm/models
 import { TypeOrmWorkspaceAnalyticsSettingsRepository } from './infrastructure/typeorm/repositories/typeorm-workspace-analytics-settings.repository';
 import { WorkspaceAnalyticsController } from './infrastructure/nest/controllers/workspace-analytics.controller';
 import { WorkspaceFrontendResolver } from '../shared/infrastructure/workspace-frontend-resolver';
+import { WorkspaceOpeningGateResolver } from './infrastructure/nest/services/workspace-opening-gate.resolver';
 import { WorkspacePurgeScheduler } from './infrastructure/nest/services/workspace-purge.scheduler';
 import { CustomDomainCheckScheduler } from './infrastructure/nest/services/custom-domain-check.scheduler';
 import { InvitationExpiryScheduler } from './infrastructure/nest/services/invitation-expiry.scheduler';
@@ -54,7 +55,7 @@ import { TypeOrmWorkspaceTicketReferenceRepository } from './infrastructure/type
     TypeOrmModule.forFeature([WorkspaceModel, WorkspaceSlugAliasModel, WorkspaceMemberModel, WorkspaceInvitationModel, WorkspaceEmailSenderModel, WorkspaceCreationSettingsModel, WorkspaceImportLinkModel, WorkspaceAnalyticsSettingsModel, WorkspaceTicketReferenceModel]),
   ],
   controllers: [AdminWorkspaceDirectoryController, AdminSuspensionController, AdminUserController, WorkspaceController, WorkspaceInvitationController, WorkspaceImportController, InvitationPublicController, DomainCheckController, WorkspaceCreationSettingsController, WorkspaceAnalyticsController],
-  providers: [NodeMailDnsLookup, TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, WorkspacePurgeScheduler, CustomDomainCheckScheduler, InvitationExpiryScheduler, TypeOrmWorkspaceTicketReferenceRepository],
+  providers: [NodeMailDnsLookup, WorkspaceOpeningGateResolver, TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, WorkspacePurgeScheduler, CustomDomainCheckScheduler, InvitationExpiryScheduler, TypeOrmWorkspaceTicketReferenceRepository],
   exports: [TypeOrmWorkspaceRepository, TypeOrmWorkspaceMemberRepository, TypeOrmWorkspaceInvitationRepository, TypeOrmWorkspaceEmailSenderRepository, TypeOrmWorkspaceCreationSettingsRepository, TypeOrmWorkspaceAnalyticsSettingsRepository, WorkspaceFrontendResolver, TypeOrmWorkspaceTicketReferenceRepository],
 })
 export class WorkspaceModule {}

@@ -28,12 +28,15 @@ import { TypeOrmWebhookRepository } from '../../typeorm/repositories/typeorm-web
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { EnsureWorkspacePermission } from '../../../../workspace/domain/services/workspace-ensure-permission';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { AllowedWithoutFeature, RequiresFeature } from '../../../../workspace/infrastructure/nest/decorators/requires-feature.decorator';
 import { CreateWebhookRequest } from '../dto/create-webhook.request';
 import { UpdateWebhookRequest } from '../dto/update-webhook.request';
 import { webhookUrlHost } from '../../../domain/webhook-url-host';
 import { ensurePublicUrl, privateNetworkUrlsAllowed } from '../../../../shared/infrastructure/private-network';
 
 @Controller('workspaces/:slug/webhooks')
+@RequiresFeature(WorkspaceFeature.WEBHOOKS)
 export class WebhookController {
   constructor(
     @Inject() private readonly webhookRepository: TypeOrmWebhookRepository,
@@ -83,6 +86,7 @@ export class WebhookController {
     return result;
   }
 
+  @AllowedWithoutFeature('The webhooks stay visible')
   @Get()
   async list(
     @Param('slug') slug: string,
@@ -144,6 +148,7 @@ export class WebhookController {
     return result;
   }
 
+  @AllowedWithoutFeature('Sending data somewhere can always be undone')
   @Delete(':id')
   async remove(
     @Param('slug') slug: string,

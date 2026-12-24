@@ -43,7 +43,7 @@ export class FindNoticePreferences {
     };
 
     const chosen = await this.preferenceRepository.findByUserIds([userId]);
-    return this.catalog.all().filter(applies).map((kind) => ({
+    return this.catalog.all().filter((kind) => !kind.unlisted).filter(applies).map((kind) => ({
       key: kind.key,
       label: kind.label,
       description: kind.description,

@@ -45,6 +45,7 @@ function teamEmails(): Record<string, string> {
   const transfer = new TransferRequestTemplate();
   return {
     'ticket-created': new TicketCreatedTemplate().html({ ...base, reporterName: 'Jane Cooper', priority: 'high', category: 'Hardware' }),
+    'ticket-moved': new TicketCreatedTemplate().html({ ...base, reporterName: 'Jane Cooper', priority: 'high', category: 'Hardware', movedToDepartment: 'Billing' }),
     'ticket-assigned': assigned.assignedHtml({ ...base, assigneeName: 'Carlos Ruiz' }),
     'ticket-unassigned': assigned.unassignedHtml(base),
     'transfer-request': transfer.createdHtml({ ...base, requesterName: 'Carlos Ruiz' }),

@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { MockDepartmentRepository } from '../../mocks/mock-department.repository';
 import { MockTicketTeamParticipantRepository } from '../../mocks/mock-ticket-participant.repository';
 import { MockTeamMemberRepository, MockTeamRepository } from '../../mocks/mock-team.repository';
@@ -55,6 +56,7 @@ describe('Public API: the organization of a new ticket', () => {
       new MockTeamMemberRepository() as any,
       new MockTicketTeamParticipantRepository() as any,
       new MockDepartmentRepository() as any,
+      EVERY_FEATURE,
     );
   });
 

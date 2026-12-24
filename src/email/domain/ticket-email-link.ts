@@ -18,6 +18,16 @@ interface Props {
 }
 
 /**
+ * Where a notice sends someone who signs in to read it: the ticket in the dashboard, which shows the
+ * team and a customer what each may see. Also for a customer told outside their own inbox (a chat):
+ * their private portal link opens the ticket, and writes as them, for whoever holds it, so it stays
+ * out of places other people may read.
+ */
+export function signedInTicketLink(links: WorkspaceLinks, ticketId: string): string {
+  return links.team(`tickets/${ticketId}`);
+}
+
+/**
  * Where an email sends its reader, or null when it should send them nowhere. The team opens the
  * ticket in the dashboard. A customer of the workspace opens it in the portal, which needs no
  * password, through their own link: what they write there is theirs, also when they are not the
@@ -30,7 +40,7 @@ export class ResolveTicketEmailLink {
   constructor(private readonly ensurePortalAccess: EnsureTicketPortalAccess) {}
 
   async execute(props: Props): Promise<string | null> {
-    const dashboard = props.links.team(`tickets/${props.ticketId}`);
+    const dashboard = signedInTicketLink(props.links, props.ticketId);
     const isCustomer = !props.isSystemAdmin && props.role === WorkspaceRole.USER;
     if (!isCustomer || !props.userId) return dashboard;
 

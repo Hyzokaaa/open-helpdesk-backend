@@ -131,6 +131,7 @@ export class SendNotice {
         headline: { en: noticeText(kind.headline, 'en', props.data), es: noticeText(kind.headline, 'es', props.data) },
         action: kind.action,
         path: props.path,
+        ...(props.ticket && { ticket: props.ticket }),
       };
       this.events.emit(MATRIX_STANDALONE_NOTICE_EVENT, event);
     }
@@ -171,6 +172,7 @@ export class SendNotice {
       lang,
       headline: noticeText(kind.headline, lang, props.data),
       action: noticeText(kind.action, lang, props.data),
+      body: kind.body ? noticeText(kind.body, lang, props.data).split('\n').map((line) => line.trim()).filter((line) => line !== '') : [],
       url,
       mandatory: isMandatory(kind, 'email'),
     };

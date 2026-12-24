@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../../helpers/workspace-features';
 import { createHash, randomBytes } from 'crypto';
 import { User } from '../../../../src/user/domain/entities/user';
 import { Workspace } from '../../../../src/workspace/domain/entities/workspace';
@@ -68,7 +69,7 @@ describe('session handoff between addresses of the installation', () => {
     members = new MockWorkspaceMemberRepository();
     const sign = new SignAccessToken(tokens, policy.accessTokenTtl);
     start = new StartUserSession(sessions, new FakeIdGenerator('session'), sign, policy);
-    audiences = new ResolveHandoffAudience(workspaces, INSTALLATION);
+    audiences = new ResolveHandoffAudience(workspaces, INSTALLATION, EVERY_FEATURE);
     issue = new IssueSessionHandoff(tokens, sessions, audiences);
     exchange = new ExchangeSessionHandoff(new ConsumeOneTimeToken(tokens, new MockUsedTokenRepository()), sessions, users, members, audiences, start);
 

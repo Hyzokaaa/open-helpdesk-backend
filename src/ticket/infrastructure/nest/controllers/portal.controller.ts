@@ -53,6 +53,9 @@ import { ResolveTicketPortalAccess } from '../../../domain/services/ticket-porta
 import { TypeOrmCommentRepository } from '../../../../comment/infrastructure/typeorm/repositories/typeorm-comment.repository';
 import { TypeOrmAttachmentRepository } from '../../../../attachment/infrastructure/typeorm/repositories/typeorm-attachment.repository';
 import { TypeOrmCustomFieldDefinitionRepository } from '../../../../custom-field/infrastructure/typeorm/repositories/typeorm-custom-field-definition.repository';
+import { WorkspaceFeatureAccess } from '../../../../workspace/infrastructure/nest/services/workspace-feature-access';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { effectivePalette } from '../../../../workspace/domain/workspace-effective-palette';
 import { ValidateCustomFieldValues } from '../../../../custom-field/domain/services/custom-field-validate-values';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { TypeOrmDepartmentRepository } from '../../../../department/infrastructure/typeorm/repositories/typeorm-department.repository';
@@ -108,6 +111,7 @@ export class PortalController {
     @Inject() private readonly teamRepository: TypeOrmTeamRepository,
     @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
     @Inject() private readonly writeGate: WorkspaceWriteGateResolver,
+    private readonly features: WorkspaceFeatureAccess,
   ) {}
 
   /** Answers also when the portal is closed: the page needs to know where to send people */
@@ -119,7 +123,7 @@ export class PortalController {
     return {
       name: workspace.name,
       slug: workspace.slug,
-      palette: workspace.palette,
+      palette: await effectivePalette(this.features, workspace),
       portalEnabled: workspace.portalEnabled,
       publicKbEnabled: workspace.publicKbEnabled,
       // The language the portal starts in, before the browser's; null when not picked
@@ -135,6 +139,8 @@ export class PortalController {
   async getCustomFields(@Param('slug') slug: string) {
     const workspace = await new ResolvePortalWorkspace(this.workspaceRepository).execute(slug);
 
+    // Not asked for in a workspace without custom fields
+    if (!(await this.features.isAvailable(workspace.getId(), WorkspaceFeature.CUSTOM_FIELDS))) return [];
     const definitions = await this.customFieldDefinitionRepository.findByWorkspaceId(workspace.getId());
     return definitions.map((def) => ({
       id: def.getId(),
@@ -165,7 +171,7 @@ export class PortalController {
     const workspace = await new ResolvePortalWorkspace(this.workspaceRepository).execute(slug);
 
     // Validate custom fields
-    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
+    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository, this.features);
     const validatedCustomFields = await validateCustomFields.execute({
       workspaceId: workspace.getId(),
       customFields: body.customFields,
@@ -346,7 +352,7 @@ export class PortalController {
       workspaceName: workspace?.name ?? '',
       // Already in the portal's address; the page needs it to upload files with a reply
       workspaceSlug: workspace?.slug ?? '',
-      workspacePalette: workspace?.palette ?? null,
+      workspacePalette: workspace ? await effectivePalette(this.features, workspace) : null,
       workspaceLogo: workspace?.logo && !workspace.isSuspended() ? await this.storage.getPresignedUrl(workspace.logo) : null,
       workspaceIcon: workspace?.icon && !workspace.isSuspended() ? await this.storage.getPresignedUrl(workspace.icon) : null,
       // For the requester only: until when they can say it is not solved, while resolved; null otherwise

@@ -29,7 +29,8 @@ export class SuspendUser {
     private readonly revokeSessions: RevokeUserSessions,
   ) {}
 
-  async execute(props: SuspendUserProps): Promise<{ user: User; workspaceIds: string[] }> {
+  /** `deactivated`: they could sign in until this suspension (also when it completes one that stopped halfway). */
+  async execute(props: SuspendUserProps): Promise<{ user: User; workspaceIds: string[]; deactivated: boolean }> {
     const reason = parseSuspensionReason(props.reason);
     const user = await this.users.findById(props.userId);
     if (!user) throw new EntityNotFoundError('User not found');
@@ -55,7 +56,7 @@ export class SuspendUser {
       workspaceIds.push(workspace.getId());
     }
     if (already && workspaceIds.length === 0) throw new DomainValidationError('The user is already suspended');
-    return { user, workspaceIds };
+    return { user, workspaceIds, deactivated: user.activeBeforeSuspension === true };
   }
 }
 

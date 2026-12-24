@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
 import { UlidGenerator } from '../../../../shared/infrastructure/ulid-generator';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
@@ -6,6 +7,8 @@ import { CreateAuditLogEntry } from '../../../../audit-log/domain/services/audit
 import { AuditAction } from '../../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../../audit-log/domain/enums/audit-level.enum';
+import { WORKSPACE_FEATURES_CHANGED_EVENT, WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { WorkspaceFeatureAccess } from '../../../../workspace/infrastructure/nest/services/workspace-feature-access';
 import { NestEventPublisher } from '../../../../shared/infrastructure/nest-event-publisher';
 import { TicketSlaBreachedEvent } from '../../../../email/domain/events';
 
@@ -28,6 +31,7 @@ export class SlaBreachCheckerService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly idGenerator: UlidGenerator,
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     @Inject() private readonly eventPublisher: NestEventPublisher,
+    private readonly features: WorkspaceFeatureAccess,
   ) {}
 
   onModuleInit(): void {
@@ -39,6 +43,12 @@ export class SlaBreachCheckerService implements OnModuleInit, OnModuleDestroy {
       clearInterval(this.intervalRef);
       this.intervalRef = null;
     }
+  }
+
+  /** What some workspace has changed: its SLA stops being measured now, or is measured again. */
+  @OnEvent(WORKSPACE_FEATURES_CHANGED_EVENT)
+  async followFeatures(): Promise<void> {
+    if (this.features.limited) await this.check();
   }
 
   async check(): Promise<void> {
@@ -57,6 +67,9 @@ export class SlaBreachCheckerService implements OnModuleInit, OnModuleDestroy {
       for (const ws of workspaces) {
         const sla = ws.slaPolicy;
         if (!sla) continue;
+        // Not measured without the SLA. Once it has it again, the time without it is first taken off
+        // the clocks of its tickets, so none is missed for a time nobody was measuring
+        if (await this.features.pauseOf(ws.id, WorkspaceFeature.SLA, now)) continue;
 
         const firstResponseTargets = sla.firstResponse;
         const resolutionTargets = sla.resolution;

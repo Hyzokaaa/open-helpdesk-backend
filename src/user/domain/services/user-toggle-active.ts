@@ -11,7 +11,8 @@ interface ToggleActiveProps {
 export class ToggleUserActive {
   constructor(private readonly repository: UserRepository) {}
 
-  async execute(props: ToggleActiveProps): Promise<User> {
+  /** `changed` is false when they could, or could not, sign in already. */
+  async execute(props: ToggleActiveProps): Promise<{ user: User; changed: boolean }> {
     const user = await this.repository.findById(props.targetUserId);
     if (!user) throw new EntityNotFoundError('User not found');
 
@@ -31,11 +32,12 @@ export class ToggleUserActive {
     if (!props.isActive && user.suspendedReason) {
       user.activeBeforeSuspension = false;
       await this.repository.update(user);
-      return user;
+      return { user, changed: false };
     }
 
+    const changed = user.isActive !== props.isActive;
     user.isActive = props.isActive;
     await this.repository.update(user);
-    return user;
+    return { user, changed };
   }
 }

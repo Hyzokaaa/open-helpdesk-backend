@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../../helpers/workspace-features';
 import { agentAssignees } from '../../../../src/ticket/domain/ticket-assignees';
 import { MockTicketParticipantRepository } from '../../../mocks/mock-ticket-participant.repository';
 import { FindRepliedTicket } from '../../../../src/email-inbound/domain/services/inbound-email-find-ticket';
@@ -587,6 +588,7 @@ describe('RouteInboundEmail with email rules', () => {
       conditions: [{ allOf: [{ anyOf: [{ field: 'subject' as any, operator: 'contains' as any, values: ['abuse'] }] }] }],
       actions: [{ type: 'set-status' as any, value: inProgress.getId() }, { type: 'do-not-email' as any, value: 'ticket' }, { type: 'notify' as any, value: 'user:agent-1' }],
     })];
+    const events = new FakeEventPublisher();
     const notices: any[] = [];
     const service = new RouteInboundEmail(
       mailboxes, new MockUserRepository(), members, workspaces, tickets,
@@ -594,19 +596,22 @@ describe('RouteInboundEmail with email rules', () => {
       new AddWorkspaceMember(idGenerator, members),
       new CreateTicket(idGenerator, tickets, new EnsureTicketPortalAccess(idGenerator, new MockTicketPortalAccessRepository()), catalog),
       new CreateComment(idGenerator, new MockCommentRepository()),
-      new FakeEventPublisher(),
+      events,
       undefined,
       new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      new ApplyEmailRuleEffects(idGenerator, members, departmentAgentsOf(new MockDepartmentMemberRepository()), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), new MockTicketParticipantRepository(), { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } }),
+      new ApplyEmailRuleEffects(idGenerator, members, departmentAgentsOf(new MockDepartmentMemberRepository()), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), new MockTicketParticipantRepository(), { send: async (p) => { notices.push(p); return { inApp: p.userIds ?? [], email: [], matrix: [] }; } }, EVERY_FEATURE),
     );
 
-    const result = await service.execute(baseParsedEmail({ fromAddress: 'reporter@isp.example', subject: 'Abuse report' }));
+    const result = await service.execute(baseParsedEmail({ fromAddress: 'reporter@isp.example', subject: 'Abuse report', oldMail: true }));
 
     const [ticket] = tickets.getAll();
     expect(ticket.status).toBe(TicketStatus.OPEN);
     expect(ticket.customerNotices).toEqual({ muted: 'all', setBy: { by: 'rule', label: 'Abuse', id: 'abuse', at: expect.any(String) } });
     expect(notices.map((n) => n.kind)).toEqual(['email-rule-notice', 'email-rule-unassigned']);
+    // The ticket's own notices know who the rule told, and how; its activity keeps only whom
+    expect(events.events.find((e) => e.event === 'ticket.created')?.data).toMatchObject({ toldByRule: { inApp: ['agent-1'], email: [], matrix: [] }, oldMail: true });
+    expect(result.ruleEffects).not.toHaveProperty('noticeSent');
     expect(result.ruleEffects).toMatchObject({ notified: ['agent-1'], emailsStopped: { name: 'Abuse', scope: 'ticket' }, unassignedWork: { statusId: inProgress.getId() } });
   });
 
@@ -769,7 +774,7 @@ describe('RouteInboundEmail with email rules', () => {
         undefined,
         new EvaluateEmailRules({ findByWorkspaceId: async () => rules } as any),
         undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-        new ApplyEmailRuleEffects(idGenerator, members, departmentAgentsOf(new MockDepartmentMemberRepository()), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), new MockTicketParticipantRepository(), { send: async () => ({ inApp: [], email: [], matrix: [] }) }),
+        new ApplyEmailRuleEffects(idGenerator, members, departmentAgentsOf(new MockDepartmentMemberRepository()), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), new MockTicketParticipantRepository(), { send: async () => ({ inApp: [], email: [], matrix: [] }) }, EVERY_FEATURE),
       );
       const result = await service.execute(baseParsedEmail({ fromAddress: 'pbx@voip.example', subject: '3CX Notification: Update available' }));
       const [ticket] = tickets.getAll();

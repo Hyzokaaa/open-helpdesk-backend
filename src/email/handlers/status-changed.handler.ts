@@ -37,6 +37,7 @@ import { ResolveTicketStakeholders } from '../../notification/domain/services/no
 import { DispatchNotifications } from '../../notification/domain/services/notification-dispatch';
 import { NestEventPublisher } from '../../shared/infrastructure/nest-event-publisher';
 import { NotificationType } from '../../notification/domain/enums/notification-type.enum';
+import { IsWorkspaceTeamMember } from '../../workspace/domain/services/workspace-is-team-member';
 import { WorkspaceFrontendResolver } from '../../shared/infrastructure/workspace-frontend-resolver';
 import { TypeOrmWorkspaceMemberRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { ResolveWorkspaceAdmins } from '../../notification/domain/services/notification-resolve-workspace-admins';
@@ -123,11 +124,11 @@ export class StatusChangedHandler {
 
     const resolveAdmins = new ResolveWorkspaceAdmins(this.memberRepository, this.userRepository);
     const admins = await resolveAdmins.execute({ workspaceId: event.workspaceId });
-    // The author is included on purpose, so whoever moved it is reminded it still needs an owner.
-    // A system admin need not be a workspace member, so they are added explicitly.
-    const users = admins.some((u) => u.getId() === event.changedById)
-      ? admins
-      : [...admins, ...(await this.userRepository.findByIds([event.changedById]))];
+    // The author is included on purpose, so whoever moved it is reminded it still needs an owner: an
+    // agent, or a system admin from outside. A customer whose reply moved it never hears of it.
+    const remindAuthor = !admins.some((u) => u.getId() === event.changedById)
+      && (await new IsWorkspaceTeamMember(this.memberRepository, this.userRepository).execute({ workspaceId: event.workspaceId, userId: event.changedById }));
+    const users = remindAuthor ? [...admins, ...(await this.userRepository.findByIds([event.changedById]))] : admins;
     if (users.length === 0) return;
 
     // In-app only: it is a call to action inside the app.

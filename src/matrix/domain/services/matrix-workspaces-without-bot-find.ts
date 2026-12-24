@@ -15,7 +15,8 @@ export interface MatrixWorkspaceWithoutBot {
 /**
  * The workspaces of a user's team that no bot writes for: neither their own nor the installation's.
  * Their tickets never reach the user on Matrix, whatever the user's preferences say, so the user is
- * told which ones and where a bot can be connected.
+ * told which ones and where a bot can be connected. Not those where they are a customer: they cannot
+ * do anything about it there, and still hear of their tickets in the app and by email.
  */
 export class FindMatrixWorkspacesWithoutBot {
   constructor(

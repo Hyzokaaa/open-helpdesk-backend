@@ -1,12 +1,14 @@
 import type { INestApplication } from '@nestjs/common';
 import { TypeOrmWorkspaceRepository } from '../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
+import { WorkspaceFeatureAccess } from '../../../workspace/infrastructure/nest/services/workspace-feature-access';
 
 /** How long the answer for a custom domain is reused before asking the database again. */
 const DOMAIN_CACHE_MS = 60_000;
 
 /**
  * CORS for the web app: the origins in CORS_ORIGINS (or FRONTEND_URL), plus the verified custom
- * domain of any workspace, which serves the same app and calls this API cross-origin. Shared by
+ * domain of any workspace, which serves the same app and calls this API cross-origin (also while it
+ * only leads to the installation's address: the page asks where to go). Shared by
  * core and cloud, so a custom domain works the same in both.
  */
 export function enableAppCors(app: INestApplication): void {
@@ -34,7 +36,9 @@ export function enableAppCors(app: INestApplication): void {
         if (verifiedDomainCache.has(host)) return callback(null, verifiedDomainCache.get(host));
 
         const workspaces = await app.get(TypeOrmWorkspaceRepository).findByCustomDomain(host);
-        const allowed = workspaces.some((w) => w.customDomainVerified);
+        const features = app.get(WorkspaceFeatureAccess, { strict: false });
+        const states = await Promise.all(workspaces.map((w) => features.stateOf(w)));
+        const allowed = states.some((s) => s.kind !== 'off');
         verifiedDomainCache.set(host, allowed);
         callback(null, allowed);
       } catch {

@@ -27,9 +27,12 @@ import { EnsureTicketAccess } from '../../../../ticket/domain/services/ticket-en
 import { FindReusableTicketAiResult } from '../../../../ticket/domain/services/ticket-ai-result-find-reusable';
 import { KeepTicketAiResult } from '../../../../ticket/domain/services/ticket-ai-result-keep';
 import { RequestTicketAiResultCommand } from '../../../application/commands/request-ticket-ai-result.command';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { RequiresFeature } from '../../../../workspace/infrastructure/nest/decorators/requires-feature.decorator';
 import { RequestTicketAiResultRequest } from '../dto/request-ticket-ai-result.request';
 
 @Controller('ai')
+@RequiresFeature(WorkspaceFeature.AI)
 export class AIController {
   constructor(
     @Inject(AI_SERVICE) private readonly aiService: AIService,

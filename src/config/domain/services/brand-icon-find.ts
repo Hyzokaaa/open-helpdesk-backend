@@ -1,4 +1,5 @@
 import { WorkspaceRepository } from '../../../workspace/domain/repositories/workspace.repository';
+import { CustomDomainStates } from '../../../workspace/domain/services/workspace-custom-domain-state';
 import { SystemBrandingRepository } from '../repositories/system-branding.repository';
 
 /**
@@ -11,6 +12,7 @@ export class FindBrandIcon {
   constructor(
     private readonly workspaces: WorkspaceRepository,
     private readonly systemBranding: SystemBrandingRepository,
+    private readonly domains: CustomDomainStates,
   ) {}
 
   async execute(host: string | null): Promise<string | null> {
@@ -22,6 +24,7 @@ export class FindBrandIcon {
   private async domainWorkspace(host: string) {
     const workspaces = await this.workspaces.findByCustomDomain(host);
     // A suspended workspace's icon is not shown: the installation's stands in
-    return workspaces.find((w) => w.customDomainVerified && !w.isSuspended() && (w.appName || w.appSubtitle || w.logo || w.icon)) ?? null;
+    const branded = workspaces.find((w) => w.customDomainVerified && !w.isSuspended() && (w.appName || w.appSubtitle || w.logo || w.icon));
+    return branded && (await this.domains.stateOf(branded)).kind === 'serves' ? branded : null;
   }
 }

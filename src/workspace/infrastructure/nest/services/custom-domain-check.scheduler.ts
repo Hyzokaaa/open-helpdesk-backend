@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { UlidGenerator } from '../../../../shared/infrastructure/ulid-generator';
@@ -12,6 +13,8 @@ import { CustomDomainCheckEvent } from '../../../../email/domain/events';
 import { TypeOrmWorkspaceRepository } from '../../typeorm/repositories/typeorm-workspace.repository';
 import { CustomDomainCheckOutcome, RecheckCustomDomain } from '../../../domain/services/workspace-recheck-custom-domain';
 import { keepsVerificationRecord, parseCustomDomainTarget, pointsToInstallation } from '../../../domain/services/workspace-verify-custom-domain';
+import { WORKSPACE_FEATURES_CHANGED_EVENT } from '../../../domain/workspace-features';
+import { WorkspaceFeatureAccess } from './workspace-feature-access';
 import { Workspace } from '../../../domain/entities/workspace';
 
 const AUDIT: Partial<Record<CustomDomainCheckOutcome, { action: AuditAction; level: AuditLevel }>> = {
@@ -41,6 +44,7 @@ export class CustomDomainCheckScheduler implements OnApplicationBootstrap {
     @Inject() private readonly auditLogRepository: TypeOrmAuditLogRepository,
     @Inject() private readonly eventPublisher: NestEventPublisher,
     private readonly config: ConfigService,
+    private readonly features: WorkspaceFeatureAccess,
   ) {}
 
   private target(): string | null {
@@ -69,8 +73,23 @@ export class CustomDomainCheckScheduler implements OnApplicationBootstrap {
     }
   }
 
+  /**
+   * What some workspace has changed: a domain it is no longer served on starts redirecting now, and
+   * one it is served on again stops. Whoever visits the domain, or the daily check, does it otherwise.
+   */
+  @OnEvent(WORKSPACE_FEATURES_CHANGED_EVENT)
+  async followFeatures(): Promise<void> {
+    if (!this.features.limited) return;
+    try {
+      for (const workspace of await this.workspaceRepository.findWithVerifiedCustomDomain()) await this.features.stateOf(workspace);
+    } catch (err) {
+      this.logger.error(`Could not update the custom domains: ${(err as Error).message}`);
+    }
+  }
+
   @Cron(CronExpression.EVERY_DAY_AT_5AM)
   async run(now: Date = new Date()): Promise<void> {
+    await this.followFeatures();
     const target = this.target();
     if (!target) return;
 
@@ -78,7 +97,9 @@ export class CustomDomainCheckScheduler implements OnApplicationBootstrap {
     for (const workspace of await this.workspaceRepository.findWithVerifiedCustomDomain()) {
       try {
         const outcome = await recheck.execute(workspace, now);
-        await this.report(workspace, outcome);
+        // While its workspace is not served on it, still checked (sessions must not go back to a domain
+        // that changed hands meanwhile) but nobody is written to about it
+        if ((await this.features.stateOf(workspace, now)).kind === 'serves') await this.report(workspace, outcome);
       } catch (err) {
         this.logger.error(`Custom domain check for workspace ${workspace.getId()} failed: ${(err as Error).message}`);
       }

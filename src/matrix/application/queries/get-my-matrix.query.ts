@@ -28,12 +28,18 @@ export interface MyMatrixChatView {
 }
 
 export interface MyMatrixView {
-  /** Whether one of the user's workspaces can write on Matrix: otherwise there is nothing to connect. */
+  /**
+   * Whether the user may connect an account, or another one: they are on the team of a workspace
+   * that can write on Matrix. An account verified before leaving their last team goes on without it.
+   */
   available: boolean;
   /** The bot that sends the code, whose invitation the user is to accept first. */
   botUserId: string | null;
   identity: MyMatrixIdentityView | null;
-  /** The bots that may write to the user, each in its own chat. */
+  /**
+   * The bots that may write to the user, each in its own chat: of the workspaces where they are on
+   * the team or a customer. Empty for someone who cannot connect an account and has none.
+   */
   chats: MyMatrixChatView[];
   /** With no bot for the user: where they could connect one. Null when there is a bot, or for a customer. */
   setup: MatrixSetup | null;
@@ -42,7 +48,7 @@ export interface MyMatrixView {
    * the installation's notices (a new version…). Always false for anyone else.
    */
   installationBot: boolean;
-  /** The user's team workspaces no bot writes for: their tickets never reach the user on Matrix. */
+  /** The user's team workspaces no bot writes for: their tickets never reach the user on Matrix. Where they are a customer it is not theirs to fix, so it is not listed. */
   withoutBot: MatrixWorkspaceWithoutBot[];
 }
 
@@ -73,7 +79,7 @@ export class GetMyMatrixQuery implements Query<{ userId: string }, MyMatrixView>
   async execute(props: { userId: string; isSystemAdmin: boolean }): Promise<MyMatrixView> {
     const bot = await this.findBot.execute(props.userId);
     const identity = await this.identityRepository.findByUserId(props.userId);
-    const chats = await this.listChats.execute(props.userId);
+    const chats = bot || identity?.matrixUserId ? await this.listChats.execute(props.userId) : [];
     const verifiedId = matrixIdentityStatus(identity) === 'verified' ? identity?.matrixUserId ?? null : null;
     // Each bot's chat asked at once: Matrix servers may be slow
     const states = await Promise.all(chats.map((c) => (verifiedId ? this.readChatState.execute({ bot: c.bot, userId: props.userId, matrixUserId: verifiedId }) : null)));

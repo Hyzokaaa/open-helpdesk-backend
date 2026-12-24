@@ -58,6 +58,9 @@ import { ChangeWorkspaceMemberRole } from "../../../domain/services/workspace-ch
 import { ChangeMemberRoleCommand } from "../../../application/commands/change-member-role.command";
 import { UpdateWorkspace } from "../../../domain/services/workspace-update";
 import { UpdateWorkspaceCommand } from "../../../application/commands/update-workspace.command";
+import { WorkspaceFeature } from "../../../domain/workspace-features";
+import { AllowedWithoutFeature, RequiresFeature } from "../decorators/requires-feature.decorator";
+import { WorkspaceFeatureAccess } from "../services/workspace-feature-access";
 import { UpdateWorkspacePalette } from "../../../domain/services/workspace-update-palette";
 import { SetCustomDomain } from "../../../domain/services/workspace-set-custom-domain";
 import { VerifyCustomDomain, keepsVerificationRecord, parseCustomDomainTarget, pointsToInstallation } from "../../../domain/services/workspace-verify-custom-domain";
@@ -110,6 +113,8 @@ import { AuditAction } from "../../../../audit-log/domain/enums/audit-action.enu
 import { AuditCategory } from "../../../../audit-log/domain/enums/audit-category.enum";
 import { AuditLevel } from "../../../../audit-log/domain/enums/audit-level.enum";
 import { CreateWorkspaceRequest } from "../dto/create-workspace.request";
+import { RestoreWorkspaceRequest } from "../dto/restore-workspace.request";
+import { WorkspaceOpeningGateResolver } from "../services/workspace-opening-gate.resolver";
 import { AddMemberRequest } from "../dto/add-member.request";
 import { ConfigService } from "@nestjs/config";
 import { ExportWorkspace } from "../../../domain/services/workspace-export";
@@ -190,7 +195,10 @@ import { GetMemberDetailQuery } from "../../../application/queries/get-member-de
 import { UpdateMemberPreferencesRequest } from "../dto/update-member-preferences.request";
 import { SetMemberSuspended } from "../../../domain/services/workspace-member-set-suspended";
 import { FindOrCreateOwnerAccount } from "../../../../account/domain/services/account-find-or-create-for-owner";
-import { WORKSPACE_MEMBER_SUSPENSION_CHANGED_EVENT, WorkspaceMemberSuspensionChangedEvent } from "../../../domain/workspace-member-events";
+import {
+  WORKSPACE_MEMBER_SUSPENSION_CHANGED_EVENT, WORKSPACE_MEMBERS_ADDED_SILENTLY_EVENT,
+  WorkspaceMemberSuspensionChangedEvent, WorkspaceMembersJoinedEvent,
+} from "../../../domain/workspace-member-events";
 import { ChangeMemberLoginEmail } from "../../../domain/services/workspace-member-change-email";
 import { EnsureWorkspaceManagesMember } from "../../../domain/services/workspace-member-ensure-managed";
 import { SetMemberCustomerNotices } from "../../../domain/services/workspace-member-set-customer-notices";
@@ -261,6 +269,8 @@ export class WorkspaceController {
     @Inject() private readonly eventPublisher: NestEventPublisher,
     @Inject() private readonly ticketReferenceRepository: TypeOrmWorkspaceTicketReferenceRepository,
     @Inject() private readonly mailDns: NodeMailDnsLookup,
+    @Inject() private readonly openingGate: WorkspaceOpeningGateResolver,
+    private readonly features: WorkspaceFeatureAccess,
   ) {}
 
   @Post()
@@ -297,6 +307,7 @@ export class WorkspaceController {
       new SeedDefaultTicketStatuses(this.idGenerator, this.ticketStatusRepository),
       new FindOrCreateOwnerAccount(this.idGenerator, this.accountRepository),
       this.eventPublisher,
+      this.openingGate.gate,
     );
     const creator = await this.userRepository.findById(user.userId);
     return command.execute({
@@ -308,6 +319,7 @@ export class WorkspaceController {
       creatorIsSystemAdmin: user.isSystemAdmin,
       accountId: account?.getId(),
       creatorFirstName: creator?.firstName ?? '',
+      confirmation: body.confirmation,
     });
   }
 
@@ -355,7 +367,7 @@ export class WorkspaceController {
   /** The workspaces the caller is a member of. Every workspace, for system administrators, is GET /admin/workspaces. */
   @Get()
   list(@CurrentUser() user: AuthUser) {
-    return new ListWorkspacesQuery(this.memberRepository, this.workspaceRepository).execute({ userId: user.userId });
+    return new ListWorkspacesQuery(this.memberRepository, this.workspaceRepository, this.features).execute({ userId: user.userId });
   }
 
   // ── Deleted workspaces (recoverable until purged) ──
@@ -387,13 +399,13 @@ export class WorkspaceController {
   }
 
   @Post("deleted/:id/restore")
-  async restoreDeleted(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+  async restoreDeleted(@Param("id") id: string, @Body() body: RestoreWorkspaceRequest, @CurrentUser() user: AuthUser) {
     const command = new RestoreWorkspaceCommand(
-      new RestoreWorkspace(this.workspaceRepository, new EnsureWorkspaceOwner(this.accountRepository), this.accountRepository, this.userRepository),
+      new RestoreWorkspace(this.workspaceRepository, new EnsureWorkspaceOwner(this.accountRepository), this.accountRepository, this.userRepository, this.openingGate.gate),
       new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
       this.eventPublisher,
     );
-    return command.execute({ workspaceId: id, userId: user.userId, isSystemAdmin: user.isSystemAdmin });
+    return command.execute({ workspaceId: id, userId: user.userId, isSystemAdmin: user.isSystemAdmin, confirmation: body?.confirmation });
   }
 
   /** Erases a deleted workspace now instead of on its purge date (system admins only). */
@@ -435,6 +447,7 @@ export class WorkspaceController {
       this.ticketReferenceRepository,
       this.memberRepository,
       this.emailSenderRepository,
+      this.features,
     );
     const result = await query.execute({
       slug,
@@ -567,7 +580,7 @@ export class WorkspaceController {
     @CurrentUser() user: AuthUser,
   ) {
     const workspaceId = await this.resolveWorkspaceId(slug);
-    const query = new GetMyPermissionsQuery(this.memberRepository);
+    const query = new GetMyPermissionsQuery(this.memberRepository, this.features);
     return query.execute({
       workspaceId,
       userId: user.userId,
@@ -1304,6 +1317,7 @@ export class WorkspaceController {
     return after;
   }
 
+  @RequiresFeature(WorkspaceFeature.BRAND_COLORS)
   @Patch(":slug/palette")
   async updatePalette(
     @Param("slug") slug: string,
@@ -1346,6 +1360,8 @@ export class WorkspaceController {
     return result;
   }
 
+  @RequiresFeature(WorkspaceFeature.SLA)
+  @AllowedWithoutFeature("The targets it has stay visible")
   @Get(":slug/sla")
   async getSla(@Param("slug") slug: string, @CurrentUser() user: AuthUser) {
     const workspaceId = await this.resolveWorkspaceId(slug);
@@ -1521,6 +1537,7 @@ export class WorkspaceController {
     return { converted };
   }
 
+  @RequiresFeature(WorkspaceFeature.SLA)
   @Patch(":slug/sla")
   async updateSla(
     @Param("slug") slug: string,
@@ -1726,7 +1743,11 @@ export class WorkspaceController {
       throw error;
     }
     const durationMs = Date.now() - startedAt;
-    const { formatVersion, result, newMembers, overwriteKeys } = outcome;
+    const { formatVersion, result, newMembers, addedMembers, overwriteKeys } = outcome;
+    if (addedMembers.length > 0) {
+      const added: WorkspaceMembersJoinedEvent = { workspaceId, members: addedMembers, actorId: user.userId };
+      this.eventPublisher.emit(WORKSPACE_MEMBERS_ADDED_SILENTLY_EVENT, added);
+    }
 
     // The import is committed: what follows cannot make it a failed one
     const workspace = await this.workspaceRepository.findById(workspaceId);
@@ -1776,7 +1797,7 @@ export class WorkspaceController {
       this.logger.warn(`Could not delete storage object ${key} after a workspace import: ${(error as Error)?.message}`),
     );
     // Nothing is written until the whole file has been decoded and verified into the temp directory
-    const { formatVersion, result, newMembers } = await this.withImportSource(req, file, body, downloadKey, async ({ data, decoded }) => {
+    const { formatVersion, result, newMembers, addedMembers } = await this.withImportSource(req, file, body, downloadKey, async ({ data, decoded }) => {
       // Read before the import upgrades the data to the current version
       const rawVersion = data && typeof data === "object" ? (data as { version?: unknown }).version : undefined;
       const formatVersion = typeof rawVersion === "string" ? rawVersion : null;
@@ -1802,7 +1823,7 @@ export class WorkspaceController {
       };
     });
     forgetExportDownload(downloadKey);
-    return { formatVersion, result, newMembers, overwriteKeys };
+    return { formatVersion, result, newMembers, addedMembers, overwriteKeys };
   }
 
   @Post(":slug/export/token")
@@ -2147,6 +2168,9 @@ export class WorkspaceController {
     return parseCustomDomainTarget(this.config.get<string>("CUSTOM_DOMAIN_CNAME_TARGET"));
   }
 
+  /** Taking it away (domain: null) works without the feature too: whoever has the domain may need it elsewhere. */
+  @RequiresFeature(WorkspaceFeature.CUSTOM_DOMAIN)
+  @AllowedWithoutFeature("Removing it: setting one is checked in the handler")
   @Patch(":slug/custom-domain")
   async setCustomDomain(
     @Param("slug") slug: string,
@@ -2163,6 +2187,8 @@ export class WorkspaceController {
       permission: PERMISSIONS.WORKSPACE_SETTINGS_MANAGE,
       isSystemAdmin: user.isSystemAdmin,
     });
+
+    if (body.domain !== null) await this.features.ensureAvailable(workspaceId, WorkspaceFeature.CUSTOM_DOMAIN);
 
     const frontendUrl = this.config.get<string>("FRONTEND_URL", "");
     let primaryHost = "";
@@ -2210,6 +2236,7 @@ export class WorkspaceController {
     };
   }
 
+  @RequiresFeature(WorkspaceFeature.CUSTOM_DOMAIN)
   @Post(":slug/custom-domain/verify")
   async verifyCustomDomain(
     @Param("slug") slug: string,
@@ -2313,6 +2340,7 @@ export class WorkspaceController {
    * A failure counts nothing.
    */
   @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @RequiresFeature(WorkspaceFeature.CUSTOM_DOMAIN)
   @Post(":slug/custom-domain/recheck")
   async recheckCustomDomain(
     @Param("slug") slug: string,

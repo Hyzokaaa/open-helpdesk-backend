@@ -9,6 +9,8 @@ import { MockUserRepository } from '../../../mocks/mock-user.repository';
 import { MockWorkspaceMemberRepository } from '../../../mocks/mock-workspace-member.repository';
 import { FakeIdGenerator } from '../../../mocks/fake-id-generator';
 import { FakePasswordHasher } from '../../../mocks/fake-password-hasher';
+import { FakeEventPublisher } from '../../../mocks/fake-event-publisher';
+import { WORKSPACE_MEMBERS_ADDED_SILENTLY_EVENT } from '../../../../src/workspace/domain/workspace-member-events';
 
 // Encodes the claims so a test can read what the issued token would grant
 class FakeTokenService implements TokenService {
@@ -25,6 +27,7 @@ describe('ExchangeTokenCommand', () => {
   let users: MockUserRepository;
   let members: MockWorkspaceMemberRepository;
   let command: ExchangeTokenCommand;
+  let events: FakeEventPublisher;
 
   const seedUser = (id: string, email: string, extra: Partial<{ isSystemAdmin: boolean; isActive: boolean }> = {}) => {
     const user = new User({
@@ -47,12 +50,26 @@ describe('ExchangeTokenCommand', () => {
     users = new MockUserRepository();
     members = new MockWorkspaceMemberRepository();
     const ids = new FakeIdGenerator();
+    events = new FakeEventPublisher();
     command = new ExchangeTokenCommand(
       new ExchangeToken(ids, users, new FakePasswordHasher(), members),
       new AddWorkspaceMember(ids, members),
       new FakeTokenService(),
       '1d',
+      undefined,
+      events,
     );
+  });
+
+  it('publishes whom it brought into the workspace, once, and nothing when it only signs them in', async () => {
+    const { user } = await exchange('new@customer.test', WorkspaceRole.AGENT);
+    expect(events.events).toEqual([{
+      event: WORKSPACE_MEMBERS_ADDED_SILENTLY_EVENT,
+      data: { workspaceId: 'ws-integration', members: [{ userId: user.id, role: WorkspaceRole.AGENT }], actorId: null },
+    }]);
+
+    await exchange('new@customer.test', WorkspaceRole.AGENT);
+    expect(events.events).toHaveLength(1);
   });
 
   describe('attacks', () => {

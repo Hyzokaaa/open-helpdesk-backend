@@ -39,8 +39,9 @@ interface DispatchProps {
   /**
    * Who did it, when they are among the users: on each channel they are told only while their
    * "my own actions" switch for it is on. The caller leaves the actor out when they are a customer.
+   * Two when somebody opened it for somebody else.
    */
-  actorId?: string;
+  actorId?: string | readonly string[];
 }
 
 /** The user IDs told on each channel. */
@@ -181,7 +182,7 @@ const OWN_ACTION_KEYS: Record<keyof NotifiedChannels, 'inAppOwnActions' | 'email
 };
 
 /** Anyone else always passes; the actor only while their switch for the channel is on (on until they turn it off). */
-function ownActionAllowed(actorId: string | undefined, channel: keyof NotifiedChannels, userId: string, prefs: Map<string, NotificationPreference>): boolean {
-  if (!actorId || userId !== actorId) return true;
+function ownActionAllowed(actorId: string | readonly string[] | undefined, channel: keyof NotifiedChannels, userId: string, prefs: Map<string, NotificationPreference>): boolean {
+  if (!actorId || !(typeof actorId === 'string' ? actorId === userId : actorId.includes(userId))) return true;
   return prefs.get(userId)?.[OWN_ACTION_KEYS[channel]] !== false;
 }

@@ -11,6 +11,8 @@ interface Props {
   lang: string;
   workspaceLang?: string | null;
   values: EmailTemplateValues;
+  /** Without them it is the app's wording, whatever is saved; the footer stays. */
+  ownWording: boolean;
 }
 
 export interface CustomerEmailText {
@@ -28,7 +30,7 @@ export class RenderCustomerEmailText {
   ) {}
 
   async execute(props: Props): Promise<CustomerEmailText> {
-    const resolved = await new ResolveEmailTemplate(this.templates, this.settings).execute(props);
+    const resolved = props.ownWording ? await new ResolveEmailTemplate(this.templates, this.settings).execute(props) : null;
     const settings = await this.settings.find(props.workspaceId);
     return {
       custom: resolved ? renderCustomText(resolved.template, props.values) : null,

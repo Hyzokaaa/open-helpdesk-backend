@@ -5,6 +5,7 @@ import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { SuspendUser } from '../../../user/domain/services/user-suspension';
+import { USER_ACTIVATION_CHANGED_EVENT, UserActivationChangedEvent } from '../../../user/domain/user-events';
 import { WORKSPACE_SUSPENDED_EVENT } from '../../domain/suspension-events';
 
 interface Props {
@@ -24,8 +25,12 @@ export class SuspendUserCommand {
 
   async execute(props: Props): Promise<{ id: string; workspaceIds: string[] }> {
     if (!props.requestingUserIsAdmin) throw new AccessDeniedError('Only system administrators can suspend a user');
-    const { user, workspaceIds } = await this.suspend.execute({ userId: props.userId, reason: props.reason, suspendedById: props.requestingUserId });
+    const { user, workspaceIds, deactivated } = await this.suspend.execute({ userId: props.userId, reason: props.reason, suspendedById: props.requestingUserId });
     for (const workspaceId of workspaceIds) this.events.emit(WORKSPACE_SUSPENDED_EVENT, { workspaceId });
+    if (deactivated) {
+      const event: UserActivationChangedEvent = { userId: user.getId(), active: false, actorId: props.requestingUserId };
+      this.events.emit(USER_ACTIVATION_CHANGED_EVENT, event);
+    }
 
     const audit = (action: AuditAction, entityType: string, entityId: string, workspaceId: string | null) => this.createAuditLog.execute({
       // The person under security; their workspaces where a workspace's own suspension goes

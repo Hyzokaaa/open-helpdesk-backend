@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { WorkspaceFeatureAccess } from '../../../../workspace/infrastructure/nest/services/workspace-feature-access';
 import { OnEvent } from '@nestjs/event-emitter';
 import { createHmac } from 'crypto';
 import { TypeOrmWebhookRepository } from '../../typeorm/repositories/typeorm-webhook.repository';
@@ -33,11 +35,12 @@ export class WebhookDeliveryService {
     private readonly webhookRepository: TypeOrmWebhookRepository,
     private readonly ticketStatusRepository: TypeOrmWorkspaceTicketStatusRepository,
     private readonly workspaceRepository: TypeOrmWorkspaceRepository,
+    private readonly features: WorkspaceFeatureAccess,
   ) {}
 
   @OnEvent('ticket.created')
-  async onTicketCreated(event: BaseEvent & { assignedByDepartment?: true; departmentSkipped?: unknown }): Promise<void> {
-    const { assignedByDepartment: _assignedByDepartment, departmentSkipped: _departmentSkipped, ...data } = event;
+  async onTicketCreated(event: BaseEvent & { assignedByDepartment?: true; departmentSkipped?: unknown; toldByRule?: unknown; oldMail?: true }): Promise<void> {
+    const { assignedByDepartment: _assignedByDepartment, departmentSkipped: _departmentSkipped, toldByRule: _toldByRule, oldMail: _oldMail, ...data } = event;
     await this.deliver('ticket.created', data);
   }
 
@@ -97,6 +100,8 @@ export class WebhookDeliveryService {
         data.workspaceId,
         eventType,
       );
+      // Without webhooks nothing goes out, and nothing waits to go out later
+      if (webhooks.length === 0 || !(await this.features.isAvailable(data.workspaceId, WorkspaceFeature.WEBHOOKS))) return;
 
       for (const webhook of webhooks) {
         if (webhook.secretUnreadable) {

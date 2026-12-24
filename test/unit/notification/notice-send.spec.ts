@@ -161,6 +161,19 @@ describe('Sending a notice that is not about a ticket', () => {
     expect(emails[0].html).toContain('always sent by email');
   });
 
+  it('adds the kind\'s body to the email only, one escaped paragraph per line, in each reader\'s language', async () => {
+    await send({ data: { who: 'Leo', workspace: 'Acme', what: { en: 'Surveys <stop>', es: 'Encuestas <paran>' } } }, [kind({
+      body: { en: 'Changing:\n{what}', es: 'Cambia:\n{what}' },
+    })]);
+    const ana = emails.find((e) => String(e.to) === 'ana@acme.test')!;
+    const eva = emails.find((e) => String(e.to) === 'eva@acme.test')!;
+    expect(ana.html).toContain('Changing:');
+    expect(ana.html).toContain('Surveys &lt;stop&gt;');
+    expect(ana.html).not.toContain('Surveys <stop>');
+    expect(eva.html).toContain('Cambia:');
+    expect(created.every((n) => !n.title.includes('Changing'))).toBe(true);
+  });
+
   it('asks Matrix for those who turned it on, with the notice in each language', async () => {
     general_.seed(general('ana', { matrixEnabled: true }));
     const sent = await send();

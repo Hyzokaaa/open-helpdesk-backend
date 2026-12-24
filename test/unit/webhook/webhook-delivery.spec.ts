@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { createHmac } from 'crypto';
 import { WebhookDeliveryService } from '../../../src/webhook/infrastructure/nest/services/webhook-delivery.service';
 import { Webhook } from '../../../src/webhook/domain/entities/webhook';
@@ -22,7 +23,7 @@ describe('WebhookDeliveryService', () => {
   };
   // The workspace statuses: "st-2" is one the workspace named
   const statuses = { findById: async (id: string) => (id === 'st-2' ? { name: 'Awaiting approval', behaviour: 'waiting' } : null) };
-  const service = () => new WebhookDeliveryService(repository as any, statuses as any, { findById: async (id: string) => ({ getId: () => id }) } as any);
+  const service = () => new WebhookDeliveryService(repository as any, statuses as any, { findById: async (id: string) => ({ getId: () => id }) } as any, EVERY_FEATURE);
   const hook = (events: string[], overrides: Partial<{ id: string; isActive: boolean; workspaceId: string }> = {}) =>
     new Webhook({ id: overrides.id ?? 'wh-1', workspaceId: overrides.workspaceId ?? 'ws-1', url: 'https://hooks.example.com/in', events, secret: SECRET, isActive: overrides.isActive ?? true, createdAt: null });
   const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -44,11 +45,19 @@ describe('WebhookDeliveryService', () => {
 
   it('posts nothing for a suspended workspace (not found as live)', async () => {
     webhooks = [hook(['ticket.created'])];
-    const suspended = new WebhookDeliveryService(repository as any, statuses as any, { findById: async () => null } as any);
+    const suspended = new WebhookDeliveryService(repository as any, statuses as any, { findById: async () => null } as any, EVERY_FEATURE);
     await suspended.onTicketCreated({ workspaceId: 'ws-1', ticketId: 't-1' });
     await flush();
 
     expect(calls).toHaveLength(0);
+  });
+
+  it('keeps what only steers our own notices of a new ticket out of the payload', async () => {
+    webhooks = [hook(['ticket.created'])];
+    await service().onTicketCreated({ workspaceId: 'ws-1', ticketId: 't-1', assignedByDepartment: true, departmentSkipped: [], toldByRule: { inApp: ['u'], email: [], matrix: [] }, oldMail: true });
+    await flush();
+
+    expect(JSON.parse(String(calls[0].init.body)).data).toEqual({ workspaceId: 'ws-1', ticketId: 't-1' });
   });
 
   it('posts the { event, data, timestamp } envelope signed with HMAC-SHA256 of the raw body, as documented', async () => {

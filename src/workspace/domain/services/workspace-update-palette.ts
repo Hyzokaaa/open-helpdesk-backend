@@ -1,4 +1,4 @@
-import { EntityNotFoundError } from '../../../shared/domain/errors';
+import { DomainValidationError, EntityNotFoundError } from '../../../shared/domain/errors';
 import { Workspace } from '../entities/workspace';
 import { WorkspaceRepository } from '../repositories/workspace.repository';
 
@@ -28,7 +28,7 @@ export class UpdateWorkspacePalette {
 
   async execute(props: UpdateWorkspacePaletteProps): Promise<Workspace> {
     if (props.palette !== null && !isValidPalette(props.palette)) {
-      throw new Error(`Invalid palette: ${props.palette}`);
+      throw new DomainValidationError('Invalid palette. Use one of: ' + ALLOWED_PALETTES.join(', ') + ', or a custom color like custom:#1a2b3c.');
     }
 
     const workspace = await this.repository.findById(props.workspaceId);

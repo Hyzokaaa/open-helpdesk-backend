@@ -8,6 +8,19 @@ import { applyTransforms, CURRENT_VERSION } from '../../../../src/workspace/doma
 import { WorkspaceExportData } from '../../../../src/workspace/domain/workspace-export';
 import { DomainValidationError } from '../../../../src/shared/domain/errors';
 import { createExportToken, validateExportToken } from '../../../../src/workspace/domain/services/workspace-export-token';
+import { AuditCategory } from '../../../../src/audit-log/domain/enums/audit-category.enum';
+import { AuditLevel } from '../../../../src/audit-log/domain/enums/audit-level.enum';
+import { CsatRating } from '../../../../src/csat/domain/enums/csat-rating.enum';
+import { CustomFieldType } from '../../../../src/custom-field/domain/enums/custom-field-type.enum';
+import { KbArticleStatus } from '../../../../src/knowledge-base/domain/enums/kb-article-status.enum';
+import { ParticipantRole } from '../../../../src/ticket/domain/enums/participant-role.enum';
+import { TicketAiResultKind } from '../../../../src/ticket/domain/enums/ticket-ai-result-kind.enum';
+import { TicketDiscardReason } from '../../../../src/ticket/domain/enums/ticket-discard-reason.enum';
+import { TicketPriority } from '../../../../src/ticket/domain/enums/ticket-priority.enum';
+import { TicketReopenReason } from '../../../../src/ticket/domain/enums/ticket-reopen-reason.enum';
+import { TicketSource } from '../../../../src/ticket/domain/enums/ticket-source.enum';
+import { TicketStatus } from '../../../../src/ticket/domain/enums/ticket-status.enum';
+import { WorkspaceRole } from '../../../../src/workspace/domain/enums/workspace-role.enum';
 import { AesSecretCipher } from '../../../../src/shared/infrastructure/aes-secret-cipher';
 
 /** The key the saved passwords and secrets are encrypted with. */
@@ -1001,7 +1014,7 @@ describe('ImportWorkspace', () => {
       comments: [{ id: 'c-1', content: 'by gone', ticketId: 't-1', authorEmail: 'gone@example.com', mentionedUserIds: [], createdAt: '2026-01-01T00:00:00.000Z' }],
     });
 
-    const { result, newMembers } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+    const { result, newMembers, addedMembers } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
 
     const userInserts = qr.find(/INSERT INTO users/);
     expect(userInserts.map((q) => [q.params[1], q.params[5]])).toEqual([
@@ -1010,6 +1023,8 @@ describe('ImportWorkspace', () => {
     ]);
     const goneId = userInserts[0].params[0];
     expect(newMembers.map((m) => m.email)).toEqual(['new@example.com']);
+    // Everyone it made a member, whoever is told of it
+    expect(addedMembers).toEqual(qr.find(/INSERT INTO workspace_members/).map((q) => ({ userId: q.params[2], role: q.params[3] })));
     expect(qr.find(/INSERT INTO workspace_members/).map((q) => [q.params[2], q.params[3]])).toContainEqual([goneId, 'agent']);
     expect(qr.find(/INSERT INTO ticket_assignees/)[0].params[1]).toBe(goneId);
     expect(qr.find(/INSERT INTO comments/)[0].params[3]).toBe(goneId);
@@ -1075,7 +1090,7 @@ describe('ImportWorkspace', () => {
       tickets: [ticket('src-t', 'bug')],
       comments: [{ id: 'src-c', content: 'x', ticketId: 'src-t', authorEmail: 'alice@example.com', mentionedUserIds: [], createdAt: at(0) }],
       attachments: [{ id: 'src-a', fileName: 'f', originalName: 'f', mimeType: 'text/plain', size: 1, file: 'files/a', ticketId: 'src-t', commentId: null, uploadedByEmail: null, createdAt: at(0) }],
-      csatResponses: [{ id: 'src-csat', ticketId: 'src-t', rating: 5, respondedAt: null, createdAt: at(0) }],
+      csatResponses: [{ id: 'src-csat', ticketId: 'src-t', rating: 'good', respondedAt: null, createdAt: at(0) }],
       auditLog: [
         ['ticket', 'src-t'], ['comment', 'src-c'], ['attachment', 'src-a'], ['tag', 'src-tag'],
         ['ticket-category', 'src-cat'], ['custom-field', 'src-cf'], ['canned-response', 'src-cr'],
@@ -1168,6 +1183,73 @@ describe('ImportWorkspace', () => {
 
     const [ticketInsert] = qr.find(/INSERT INTO tickets/);
     expect(ticketInsert.params[5]).toBe(newCategoryId);
+  });
+});
+
+describe('what a workspace exports, imported', () => {
+  const at = new Date('2026-01-01T00:00:00.000Z');
+  const member = { id: 'src-alice', email: 'alice@example.com', firstName: 'Alice', lastName: 'A', role: 'admin', isActive: true };
+  const row = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, name: `Ticket ${id}`, description: 'd', priority: 'medium', status: 'open', category: null, reporterId: 'src-alice',
+    ticketNumber: 1, reference: `REF-${id}`.toUpperCase(), tagIds: [], createdAt: at, updatedAt: at, ...extra,
+  });
+  /** The export of a workspace whose tables hold these rows, as it is written to the file. */
+  const exported = async (tables: [RegExp, unknown[]][]) => {
+    const qr = new FakeQueryRunner((sql) => {
+      if (/FROM workspaces WHERE id/.test(sql)) return [{ name: 'Acme', description: 'd', slaPolicy: null, metadata: null }];
+      return tables.find(([pattern]) => pattern.test(sql))?.[1] ?? [];
+    });
+    return JSON.parse(JSON.stringify(await new ExportWorkspace(dataSourceOf(qr), secrets).execute('ws-1'))) as WorkspaceExportData;
+  };
+
+  it('brings the surveys back as they were answered, and those not answered yet', async () => {
+    const ratings = [...Object.values(CsatRating), null];
+    const data = await exported([
+      [/FROM workspace_members/, [member]],
+      [/FROM tickets t\s/, ratings.map((_, i) => row(`t-${i}`))],
+      [/FROM csat_responses/, ratings.map((rating, i) => ({ id: `cs-${i}`, ticketId: `t-${i}`, rating, respondedAt: rating ? at : null, createdAt: at }))],
+    ]);
+
+    const qr = new FakeQueryRunner((sql) => {
+      if (/FROM users WHERE email = ANY/.test(sql)) return [{ id: 'u-1', email: 'alice@example.com' }];
+      if (/MAX\("ticketNumber"\)/.test(sql)) return [{ max: 0 }];
+      return [];
+    });
+    const { result } = await new ImportWorkspace(dataSourceOf(qr), secrets).execute('ws-target', data);
+
+    expect(result.csatResponsesImported).toBe(4);
+    const tickets = qr.find(/INSERT INTO tickets/).map((q) => q.params[0]);
+    expect(qr.find(/INSERT INTO csat_responses/).map((q) => [q.params[1], q.params[4], q.params[5]])).toEqual([
+      [tickets[0], 'good', at.toISOString()], [tickets[1], 'neutral', at.toISOString()], [tickets[2], 'bad', at.toISOString()], [tickets[3], null, null],
+    ]);
+  });
+
+  it('is accepted with every value the app can have stored', async () => {
+    const values = (e: object) => Object.values(e) as string[];
+    const tickets = [
+      ...values(TicketStatus).map((status) => ({ status })), ...values(TicketPriority).map((priority) => ({ priority })),
+      ...values(TicketSource).map((source) => ({ source })), ...values(TicketDiscardReason).map((discardReason) => ({ discardReason })),
+      ...values(TicketReopenReason).map((reason) => ({ lastReopen: { byId: null, at: at.toISOString(), reason, note: '', fromStatus: 'resolved' } })),
+    ].map((extra, i) => row(`t-${i}`, extra));
+    const data = await exported([
+      [/FROM workspace_members/, values(WorkspaceRole).map((role) => ({ ...member, id: role, email: `${role}@example.com`, role })).concat(member)],
+      [/FROM tickets t\s/, tickets],
+      [/FROM ticket_participants/, values(ParticipantRole).map((role) => ({ ticketId: 't-0', userId: 'src-alice', role }))],
+      [/FROM ticket_team_participants/, values(ParticipantRole).map((role) => ({ ticketId: 't-0', teamId: 'team', role }))],
+      [/FROM ticket_ai_results/, values(TicketAiResultKind).map((kind) => ({
+        ticketId: 't-0', userId: 'src-alice', kind, language: kind === 'translate' ? 'es' : null, result: 'r', shared: true, sourceHash: aiSourceHash('d'), description: 'd', createdAt: at,
+      }))],
+      [/FROM email_quotes/, ['marker', 'html', 'text', 'none'].map((method) => ({ ticketId: 't-0', commentId: null, content: 'q', method }))],
+      [/FROM custom_field_definitions/, values(CustomFieldType).map((type) => ({ id: type, name: type, type, options: null, position: 0, required: false, createdAt: at }))],
+      [/FROM csat_responses/, values(CsatRating).map((rating, i) => ({ id: rating, ticketId: `t-${i}`, rating, respondedAt: at, createdAt: at }))],
+      [/FROM kb_articles/, values(KbArticleStatus).map((status) => ({ id: status, title: status, slug: status, content: '', status, position: 0, categoryId: 'c', createdById: null, createdAt: at, updatedAt: at }))],
+      [/FROM audit_log_entries/, [...values(AuditCategory).map((category) => ({ category, level: 'info' })), ...values(AuditLevel).map((level) => ({ category: 'ticket', level }))]
+        .map((entry) => ({ action: 'a', entityType: 'ticket', entityId: 't-0', userId: null, metadata: null, source: 'ui', createdAt: at, ...entry }))],
+    ]);
+
+    expect([data.users, data.tickets, data.participants, data.teamParticipants, data.aiResults, data.emailQuotes, data.customFields, data.csatResponses, data.kbArticles, data.auditLog].map((rows) => rows!.length))
+      .toEqual([5, tickets.length, 2, 2, 2, 4, 6, 3, 2, 13]);
+    expect(() => buildImportPreview(data)).not.toThrow();
   });
 });
 
@@ -1861,9 +1943,11 @@ describe('ImportWorkspace validation', () => {
     expect((await importError(emptyExport({
       customFields: [{ id: 'cf', name: 'X', type: 'color', options: null, position: 0, required: false, createdAt: '2026-01-01T00:00:00.000Z' }],
     }))).message).toMatch(/^Invalid export file: customFields\[0\]\.type must be one of: text, /);
-    expect((await importError(emptyExport({
-      csatResponses: [{ ticketId: 't-1', rating: 6, respondedAt: null, createdAt: '2026-01-01T00:00:00.000Z' }],
-    }))).message).toBe('Invalid export file: csatResponses[0].rating must be a whole number from 1 to 5 or null');
+    for (const rating of ['excellent', '', 5]) {
+      expect((await importError(emptyExport({
+        csatResponses: [{ ticketId: 't-1', rating: rating as string, respondedAt: null, createdAt: '2026-01-01T00:00:00.000Z' }],
+      }))).message).toBe('Invalid export file: csatResponses[0].rating must be one of: good, neutral, bad');
+    }
   });
 });
 

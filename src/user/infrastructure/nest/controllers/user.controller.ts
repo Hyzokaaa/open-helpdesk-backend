@@ -481,7 +481,7 @@ export class UserController {
   ) {
     const service = new ToggleUserActive(this.userRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const command = new ToggleUserActiveCommand(service, auditLog, new RevokeUserSessions(this.sessionRepository, this.eventPublisher));
+    const command = new ToggleUserActiveCommand(service, auditLog, new RevokeUserSessions(this.sessionRepository, this.eventPublisher), this.eventPublisher);
     return command.execute({
       targetUserId: id,
       isActive: body.isActive,

@@ -41,7 +41,7 @@ export function ApiScopedOperation(op: ScopedOperation) {
     ApiExtension(REQUIRED_SCOPE_EXTENSION, op.scope),
     ApiUnauthorizedResponse({ description: 'Missing `Authorization` header, expired key, or deactivated key creator.', type: ApiErrorBody }),
     ApiForbiddenResponse({
-      description: `Unknown or revoked key, missing scope \`${op.scope}\`, or the key creator's workspace role does not allow it.`,
+      description: `Unknown or revoked key, missing scope \`${op.scope}\`, or the key creator's workspace role does not allow it. Also when the installation gives the key's workspace no API: then the body carries \`errorCode\` (why) and \`feature: "api"\`, and the same key works again once it does.`,
       type: ApiErrorBody,
     }),
     ApiTooManyRequestsResponse({ description: 'Rate limit exceeded. See `Retry-After`.', type: ApiErrorBody }),

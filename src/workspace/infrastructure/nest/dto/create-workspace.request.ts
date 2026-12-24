@@ -1,4 +1,4 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString, IsObject } from 'class-validator';
 import { EMAIL_LANGUAGES } from '../../../domain/services/workspace-update-default-language';
 
 export class CreateWorkspaceRequest {
@@ -14,4 +14,9 @@ export class CreateWorkspaceRequest {
   @IsOptional()
   @IsIn(EMAIL_LANGUAGES as unknown as string[])
   defaultLanguage?: string;
+
+  /** What the person agreed to before creating it, for an extension that asks (WorkspaceOpeningGate). */
+  @IsOptional()
+  @IsObject()
+  confirmation?: Record<string, unknown>;
 }

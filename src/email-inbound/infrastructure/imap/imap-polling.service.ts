@@ -11,6 +11,7 @@ import { TypeOrmDepartmentMemberRepository } from '../../../department/infrastru
 import { TypeOrmDepartmentTeamRepository } from '../../../department/infrastructure/typeorm/repositories/typeorm-department-team.repository';
 import { TypeOrmTeamMemberRepository } from '../../../team/infrastructure/typeorm/repositories/typeorm-team-member.repository';
 import { FindDepartmentAgents } from '../../../department/domain/services/department-agents-find';
+import { WorkspaceFeatureAccess } from '../../../workspace/infrastructure/nest/services/workspace-feature-access';
 import { TypeOrmCustomFieldDefinitionRepository } from '../../../custom-field/infrastructure/typeorm/repositories/typeorm-custom-field-definition.repository';
 import { TypeOrmProjectRepository } from '../../../project/infrastructure/typeorm/repositories/typeorm-project.repository';
 import { NoticeService } from '../../../notification/infrastructure/nest/services/notice.service';
@@ -19,7 +20,7 @@ import { RecordTicketReplyCommand } from '../../../ticket/application/commands/r
 import { RecordTicketReply } from '../../../ticket/domain/services/ticket-record-reply';
 import { IsWorkspaceTeamMember } from '../../../workspace/domain/services/workspace-is-team-member';
 import { createHash } from 'crypto';
-import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ModuleRef } from '@nestjs/core';
 import { INBOUND_MAIL_HOLD, INBOUND_MAIL_HOLD_CHANGED_EVENT, InboundMailHold } from '../../domain/inbound-mail-hold';
@@ -72,7 +73,7 @@ import { TypeOrmTicketCategoryRepository } from '../../../project/infrastructure
 import { EvaluateEmailRules } from '../../../email-rule/domain/services/email-rule-evaluate';
 import { connectionErrorDetail } from '../../../shared/infrastructure/connection-error-detail';
 import { TypeOrmSystemLanguageSettingsRepository } from '../../../user/infrastructure/typeorm/repositories/typeorm-system-language-settings.repository';
-import { imapSearchSince, isReadable, readSince } from '../../../mailbox/domain/mailbox-read-from';
+import { arrivedBeforeConnecting, imapSearchSince, isReadable, readSince } from '../../../mailbox/domain/mailbox-read-from';
 import { ReopenTicket } from '../../../ticket/domain/services/ticket-reopen';
 import { ReopenTicketCommand } from '../../../ticket/application/commands/reopen-ticket.command';
 import { TicketReopenReason } from '../../../ticket/domain/enums/ticket-reopen-reason.enum';
@@ -92,11 +93,13 @@ interface PollerState {
 }
 
 @Injectable()
-export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
+export class ImapPollingService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(ImapPollingService.name);
   private pollers = new Map<string, PollerState>();
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
+  /** Nothing is polled before the application has bootstrapped (migrations run in other modules' onModuleInit) */
+  private started = false;
   /** Set by an extension (none in the core): workspaces whose mail is held without being suspended. */
   private mailHold: InboundMailHold | null = null;
 
@@ -126,6 +129,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     @Inject() private readonly departmentTeamRepository: TypeOrmDepartmentTeamRepository,
     @Inject() private readonly teamMemberRepository: TypeOrmTeamMemberRepository,
     @Inject() private readonly customFieldRepository: TypeOrmCustomFieldDefinitionRepository,
+    private readonly features: WorkspaceFeatureAccess,
     @Inject() private readonly projectRepository: TypeOrmProjectRepository,
     @Inject() private readonly notices: NoticeService,
     /** The workspace sender: an email from its address is the helpdesk's own, never a ticket. */
@@ -139,7 +143,13 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     private readonly moduleRef: ModuleRef,
   ) {}
 
-  async onModuleInit() {
+  /**
+   * Runs after every module's onModuleInit, so the database is up to date (an extension runs its
+   * migrations there) and the hold provider is registered before the first poll.
+   */
+  async onApplicationBootstrap() {
+    if (this.stopping || this.started) return;
+    this.started = true;
     try {
       this.mailHold = this.moduleRef.get<InboundMailHold>(INBOUND_MAIL_HOLD, { strict: false });
       this.logger.log('Inbound mail hold found: held workspaces are not read');
@@ -147,12 +157,14 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
       this.mailHold = null;
     }
     await this.refreshPollers();
+    if (this.stopping) return;
     this.refreshTimer = setInterval(() => this.refreshPollers(), REFRESH_INTERVAL);
   }
 
   /**
    * Reads the mailbox once. `since` is where the search starts; with `respectReadFrom` (a poll the
-   * admin asked for) nothing before the mailbox's "read from" moment is taken either.
+   * admin asked for) nothing before the mailbox's "read from" moment is taken either; without it,
+   * it is an import of old mail, and what it opens is not told to the departments' agents.
    */
   async importMailbox(mailboxId: string, since: Date | null, respectReadFrom = false): Promise<{ processed: number; rejected: number; total: number }> {
     const mailbox = await this.mailboxRepository.findById(mailboxId);
@@ -180,7 +192,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     let rejected = 0;
 
     for (const msg of fetched) {
-      const result = await this.processMessage(msg, parser, router, mailbox.getId(), mailbox.workspaceId, mailbox, rivals);
+      const result = await this.processMessage(msg, parser, router, mailbox.getId(), mailbox.workspaceId, mailbox, rivals, !respectReadFrom);
       if (result === 'created') processed++;
       else if (result === 'rejected') rejected++;
     }
@@ -231,7 +243,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async refreshPollers() {
-    if (this.stopping) return;
+    if (this.stopping || !this.started) return;
 
     // Load IMAP mailboxes from DB; a deleted workspace's are not polled until it is restored,
     // and its mail waits on the server (the first poll after a restore fetches it, deduplicated)
@@ -441,7 +453,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
     return inboxRivals(mailbox, await this.mailboxRepository.findAllByWorkspaceId(mailbox.workspaceId));
   }
 
-  private async processMessage(msg: FetchedMessage, parser: ImapEmailParser, router: RouteInboundEmail, mailboxId?: string, workspaceId?: string | null, mailbox?: Mailbox, rivals: Mailbox[] = []): Promise<'created' | 'rejected' | 'skipped'> {
+  private async processMessage(msg: FetchedMessage, parser: ImapEmailParser, router: RouteInboundEmail, mailboxId?: string, workspaceId?: string | null, mailbox?: Mailbox, rivals: Mailbox[] = [], imported = false): Promise<'created' | 'rejected' | 'skipped'> {
     try {
       // Marked per mailbox: a mailbox that skips a message must not hide it from another one on the same inbox
       const markKey = mailboxId ?? 'system';
@@ -454,6 +466,9 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
 
       const parsed = await parser.parse(msg.envelope, msg.body);
       if (mailboxId) parsed.mailboxId = mailboxId;
+      // When the server received it, not the Date the sender wrote (wrong clocks, late forwards, forged)
+      const arrivedAt = msg.internalDate ?? parsed.date;
+      if (imported || arrivedBeforeConnecting(arrivedAt, mailbox?.createdAt)) parsed.oldMail = true;
 
       // Only email sent to the mailbox's address or one of its aliases becomes a ticket
       if (mailbox) {
@@ -468,9 +483,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      // Mail that waited on the server while the workspace was suspended: as the installation chose.
-      // When the server received it, not the Date the sender wrote (wrong clocks, late forwards, forged)
-      const arrivedAt = msg.internalDate ?? parsed.date;
+      // Mail that waited on the server while the workspace was suspended: as the installation chose
       if (workspaceId && arrivedAt) {
         const workspace = await this.workspaceRepository.findById(workspaceId);
         if (workspace?.arrivedWhileSuspended(arrivedAt)) {
@@ -664,7 +677,7 @@ export class ImapPollingService implements OnModuleInit, OnModuleDestroy {
         this.eventPublisher,
         new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository),
       ),
-      new ApplyEmailRuleEffects(this.idGenerator, this.memberRepository, new FindDepartmentAgents(this.departmentMemberRepository, this.departmentTeamRepository, this.teamMemberRepository), this.customFieldRepository, this.projectRepository, this.participantRepository, this.notices, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository), this.teamRepository),
+      new ApplyEmailRuleEffects(this.idGenerator, this.memberRepository, new FindDepartmentAgents(this.departmentMemberRepository, this.departmentTeamRepository, this.teamMemberRepository), this.customFieldRepository, this.projectRepository, this.participantRepository, this.notices, this.features, new ResolveAssigneePeople(this.teamMemberRepository, this.memberRepository), this.teamRepository),
       this.emailSenderRepository,
       // The customer answering a resolved ticket within the window reopens it, as from the portal
       {

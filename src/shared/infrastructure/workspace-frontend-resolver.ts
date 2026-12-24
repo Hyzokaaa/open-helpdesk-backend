@@ -1,6 +1,7 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmWorkspaceRepository } from '../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
+import { WorkspaceFeatureAccess } from '../../workspace/infrastructure/nest/services/workspace-feature-access';
 import { WorkspaceLinks } from '../domain/workspace-links';
 
 import { isCustomDomainTrusted } from '../../workspace/domain/services/workspace-custom-domain-trust';
@@ -11,18 +12,19 @@ export class WorkspaceFrontendResolver {
   constructor(
     @Inject() private readonly workspaceRepository: TypeOrmWorkspaceRepository,
     private readonly config: ConfigService,
+    private readonly features: WorkspaceFeatureAccess,
   ) {
     this.frontendUrl = config.get('FRONTEND_URL', 'http://localhost:5173');
   }
 
   /**
-   * Where a workspace's links start: its own domain while it is verified and still points here;
+   * Where a workspace's links start: its own domain while it is served on it, verified and pointing here;
    * the installation's address otherwise, so links keep opening while the domain is down (after
    * the checks distrust it), and go back to the domain by themselves once it works again.
    */
   async resolve(workspaceId: string): Promise<string> {
     const workspace = await this.workspaceRepository.findById(workspaceId);
-    if (workspace?.customDomain && isCustomDomainTrusted(workspace)) {
+    if (workspace?.customDomain && isCustomDomainTrusted(workspace) && (await this.features.stateOf(workspace)).kind === 'serves') {
       return `https://${workspace.customDomain}`;
     }
     return this.frontendUrl;

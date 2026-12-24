@@ -343,7 +343,8 @@ export interface WorkspaceExportCsat {
   /** Source id, so audit entries about the response can follow it. Since 1.14. */
   id?: string;
   ticketId: string;
-  rating: number | null;
+  /** good, neutral or bad (CsatRating); null while it is not answered. */
+  rating: string | null;
   respondedAt: string | null;
   createdAt: string;
 }

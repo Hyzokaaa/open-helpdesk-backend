@@ -42,6 +42,7 @@ import { TypeOrmWorkspaceInvitationRepository } from '../../../../workspace/infr
 import { TypeOrmWorkspaceMemberRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace-member.repository';
 import { TypeOrmAuditLogRepository } from '../../../../audit-log/infrastructure/typeorm/repositories/typeorm-audit-log.repository';
 import { TypeOrmWorkspaceRepository } from '../../../../workspace/infrastructure/typeorm/repositories/typeorm-workspace.repository';
+import { WorkspaceFeatureAccess } from '../../../../workspace/infrastructure/nest/services/workspace-feature-access';
 import { resolveFrontendUrl } from '../../../../shared/infrastructure/resolve-frontend-url';
 import { TypeOrmUserSessionRepository } from '../../typeorm/repositories/typeorm-user-session.repository';
 import { TypeOrmUsedTokenRepository } from '../../typeorm/repositories/typeorm-used-token.repository';
@@ -94,6 +95,7 @@ export class AuthController {
     @Inject() private readonly usedTokenRepository: TypeOrmUsedTokenRepository,
     @Inject() private readonly eventPublisher: NestEventPublisher,
     private readonly config: ConfigService,
+    private readonly features: WorkspaceFeatureAccess,
   ) {
     this.frontendUrl = config.get('FRONTEND_URL', 'http://localhost:5173');
     this.googleEnabled = !!config.get('GOOGLE_CLIENT_ID');
@@ -108,9 +110,10 @@ export class AuthController {
     return new StartUserSession(this.sessionRepository, this.idGenerator, this.createSignAccessToken(), this.sessionPolicy);
   }
 
+  /** A verified domain its workspace is served on: links in emails and sign-ins may go back to it. */
   private async isVerifiedDomain(hostname: string): Promise<boolean> {
-    const workspaces = await this.workspaceRepository.findByCustomDomain(hostname);
-    return workspaces.some((w) => w.customDomainVerified);
+    const states = await Promise.all((await this.workspaceRepository.findByCustomDomain(hostname)).map((w) => this.features.stateOf(w)));
+    return states.some((s) => s.kind === 'serves');
   }
 
   @Public()
@@ -302,7 +305,7 @@ export class AuthController {
   }
 
   private createResolveAudience(): ResolveHandoffAudience {
-    return new ResolveHandoffAudience(this.workspaceRepository, this.frontendUrl);
+    return new ResolveHandoffAudience(this.workspaceRepository, this.frontendUrl, this.features);
   }
 
   @Public()

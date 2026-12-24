@@ -13,11 +13,11 @@ export const RETENTION_CATEGORIES: string[] = Object.values(AuditCategory);
 export const MIN_RETENTION_DAYS = 7;
 export const MAX_RETENTION_DAYS = 3650;
 
-/** Mail is high volume and low value after a month; access events are kept for a quarter. */
+/** Mail and personal notices are high volume and low value after a month; access events are kept for a quarter. */
 export const DEFAULT_RETENTION_DAYS: RetentionDays = Object.fromEntries(
   RETENTION_CATEGORIES.map((category) => [
     category,
-    category === AuditCategory.EMAIL ? 30 : category === AuditCategory.SECURITY ? 90 : 365,
+    category === AuditCategory.EMAIL || category === AuditCategory.NOTIFICATIONS ? 30 : category === AuditCategory.SECURITY ? 90 : 365,
   ]),
 );
 
@@ -66,7 +66,8 @@ export function normalizeWorkspaceRetention(input: unknown, installation: Retent
 export function effectiveRetention(installation: RetentionDays, workspace: RetentionDays): RetentionDays {
   const result: RetentionDays = {};
   for (const category of RETENTION_CATEGORIES) {
-    const base = installation[category] ?? null;
+    // null is forever; a category the settings do not have yet is at its default, never forever
+    const base = installation[category] === undefined ? DEFAULT_RETENTION_DAYS[category] : installation[category];
     if (!(category in workspace)) {
       result[category] = base;
       continue;

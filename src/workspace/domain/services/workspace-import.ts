@@ -20,6 +20,7 @@ import { TicketReopenReason } from '../../../ticket/domain/enums/ticket-reopen-r
 import { TicketDiscardReason } from '../../../ticket/domain/enums/ticket-discard-reason.enum';
 import { TicketSource } from '../../../ticket/domain/enums/ticket-source.enum';
 import { ParticipantRole } from '../../../ticket/domain/enums/participant-role.enum';
+import { CsatRating } from '../../../csat/domain/enums/csat-rating.enum';
 import { CustomFieldType } from '../../../custom-field/domain/enums/custom-field-type.enum';
 import { KbArticleStatus } from '../../../knowledge-base/domain/enums/kb-article-status.enum';
 import { KB_SANITIZE_OPTIONS } from '../../../knowledge-base/domain/services/kb-article-create';
@@ -229,6 +230,8 @@ export interface ImportedNewMember {
 export interface ImportOutcome {
   result: ImportResult;
   newMembers: ImportedNewMember[];
+  /** Everyone the import made a member of the workspace, new account or not, with their role. */
+  addedMembers: Array<{ userId: string; role: WorkspaceRole }>;
 }
 
 const LINK = IMPORT_LINK_TYPES;
@@ -641,9 +644,7 @@ function validateExportData(data: WorkspaceExportData): void {
   });
   each('csatResponses', data.csatResponses, (cs, p) => {
     text(cs, p, 'ticketId');
-    if (cs.rating != null && !(Number.isInteger(cs.rating) && cs.rating >= 1 && cs.rating <= 5)) {
-      fail(`${p}.rating`, 'must be a whole number from 1 to 5 or null');
-    }
+    member(cs, p, 'rating', oneOf(CsatRating), true);
   });
   const optionalPosition = (row: any, path: string) => {
     if (row.position != null && !Number.isInteger(row.position)) fail(`${path}.position`, 'must be a whole number');
@@ -1031,6 +1032,7 @@ export class ImportWorkspace {
       credentialsIncluded: data.credentialsIncluded === true, settingsApplied: [],
     };
     const newMembers: ImportedNewMember[] = [];
+    const addedMembers: ImportOutcome['addedMembers'] = [];
 
     try {
       // Files are stored before the transaction starts, so no lock is held while bytes move
@@ -1361,6 +1363,7 @@ export class ImportWorkspace {
               VALUES ($1, $2, $3, $4, $5, $6, $7)
             `, [ulid(), targetWorkspaceId, userId, u.role, organizationId, disabled, reason ? JSON.stringify(reason) : null]);
             result.membersAdded++;
+            addedMembers.push({ userId, role: u.role as WorkspaceRole });
           } else if (organizationId) {
             await qr.query(`
               UPDATE workspace_members SET "organizationId" = $3
@@ -2551,7 +2554,7 @@ export class ImportWorkspace {
       ...storedKeys.filter((key) => !usedKeys.has(key)),
       ...replacedKeys.filter((key) => !storedKeys.includes(key)),
     ]);
-    return { result, newMembers };
+    return { result, newMembers, addedMembers };
   }
 
   /**

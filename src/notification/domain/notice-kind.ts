@@ -37,10 +37,17 @@ export interface NoticeKind {
   descriptionOther?: NoticeText;
   /** The notice itself: "{name} joined {workspace} as {role}". */
   headline: NoticeText;
+  /**
+   * More lines for the email only, under the headline: one paragraph per line, filled like the headline
+   * (its data may say nothing, then the line is left out). The bell and Matrix keep to the headline.
+   */
+  body?: NoticeText;
   /** The button in the email and the link in Matrix. */
   action: NoticeText;
   /** In front of the Matrix notice. */
   icon: string;
+  /** Left out of the notification settings: nothing in it can be chosen (an account's own notices, always sent). */
+  unlisted?: boolean;
   /** Channels it always goes by, whatever the person chose: kept for money and security. */
   mandatory?: NoticeChannel[];
 }

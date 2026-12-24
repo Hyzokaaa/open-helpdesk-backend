@@ -6,6 +6,8 @@ import { SmtpEmailService } from './infrastructure/smtp-email.service';
 import { PostmarkEmailService } from './infrastructure/postmark-email.service';
 import { ResendEmailService } from './infrastructure/resend-email.service';
 import { TicketCreatedHandler } from './handlers/ticket-created.handler';
+import { DepartmentModule } from '../department/department.module';
+import { TicketDepartmentMovedHandler } from './handlers/ticket-department-moved.handler';
 import { TicketAssignedHandler } from './handlers/ticket-assigned.handler';
 import { NewCommentHandler } from './handlers/new-comment.handler';
 import { StatusChangedHandler } from './handlers/status-changed.handler';
@@ -34,7 +36,7 @@ import { CustomDomainCheckHandler } from './handlers/custom-domain-check.handler
 import { AttachmentModule } from '../attachment/attachment.module';
 @Global()
 @Module({
-  imports: [EmailTemplateModule, UserModule, WorkspaceModule, NotificationModule, SharedModule, CsatModule, TicketModule, MailboxModule, AuditLogModule, CoreConfigModule, ProjectModule, AttachmentModule, TeamModule],
+  imports: [EmailTemplateModule, UserModule, WorkspaceModule, NotificationModule, SharedModule, CsatModule, TicketModule, MailboxModule, AuditLogModule, CoreConfigModule, ProjectModule, AttachmentModule, TeamModule, DepartmentModule],
   controllers: [AdminEmailController],
   providers: [
     {
@@ -52,6 +54,7 @@ import { AttachmentModule } from '../attachment/attachment.module';
     NodeMailDomainLookup,
     InstallationRecipientCheck,
     TicketCreatedHandler,
+    TicketDepartmentMovedHandler,
     TicketAssignedHandler,
     NewCommentHandler,
     StatusChangedHandler,

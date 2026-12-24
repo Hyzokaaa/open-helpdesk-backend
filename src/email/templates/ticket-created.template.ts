@@ -13,6 +13,8 @@ interface Data {
   /** The category's display name; empty hides the row. */
   category: string;
   workspaceName: string;
+  /** The reader's department it was moved to: worded as a move, not as a new ticket. */
+  movedToDepartment?: string;
   lang: string;
 }
 
@@ -20,13 +22,16 @@ const PRIORITY_TONE: Record<string, EmailTone> = { high: 'warning', critical: 'd
 
 export class TicketCreatedTemplate {
   subject(data: Data): string {
-    return singleLineText(`[${data.workspaceName}] ${t('ticketCreated.subject', data.lang)}: ${data.ticketName}`);
+    const what = data.movedToDepartment ? t('ticketMoved.subject', data.lang, { departmentName: data.movedToDepartment }) : t('ticketCreated.subject', data.lang);
+    return singleLineText(`[${data.workspaceName}] ${what}: ${data.ticketName}`);
   }
 
   html(data: Data): string {
     const workspace = escapeHtml(data.workspaceName);
     return emailLayout(data.lang, [
-      headlineHtml(t('ticketCreated.title', data.lang), t('ticketCreated.body', data.lang, { reporterName: strongHtml(data.reporterName), workspaceName: workspace })),
+      data.movedToDepartment
+        ? headlineHtml(t('ticketMoved.title', data.lang), t('ticketMoved.body', data.lang, { departmentName: strongHtml(data.movedToDepartment), workspaceName: workspace }))
+        : headlineHtml(t('ticketCreated.title', data.lang), t('ticketCreated.body', data.lang, { reporterName: strongHtml(data.reporterName), workspaceName: workspace })),
       dataTableHtml([
         ...ticketRows(data.lang, data.ticketNumber, data.ticketName),
         { label: t('ticketCreated.fieldPriority', data.lang), value: pillHtml(t(`priority.${data.priority}`, data.lang), PRIORITY_TONE[data.priority] ?? 'neutral') },

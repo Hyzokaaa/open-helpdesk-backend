@@ -2,6 +2,8 @@ import { WorkspaceEmailSenderRepository } from '../../domain/repositories/worksp
 import { EntityNotFoundError } from '../../../shared/domain/errors';
 import { isCustomDomainTrusted } from '../../domain/services/workspace-custom-domain-trust';
 import { Query } from '../../../shared/domain/query';
+import { WorkspaceFeature } from '../../domain/workspace-features';
+import { CustomDomainStates } from '../../domain/services/workspace-custom-domain-state';
 import { WorkspaceRepository } from '../../domain/repositories/workspace.repository';
 import { MailboxRepository } from '../../../mailbox/domain/repositories/mailbox.repository';
 import { EnsureWorkspacePermission } from '../../domain/services/workspace-ensure-permission';
@@ -10,6 +12,11 @@ import { WorkspaceTicketReferenceRepository } from '../../domain/repositories/wo
 import { WorkspaceMemberRepository } from '../../domain/repositories/workspace-member.repository';
 import { WorkspaceMemberCounts } from '../../domain/workspace-people';
 import { hasPermission, PERMISSIONS } from '../../domain/permissions';
+
+/** Which features the workspace has, and what its domain does without that one. */
+export interface WorkspaceFeatureFacts extends CustomDomainStates {
+  unavailable(workspaceId: string): Promise<WorkspaceFeature[]>;
+}
 
 interface Props {
   slug: string;
@@ -25,7 +32,12 @@ export interface WorkspaceResponse {
   /** Suspended by the installation's administrators, who alone open it then, and why */
   suspended: boolean;
   suspendedReason: string | null;
+  /** The colours it is shown in; null for the default ones. */
   palette: string | null;
+  /** The colours it has saved, also while it is not shown in them. */
+  savedPalette: string | null;
+  /** The features this workspace does not have (WorkspaceFeature); none in an installation that limits nothing. */
+  unavailableFeatures: string[];
   defaultLanguage: string | null;
   /** Whether an admin picked defaultLanguage, so that it also leads the portal and new users */
   defaultLanguageChosen: boolean;
@@ -37,6 +49,8 @@ export interface WorkspaceResponse {
   domainVerificationToken: string | null;
   /** Since when the daily check finds the domain not pointing here (ISO), null while it passes. */
   customDomainFailingSince: string | null;
+  /** Its domain only leads to the installation's address, until then (ISO); null while it is served on it. */
+  customDomainRedirectsUntil: string | null;
   /** Whether sessions are still carried over to the domain; false after several failed checks. */
   customDomainTrusted: boolean;
   appName: string | null;
@@ -67,6 +81,8 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
     private readonly ticketReferenceRepository?: WorkspaceTicketReferenceRepository,
     private readonly memberRepository?: WorkspaceMemberRepository,
     private readonly emailSenders?: WorkspaceEmailSenderRepository,
+    /** Left out, the workspace has every feature. */
+    private readonly features?: WorkspaceFeatureFacts,
   ) {}
 
   async execute(props: Props): Promise<WorkspaceResponse> {
@@ -98,6 +114,9 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       ? await this.memberRepository.countByRole(workspace.getId())
       : null;
 
+    const unavailable = this.features ? await this.features.unavailable(workspace.getId()) : [];
+    const domain = unavailable.includes(WorkspaceFeature.CUSTOM_DOMAIN) ? await this.features!.stateOf(workspace) : null;
+
     return {
       id: workspace.getId(),
       name: workspace.name,
@@ -105,7 +124,9 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       description: workspace.description,
       suspended: workspace.isSuspended(),
       suspendedReason: workspace.suspendedReason,
-      palette: workspace.palette,
+      palette: unavailable.includes(WorkspaceFeature.BRAND_COLORS) ? null : workspace.palette,
+      savedPalette: workspace.palette,
+      unavailableFeatures: unavailable,
       defaultLanguage: workspace.defaultLanguage,
       defaultLanguageChosen: workspace.defaultLanguageChosen,
       supportEmail: mailbox?.address ?? null,
@@ -115,6 +136,7 @@ export class GetWorkspaceQuery implements Query<Props, WorkspaceResponse> {
       customDomainVerified: workspace.customDomainVerified,
       domainVerificationToken: workspace.domainVerificationToken,
       customDomainFailingSince: workspace.customDomainFailingSince?.toISOString() ?? null,
+      customDomainRedirectsUntil: domain?.kind === 'redirects' ? domain.until.toISOString() : null,
       customDomainTrusted: isCustomDomainTrusted(workspace),
       appName: workspace.appName,
       appSubtitle: workspace.appSubtitle,

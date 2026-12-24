@@ -117,6 +117,7 @@ export class TypeOrmMailboxRepository implements MailboxRepository {
       sentFolder: model.sentFolder ?? null,
       lastSentCopyError: model.lastSentCopyError ?? null,
       lastSentCopyErrorAt: model.lastSentCopyErrorAt ?? null,
+      createdAt: model.createdAt ?? null,
     });
   }
 

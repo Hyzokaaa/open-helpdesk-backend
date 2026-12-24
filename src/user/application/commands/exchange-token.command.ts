@@ -6,6 +6,8 @@ import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.en
 import { CreateAuditLogEntry } from '../../../audit-log/domain/services/audit-log-create';
 import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
+import { EventPublisher } from '../../../shared/domain/event-publisher';
+import { WORKSPACE_MEMBERS_ADDED_SILENTLY_EVENT, WorkspaceMembersJoinedEvent } from '../../../workspace/domain/workspace-member-events';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 
 interface Props {
@@ -33,6 +35,7 @@ export class ExchangeTokenCommand implements Command<Props, ExchangeTokenRespons
     private readonly tokenService: TokenService,
     private readonly accessTokenTtl: string,
     private readonly createAuditLog?: CreateAuditLogEntry,
+    private readonly eventPublisher?: EventPublisher,
   ) {}
 
   async execute(props: Props): Promise<ExchangeTokenResponse> {
@@ -56,6 +59,13 @@ export class ExchangeTokenCommand implements Command<Props, ExchangeTokenRespons
       created = true;
     } catch {
       // Already a member — ignore
+    }
+
+    if (created) {
+      const added: WorkspaceMembersJoinedEvent = {
+        workspaceId: props.workspaceId, members: [{ userId: user.getId(), role: props.role }], actorId: props.actorUserId ?? null,
+      };
+      this.eventPublisher?.emit(WORKSPACE_MEMBERS_ADDED_SILENTLY_EVENT, added);
     }
 
     // A session handed out by a key, possibly for an account it just created, is never silent

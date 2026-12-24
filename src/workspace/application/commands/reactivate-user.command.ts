@@ -5,6 +5,7 @@ import { AuditAction } from '../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../audit-log/domain/enums/audit-level.enum';
 import { ReactivateUser } from '../../../user/domain/services/user-suspension';
+import { USER_ACTIVATION_CHANGED_EVENT, UserActivationChangedEvent } from '../../../user/domain/user-events';
 import { WORKSPACE_REACTIVATED_EVENT } from '../../domain/suspension-events';
 
 interface Props {
@@ -25,6 +26,11 @@ export class ReactivateUserCommand {
     if (!props.requestingUserIsAdmin) throw new AccessDeniedError('Only system administrators can reactivate a user');
     const { user, workspaceIds, reason } = await this.reactivate.execute({ userId: props.userId });
     for (const workspaceId of workspaceIds) this.events.emit(WORKSPACE_REACTIVATED_EVENT, { workspaceId });
+    // Someone deactivated before the suspension stays so
+    if (user.isActive) {
+      const event: UserActivationChangedEvent = { userId: user.getId(), active: true, actorId: props.requestingUserId };
+      this.events.emit(USER_ACTIVATION_CHANGED_EVENT, event);
+    }
 
     const audit = (action: AuditAction, entityType: string, entityId: string, workspaceId: string | null) => this.createAuditLog.execute({
       // The person under security; their workspaces where a workspace's own suspension goes

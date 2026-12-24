@@ -28,6 +28,8 @@ import { ListEmailTemplatesQuery } from '../../../application/queries/list-email
 import { GetEmailTemplateQuery } from '../../../application/queries/get-email-template.query';
 import { PreviewEmailTemplateQuery } from '../../../application/queries/preview-email-template.query';
 import { TypeOrmEmailTemplateRepository, TypeOrmWorkspaceEmailSettingsRepository } from '../../typeorm/repositories/typeorm-email-template.repository';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { AllowedWithoutFeature, RequiresFeature } from '../../../../workspace/infrastructure/nest/decorators/requires-feature.decorator';
 import {
   PreviewEmailTemplateRequest,
   ResetEmailTemplateRequest,
@@ -47,6 +49,7 @@ const CANNOT_SEND_TEXT: Record<NonNullable<SendEmailResult['cannotSend']>, strin
 };
 
 @Controller('workspaces/:slug/email-templates')
+@RequiresFeature(WorkspaceFeature.EMAIL_TEMPLATES)
 export class EmailTemplateController {
   constructor(
     @Inject() private readonly templates: TypeOrmEmailTemplateRepository,
@@ -61,12 +64,14 @@ export class EmailTemplateController {
     @Inject(EMAIL_SERVICE) private readonly emailService: EmailService,
   ) {}
 
+  @AllowedWithoutFeature('The templates it has stay visible')
   @Get()
   async list(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
     const { workspaceId } = await this.ensureManager(slug, user);
     return new ListEmailTemplatesQuery(this.templates, this.settings).execute({ workspaceId });
   }
 
+  @AllowedWithoutFeature('The footer is not part of the templates: every workspace has its own, as its logo and its name')
   @Put('footer')
   async updateFooter(@Param('slug') slug: string, @Body() body: UpdateEmailFooterRequest, @CurrentUser() user: AuthUser) {
     const { workspaceId } = await this.ensureManager(slug, user);
@@ -88,6 +93,7 @@ export class EmailTemplateController {
     return { enabled: body.enabled };
   }
 
+  @AllowedWithoutFeature('The templates it has stay visible')
   @Get(':kind')
   async get(@Param('slug') slug: string, @Param('kind') kind: string, @Query('mailboxId') mailboxId: string | undefined, @CurrentUser() user: AuthUser) {
     const { workspaceId } = await this.ensureManager(slug, user);
@@ -117,6 +123,7 @@ export class EmailTemplateController {
     return new GetEmailTemplateQuery(this.templates).execute({ workspaceId, kind: templateKind, mailboxId: mailbox?.id ?? null });
   }
 
+  @AllowedWithoutFeature('Only shows what is written; nothing is saved or sent')
   @Post(':kind/preview')
   async preview(@Param('slug') slug: string, @Param('kind') kind: string, @Body() body: PreviewEmailTemplateRequest, @CurrentUser() user: AuthUser) {
     const { workspaceId, workspaceName } = await this.ensureManager(slug, user);

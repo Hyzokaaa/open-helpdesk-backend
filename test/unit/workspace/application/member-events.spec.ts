@@ -97,4 +97,20 @@ describe('Staff of an account', () => {
       { userId: 'ann', workspaceId: 'ws-2', role: WorkspaceRole.AGENT, memberSuspended: false, workspaceSuspended: false },
     ]);
   });
+
+  it('counts the active staff of every live workspace of the account, also one left with none', async () => {
+    const members = new MockWorkspaceMemberRepository();
+    members.setWorkspaceAccount('ws-1', 'acc-1');
+    members.setWorkspaceAccount('ws-2', 'acc-1');
+    members.setWorkspaceAccount('ws-gone', 'acc-1', true);
+    members.setWorkspaceAccount('ws-off', 'acc-1', false, true);
+    members.setWorkspaceAccount('ws-other', 'acc-2');
+    members.seed(new WorkspaceMember({ id: 'a', workspaceId: 'ws-1', userId: 'ann', role: WorkspaceRole.ADMIN }));
+    members.seed(new WorkspaceMember({ id: 'b', workspaceId: 'ws-1', userId: 'bob', role: WorkspaceRole.AGENT }));
+    members.seed(new WorkspaceMember({ id: 'c', workspaceId: 'ws-1', userId: 'cus', role: WorkspaceRole.USER }));
+    members.seed(new WorkspaceMember({ id: 'd', workspaceId: 'ws-2', userId: 'ann', role: WorkspaceRole.ADMIN, suspended: true }));
+    members.seed(new WorkspaceMember({ id: 'e', workspaceId: 'ws-off', userId: 'ann', role: WorkspaceRole.ADMIN }));
+
+    expect((await members.findActiveStaffByWorkspace('acc-1')).map((w) => [w.workspaceId, w.activeStaff])).toEqual([['ws-1', 2], ['ws-2', 0]]);
+  });
 });

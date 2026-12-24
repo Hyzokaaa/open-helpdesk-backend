@@ -447,11 +447,14 @@ export class RouteInboundEmail {
       mailboxId: mailbox.getId(),
       receivedAddress,
       ...(parsed.withoutCustomerEmails && { withoutCustomerEmails: true }),
+      ...(parsed.oldMail && { oldMail: true as const }),
       ...(assignedByDepartment && { assignedByDepartment }),
       ...(departmentSkipped && { departmentSkipped }),
     };
     if (this.ruleEffects && ruleResult.appliedRules.length > 0) {
-      effects = await this.ruleEffects.after(ruleResult, ticket, { id: workspace.getId(), slug: workspace.slug }, effects, unassignedWork, newTicketNoticeOff(ticket.teamNotices));
+      const { noticeSent, ...done } = await this.ruleEffects.after(ruleResult, ticket, { id: workspace.getId(), slug: workspace.slug }, effects, unassignedWork, newTicketNoticeOff(ticket.teamNotices));
+      effects = done;
+      if (noticeSent) ticketEvent.toldByRule = noticeSent;
     }
 
     // Files first, so the notices can carry them

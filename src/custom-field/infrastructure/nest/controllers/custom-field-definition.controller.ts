@@ -30,11 +30,14 @@ import { CreateAuditLogEntry } from '../../../../audit-log/domain/services/audit
 import { AuditAction } from '../../../../audit-log/domain/enums/audit-action.enum';
 import { AuditCategory } from '../../../../audit-log/domain/enums/audit-category.enum';
 import { AuditLevel } from '../../../../audit-log/domain/enums/audit-level.enum';
+import { WorkspaceFeature } from '../../../../workspace/domain/workspace-features';
+import { AllowedWithoutFeature, RequiresFeature } from '../../../../workspace/infrastructure/nest/decorators/requires-feature.decorator';
 import { CreateCustomFieldDefinitionRequest } from '../dto/create-custom-field-definition.request';
 import { UpdateCustomFieldDefinitionRequest } from '../dto/update-custom-field-definition.request';
 import { ReorderCustomFieldDefinitionsRequest } from '../dto/reorder-custom-field-definitions.request';
 
 @Controller('workspaces/:slug/custom-fields')
+@RequiresFeature(WorkspaceFeature.CUSTOM_FIELDS)
 export class CustomFieldDefinitionController {
   constructor(
     @Inject() private readonly definitionRepository: TypeOrmCustomFieldDefinitionRepository,
@@ -80,6 +83,7 @@ export class CustomFieldDefinitionController {
     return result;
   }
 
+  @AllowedWithoutFeature('Tickets show the values they have by the name of their field')
   @Get()
   async list(
     @Param('slug') slug: string,

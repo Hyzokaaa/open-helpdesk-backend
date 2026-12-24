@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { NotFoundException } from '@nestjs/common';
 import { Writable } from 'stream';
 import { BrandIconController } from '../../../src/config/infrastructure/nest/controllers/brand-icon.controller';
@@ -32,7 +33,7 @@ describe('Serving the brand icon at an address that does not expire', () => {
     workspaces = new MockWorkspaceRepository();
     system = new SystemBranding({ id: 's', appName: null, appSubtitle: null, logo: null, icon: 'system/branding/icon.png' });
     await storage.upload(Buffer.from('system-png'), 'system/branding/icon.png', 'image/png');
-    controller = new BrandIconController(workspaces as any, { find: async () => system } as any, storage);
+    controller = new BrandIconController(workspaces as any, { find: async () => system } as any, storage, EVERY_FEATURE);
   });
 
   it("sends the installation's icon, cached for a while and never sniffed", async () => {

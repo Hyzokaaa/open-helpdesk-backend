@@ -1,5 +1,7 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { processedEmailKey } from '../../../src/email-inbound/domain/processed-email-key';
 import { ImapPollingService } from '../../../src/email-inbound/infrastructure/imap/imap-polling.service';
+import { Workspace } from '../../../src/workspace/domain/entities/workspace';
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
 import { MockAuditLogRepository } from '../../mocks/mock-audit-log.repository';
 
@@ -35,7 +37,7 @@ describe('Two mailboxes reading the same inbox', () => {
     routed = [];
     service = new ImapPollingService(
       {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, new FakeIdGenerator() as any, {} as any, {} as any,
-      processed as any, {} as any, {} as any, new MockAuditLogRepository() as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, { find: async () => null } as any, {} as any, {} as any, {} as any, {} as any,
+      processed as any, {} as any, {} as any, new MockAuditLogRepository() as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, EVERY_FEATURE, {} as any, {} as any, {} as any, { find: async () => null } as any, {} as any, {} as any, {} as any, {} as any,
     );
   });
 
@@ -49,6 +51,76 @@ describe('Two mailboxes reading the same inbox', () => {
     await handle(mailbox('soporte', 'soporte@x.com'));
     expect(await handle(mailbox('soporte', 'soporte@x.com'))).toBe('skipped');
     expect(routed).toEqual(['soporte']);
+  });
+
+  it('marks what an import of old mail brings in, not what a poll does', async () => {
+    const box = { ...mailbox('soporte', 'soporte@x.com'), getId: () => 'soporte', imapHost: 'imap.x.com', imapUser: 'u', imapPass: 'p' };
+    const taken: unknown[] = [];
+    service.mailboxRepository = { findById: async () => box };
+    service.fetchMessages = async () => [{ ...message, body: 'Subject: Help\r\nFrom: c@x.com\r\nTo: soporte@x.com\r\n\r\nHi', envelope: { ...message.envelope, to: ['soporte@x.com'] } }];
+    service.rivalsOf = async () => [];
+    service.createRouter = () => ({ execute: async (parsed: { oldMail?: boolean }) => { taken.push(parsed.oldMail); return { action: 'ticket-created', ticketId: 't-1' }; } });
+
+    await service.importMailbox('soporte', null);
+    processed.marks.clear();
+    await service.importMailbox('soporte', null, true);
+    expect(taken).toEqual([true, undefined]);
+  });
+
+  describe('polled from an earlier moment than it was connected', () => {
+    const CONNECTED = new Date('2026-12-10T09:00:00.400Z');
+    let taken: { oldMail?: boolean; withoutCustomerEmails?: boolean }[];
+
+    /** One poll of a mailbox connected on the 10th that finds an email received at `internalDate`. */
+    const poll = async (internalDate: string | null, extra: { box?: object; sent?: string; workspace?: Workspace } = {}) => {
+      const box = { ...mailbox('soporte', 'soporte@x.com'), imapHost: 'h', imapUser: 'u', imapPass: 'p', postProcessAction: 'none', readFrom: null, createdAt: CONNECTED, ...extra.box };
+      const state = { mailboxId: 'soporte', configHash: '', timer: null as NodeJS.Timeout | null, processing: false, backoff: 1000, lastPollTime: null };
+      service.pollers.set('soporte', state);
+      service.mailboxRepository = { updateSyncState: async () => undefined };
+      service.workspaceRepository = { findById: async () => extra.workspace ?? null };
+      service.rivalsOf = async () => [];
+      service.fetchMessages = async () => [{
+        uid: 1, body: 'Subject: Help\r\n\r\nHi', internalDate: internalDate && new Date(internalDate),
+        envelope: { ...message.envelope, to: ['soporte@x.com'], cc: [], date: extra.sent ? new Date(extra.sent) : undefined },
+      }];
+      service.createRouter = () => ({ execute: async (parsed: any) => { taken.push(parsed); return { action: 'ticket-created', ticketId: 't-1' }; } });
+      await service.pollMailbox(box, state);
+      if (state.timer) clearTimeout(state.timer);
+      expect(taken).toHaveLength(1);
+      return taken[0];
+    };
+
+    beforeEach(() => { taken = []; });
+
+    it('marks what the server received before that as old mail', async () => {
+      expect((await poll('2026-12-10T08:59:59.000Z')).oldMail).toBe(true);
+    });
+
+    it('goes by when the server received it, and by its own date only when the server does not say', async () => {
+      expect((await poll('2026-12-11T08:00:00.000Z', { sent: '2026-11-01T08:00:00.000Z' })).oldMail).toBeUndefined();
+      taken = [];
+      processed.marks.clear();
+      expect((await poll(null, { sent: '2026-11-01T08:00:00.000Z' })).oldMail).toBe(true);
+    });
+
+    // Read today, weeks after: a server down for a weekend, a mailbox paused or a held workspace all end in a first poll like this one
+    it.each([
+      ['the server was down', {}],
+      ['the mailbox was paused', { box: { pausedAt: null, lastSyncAt: new Date('2026-12-10T10:00:00.000Z'), readFrom: new Date('2026-12-10T10:00:00.000Z') } }],
+      ['"read from" was moved back to before it was connected', { box: { readFrom: new Date('2026-11-01T00:00:00.000Z') } }],
+    ])('never marks what arrived after it, however late it is read: %s', async (_why, extra) => {
+      expect((await poll('2026-12-10T10:30:00.000Z', extra)).oldMail).toBeUndefined();
+    });
+
+    it('nor what waited out a suspension: only the customer is not written to', async () => {
+      const workspace = new Workspace({
+        id: 'ws-1', name: 'Acme', slug: 'acme', description: '',
+        lastSuspensionStartedAt: new Date('2026-12-12T00:00:00.000Z'), lastSuspensionEndedAt: new Date('2026-12-20T00:00:00.000Z'),
+      });
+      const parsed = await poll('2026-12-13T10:00:00.000Z', { workspace });
+      expect(parsed.withoutCustomerEmails).toBe(true);
+      expect(parsed.oldMail).toBeUndefined();
+    });
   });
 
   it('treats a message marked before mailboxes kept their own marks as already taken by all', async () => {
@@ -78,7 +150,7 @@ describe('An email without a Message-ID', () => {
     const routed: string[] = [];
     const service: any = new ImapPollingService(
       {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, new FakeIdGenerator() as any, {} as any, {} as any,
-      processed as any, {} as any, {} as any, new MockAuditLogRepository() as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, { find: async () => null } as any, {} as any, {} as any, {} as any, {} as any,
+      processed as any, {} as any, {} as any, new MockAuditLogRepository() as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, EVERY_FEATURE, {} as any, {} as any, {} as any, { find: async () => null } as any, {} as any, {} as any, {} as any, {} as any,
     );
     const box = mailbox('soporte', 'soporte@x.com');
     const message = { uid: 7, envelope: { messageId: undefined, subject: 'Disk full', from: 'monitor@x.com' }, body: raw };

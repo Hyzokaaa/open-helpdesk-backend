@@ -23,6 +23,32 @@ export interface ChangelogVersion {
 
 export const coreChangelog: ChangelogVersion[] = [
   {
+    version: '1.46.0',
+    date: '2026-12-23',
+    categories: [
+      {
+        title: { en: 'Notifications', es: 'Notificaciones' },
+        features: [
+          { en: 'The agents of a department are told about unassigned tickets that arrive in it or are moved to it, in the app, by email or on Matrix as their notice settings say', es: 'Los agentes de un departamento reciben un aviso de los tickets sin asignar que llegan a él o se mueven a él, en la app, por correo o en Matrix según sus ajustes de avisos' },
+          { en: 'Personal notices on Matrix also reach the customers of a workspace, not only its agents', es: 'Los avisos personales en Matrix llegan también a los clientes de un workspace, no solo a sus agentes' },
+          { en: 'Customers are no longer told that a ticket needs an assignee: that notice is for agents', es: 'Los clientes ya no reciben el aviso de que un ticket está sin asignar, que es para los agentes' },
+        ],
+      },
+      {
+        title: { en: 'Audit log', es: 'Registro de auditoría' },
+        features: [
+          { en: 'Every personal Matrix notice is recorded in a Notifications category, kept for 30 days, with its own filter and retention setting', es: 'Cada aviso personal de Matrix queda registrado en una categoría Notificaciones, que se conserva 30 días, con su propio filtro y ajuste de retención' },
+        ],
+      },
+      {
+        title: { en: 'Fixes', es: 'Correcciones' },
+        features: [
+          { en: 'Importing a workspace now brings the answers to its satisfaction surveys correctly', es: 'Al importar un workspace, las respuestas a sus encuestas de satisfacción llegan bien' },
+        ],
+      },
+    ],
+  },
+  {
     version: '1.45.0',
     date: '2026-12-22',
     categories: [

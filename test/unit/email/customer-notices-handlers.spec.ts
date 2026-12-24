@@ -6,6 +6,7 @@ import { StatusChangedEvent, TicketCreatedEvent, TicketReopenedEvent } from '../
 import { TicketCustomerNotice as Notice } from '../../../src/ticket/domain/enums/ticket-customer-notice.enum';
 import { CustomerNotices } from '../../../src/ticket/domain/customer-notices';
 import { TicketStatus } from '../../../src/ticket/domain/enums/ticket-status.enum';
+import { NotificationType } from '../../../src/notification/domain/enums/notification-type.enum';
 import { User } from '../../../src/user/domain/entities/user';
 import { WorkspaceMember } from '../../../src/workspace/domain/entities/workspace-member';
 import { WorkspaceRole } from '../../../src/workspace/domain/enums/workspace-role.enum';
@@ -134,6 +135,52 @@ describe('A status change email asks for the status-changed kind', () => {
 
     expect(toContact(sent)).toHaveLength(1);
     expect(mutedEntries(audit)).toHaveLength(0);
+  });
+});
+
+describe('A ticket nobody has going to work asks for an assignee', () => {
+  const handler = (d: Deps) => new StatusChangedHandler(
+    d.emailService, d.users, d.notifications, d.preferences, d.ids, d.mailboxes, d.tickets, d.participants, d.senders, d.audit,
+    d.frontend, d.members, d.portal, d.workspaces, d.events, d.statuses,
+  );
+  const event = (changedById: string): StatusChangedEvent => ({
+    ticketId: 't-1', ticketName: 'Printer', oldStatus: TicketStatus.PENDING, newStatus: TicketStatus.IN_PROGRESS, oldStatusId: 'a', newStatusId: 'b',
+    changedById, workspaceId: WS, workspaceName: 'Acme', workspaceSlug: 'acme',
+  });
+  /** Whom each kind of in-app notice went to, after this person moved t-1, asked for by `reporterId`. */
+  async function movedBy(changedById: string, reporterId = 'contact') {
+    const { deps } = await world({ muted: [], setBy: SET_BY });
+    deps.users.seed(user('admin'));
+    deps.users.seed(user('sender'));
+    deps.users.seed(Object.assign(user('root'), { isSystemAdmin: true }));
+    deps.members.seed(new WorkspaceMember({ id: 'm-admin', workspaceId: WS, userId: 'admin', role: WorkspaceRole.ADMIN }));
+    const ticket = await deps.tickets.findById('t-1');
+    ticket.assignees = [];
+    ticket.reporterId = reporterId;
+    const notices: { userId: string; type: string }[] = [];
+    deps.notifications = { create: async (n: { userId: string; type: string }) => { notices.push(n); } } as any;
+    await handler(deps).handle(event(changedById));
+    const to = (type: NotificationType) => notices.filter((n) => n.type === type).map((n) => n.userId).sort();
+    return { needsAssignee: to(NotificationType.TICKET_UNASSIGNED), statusChanged: to(NotificationType.STATUS_CHANGED) };
+  }
+
+  it('tells the admins, never the customer whose reply moved it, member of the workspace or not', async () => {
+    expect((await movedBy('contact')).needsAssignee).toEqual(['admin']);
+    expect((await movedBy('sender', 'sender')).needsAssignee).toEqual(['admin']);
+  });
+
+  it('still tells the customer of the change itself when an agent makes it', async () => {
+    expect((await movedBy('agent')).statusChanged).toContain('contact');
+  });
+
+  it('reminds the agent who moved it, also when they asked for it', async () => {
+    expect((await movedBy('agent')).needsAssignee).toEqual(['admin', 'agent']);
+    expect((await movedBy('agent', 'agent')).needsAssignee).toEqual(['admin', 'agent']);
+  });
+
+  it('reminds a system admin who is not a member, and an admin once', async () => {
+    expect((await movedBy('root')).needsAssignee).toEqual(['admin', 'root']);
+    expect((await movedBy('admin')).needsAssignee).toEqual(['admin']);
   });
 });
 

@@ -88,6 +88,7 @@ export class ReachMatrixDirectRoom {
       category: AuditCategory.USER,
       level: AuditLevel.WARNING,
       source: 'system',
-    });
+      // The record failing does not turn a paused chat into a failed notice
+    }).catch(() => undefined);
   }
 }

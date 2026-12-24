@@ -95,6 +95,7 @@ import { EnsureWorkspacePermission } from '../../../../workspace/domain/services
 import { CreateAuditLogEntry } from '../../../../audit-log/domain/services/audit-log-create';
 import { RecordAutoCreated } from '../../../../audit-log/domain/services/audit-log-record-auto-created';
 import { TypeOrmCustomFieldDefinitionRepository } from '../../../../custom-field/infrastructure/typeorm/repositories/typeorm-custom-field-definition.repository';
+import { WorkspaceFeatureAccess } from '../../../../workspace/infrastructure/nest/services/workspace-feature-access';
 import { ValidateCustomFieldValues } from '../../../../custom-field/domain/services/custom-field-validate-values';
 import { BulkChangeStatusCommand } from '../../../application/commands/bulk-change-status.command';
 import { AddTicketParticipant } from '../../../domain/services/ticket-add-participant';
@@ -174,6 +175,7 @@ export class TicketController {
     @Inject() private readonly ticketCategoryRepository: TypeOrmTicketCategoryRepository,
     @Inject() private readonly tagRepository: TypeOrmTagRepository,
     @Inject() private readonly ticketTeamParticipantRepository: TypeOrmTicketTeamParticipantRepository,
+    private readonly features: WorkspaceFeatureAccess,
   ) {}
 
   @Post()
@@ -186,7 +188,7 @@ export class TicketController {
     const ensurePermission = new EnsureWorkspacePermission(this.memberRepository);
     const service = new CreateTicket(this.idGenerator, this.ticketRepository, new EnsureTicketPortalAccess(this.idGenerator, this.portalAccessRepository), this.ticketStatuses(), this.newTicketAssignees());
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
+    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository, this.features);
     const claimAttachments = new ClaimStagedAttachments(this.attachmentRepository);
 
     let reporterId = user.userId;
@@ -365,7 +367,7 @@ export class TicketController {
     const editDescription = new EditTicketDescription(this.idGenerator, this.ticketDescriptionEditRepository);
     const service = new UpdateTicket(this.ticketRepository, editDescription, this.ticketAiResultRepository);
     const auditLog = new CreateAuditLogEntry(this.idGenerator, this.auditLogRepository);
-    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository);
+    const validateCustomFields = new ValidateCustomFieldValues(this.customFieldDefinitionRepository, this.features);
     const command = new UpdateTicketCommand(service, this.ticketRepository, ensurePermission, auditLog, validateCustomFields, this.createEnsureReferences(), this.createResolveLabels(), this.eventPublisher, this.assignByDepartment());
     return command.execute({
       ticketId: id,

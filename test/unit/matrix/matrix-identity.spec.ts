@@ -426,6 +426,18 @@ describe('Connecting a user\'s Matrix account', () => {
       expect(await lastEntry()).toMatchObject({ action: 'matrix-test-notice', entityType: 'matrix-direct-room', userId: 'ana', level: 'info', metadata: { success: true } });
     });
 
+    it('reaches the chat with the bot of a workspace where they are a customer', async () => {
+      await start();
+      await verify(sentCode());
+      await workspaces.create(new Workspace({ id: 'ws-2', name: 'Beta', slug: 'beta', description: '' }));
+      members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-2', userId: 'ana', role: WorkspaceRole.USER }));
+      await bots.save(bot('beta-bot', 'ws-2'));
+
+      expect((await myMatrix()).chats).toMatchObject([{ botId: 'helpdesk' }, { botId: 'beta-bot', workspaces: ['Beta'], state: 'not-opened' }]);
+      expect(await sendTest('beta-bot')).toEqual({ success: true });
+      expect((await myMatrix()).chats[1]).toMatchObject({ botId: 'beta-bot', state: 'invited' });
+    });
+
     it('leaves a paused chat paused and says so', async () => {
       await start();
       await verify(sentCode());
@@ -456,6 +468,22 @@ describe('Connecting a user\'s Matrix account', () => {
     });
   });
 
+  it('someone verified who is on no team any more keeps the account and its chats, but cannot change it', async () => {
+    await start();
+    await verify(sentCode());
+    (await members.findByWorkspaceAndUser('ws-1', 'ana'))!.role = WorkspaceRole.USER;
+
+    expect(await myMatrix()).toMatchObject({
+      available: false, setup: null, withoutBot: [],
+      identity: { matrixUserId: '@ana:example.org', status: 'verified' },
+      chats: [{ botId: 'helpdesk', workspaces: ['Acme'], state: 'invited' }],
+    });
+    later(60 * 60_000);
+    await expect(start('@other:example.org')).rejects.toMatchObject({ code: 'matrix-unavailable' });
+    await disconnect();
+    expect(await myMatrix()).toMatchObject({ identity: null, chats: [] });
+  });
+
   it('says nothing of the chats before the account is verified', async () => {
     await start();
     expect((await myMatrix()).chats[0].state).toBeNull();
@@ -477,14 +505,36 @@ describe('Listing the bots that write to a user', () => {
     members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-2', userId: 'ana', role: WorkspaceRole.AGENT }));
     members.seed(new WorkspaceMember({ id: 'm-2', workspaceId: 'ws-1', userId: 'ana', role: WorkspaceRole.ADMIN }));
     members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-3', userId: 'ana', role: WorkspaceRole.SUPERVISOR }));
-    // A customer there: no notices
+    // A customer there: that bot writes of the tickets they opened
     members.seed(new WorkspaceMember({ id: 'm-4', workspaceId: 'ws-4', userId: 'ana', role: WorkspaceRole.USER }));
+    await bots.save(bot('hooli-bot', 'ws-4'));
 
-    const chats = await new ListMatrixDirectChats(bots, new MockMatrixDirectRoomRepository(), members, workspaces, users).execute('ana');
-    expect(chats.map((c) => [c.bot.userId, c.workspaceNames])).toEqual([
+    const list = async () => (await new ListMatrixDirectChats(bots, new MockMatrixDirectRoomRepository(), members, workspaces, users).execute('ana')).map((c) => [c.bot.userId, c.workspaceNames]);
+    expect(await list()).toEqual([
       ['@helpdesk:example.org', ['Acme', 'Initech']],
       ['@globex-bot:example.org', ['Globex']],
+      ['@hooli-bot:example.org', ['Hooli']],
     ]);
+
+    // Suspended in one, and another suspended whole: neither sends them anything
+    (await members.findByWorkspaceAndUser('ws-4', 'ana'))!.suspended = true;
+    (await workspaces.findById('ws-3'))!.suspendedAt = new Date();
+    expect(await list()).toEqual([['@helpdesk:example.org', ['Acme', 'Initech']]]);
+  });
+
+  it('keeps the installation\'s bot for a system admin on no team who is a customer somewhere', async () => {
+    const bots = new MockMatrixBotRepository();
+    const members = new MockWorkspaceMemberRepository();
+    const workspaces = new MockWorkspaceRepository();
+    const users = new MockUserRepository();
+    users.seed(user('root', true));
+    await bots.save(bot('helpdesk', null));
+    await bots.save(bot('acme-bot', 'ws-1'));
+    await workspaces.create(new Workspace({ id: 'ws-1', name: 'Acme', slug: 'acme', description: '' }));
+    members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-1', userId: 'root', role: WorkspaceRole.USER }));
+
+    const chats = await new ListMatrixDirectChats(bots, new MockMatrixDirectRoomRepository(), members, workspaces, users).execute('root');
+    expect(chats.map((c) => [c.bot.userId, c.workspaceNames])).toEqual([['@acme-bot:example.org', ['Acme']], ['@helpdesk:example.org', []]]);
   });
 });
 
@@ -540,7 +590,7 @@ describe('The workspaces no bot writes for', () => {
     members.seed(new WorkspaceMember({ id: 'm-1', workspaceId: 'ws-1', userId: 'ana', role: WorkspaceRole.AGENT }));
     members.seed(new WorkspaceMember({ id: 'm-2', workspaceId: 'ws-2', userId: 'ana', role: WorkspaceRole.AGENT }));
     members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-3', userId: 'ana', role: WorkspaceRole.ADMIN }));
-    // A customer there: Matrix notices are not for them
+    // A customer there: connecting a bot is not theirs to do
     members.seed(new WorkspaceMember({ id: 'm-4', workspaceId: 'ws-4', userId: 'ana', role: WorkspaceRole.USER }));
 
     const find = () => new FindMatrixWorkspacesWithoutBot(bots, members, workspaces).execute('ana');

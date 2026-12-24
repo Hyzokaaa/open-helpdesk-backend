@@ -165,8 +165,8 @@ export class TicketReopenedHandler {
       inAppPrefKey: 'inAppStatusChanged',
       emailPrefKey: 'emailStatusChanged',
       actorId: event.reopenedById,
-      // The team only: a customer's own notices stay in the app and by email
-      matrix: team ? { prefKey: 'matrixStatusChanged', notice: { kind: 'reopened', oldStatus: event.oldStatus, newStatus: event.newStatus, ...(await this.statusNames(event)) } } : undefined,
+      // The customer side only learns that it was reopened, as by email; the team, also what it moved between
+      matrix: { prefKey: 'matrixStatusChanged', notice: { kind: 'reopened', ...(team && { oldStatus: event.oldStatus, newStatus: event.newStatus, ...(await this.statusNames(event)) }) } },
     });
     const recorder = new RecordEmailSend(this.idGenerator, this.auditLogRepository);
     await recordOptedOut(recorder, optedOut, { type: 'ticket-notification', workspaceId: event.workspaceId, ticketId: event.ticketId, ticketName: event.ticketName });

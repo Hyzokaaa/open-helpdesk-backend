@@ -19,7 +19,7 @@ export class ExchangeTokenRequest {
     enum: WorkspaceRole,
     enumName: 'WorkspaceRole',
     default: WorkspaceRole.AGENT,
-    description: 'Workspace role given to a user the exchange creates. An existing member keeps their role. `admin` and `supervisor` require the `auth:exchange:admin` scope.',
+    description: 'Workspace role given to a user the exchange creates: `agent` when omitted, `user` for a customer. An existing member keeps their role. `admin` and `supervisor` require the `auth:exchange:admin` scope.',
   })
   @IsOptional()
   @IsEnum(WorkspaceRole)

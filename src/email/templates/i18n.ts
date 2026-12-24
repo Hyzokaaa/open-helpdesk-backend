@@ -72,6 +72,20 @@ const translations: Translations = {
     es: 'Categoría',
   },
 
+  // Ticket moved to a department (the new ticket email, worded for the move)
+  'ticketMoved.title': {
+    en: 'Ticket moved to your department',
+    es: 'Ticket movido a tu departamento',
+  },
+  'ticketMoved.subject': {
+    en: 'Moved to {departmentName}',
+    es: 'Movido a {departmentName}',
+  },
+  'ticketMoved.body': {
+    en: 'A ticket nobody is assigned to was moved to your department {departmentName} in {workspaceName}.',
+    es: 'Un ticket sin asignar se ha movido a tu departamento {departmentName} en {workspaceName}.',
+  },
+
   // Ticket assigned
   'ticketAssigned.title': {
     en: 'Ticket Assigned to You',

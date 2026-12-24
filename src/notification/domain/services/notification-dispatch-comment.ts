@@ -20,6 +20,8 @@ interface Props {
   actorId?: string;
   /** What the comment is for the team (a customer reply), so a silence on the ticket applies to it; a mention never is. */
   teamNotice?: TicketTeamNotice;
+  /** The comment is the team's (an internal note): the caller names only its people, and a chat checks it again. */
+  teamOnly?: boolean;
 }
 
 export interface CommentDispatched {
@@ -57,7 +59,7 @@ export class DispatchCommentNotifications {
       inAppPrefKey: 'inAppMentioned',
       emailPrefKey: 'emailMentioned',
       teamNotice: TicketTeamNotice.MENTION,
-      matrix: { prefKey: 'matrixMentioned', notice: { kind: 'mention', actorName: props.authorName } },
+      matrix: { prefKey: 'matrixMentioned', notice: { kind: 'mention', actorName: props.authorName, ...(props.teamOnly && { teamOnly: true }) } },
     });
     const comment = await this.dispatch.execute({
       users: props.users,
@@ -73,7 +75,7 @@ export class DispatchCommentNotifications {
       // For the customer side it is the team's reply
       customerNotice: TicketCustomerNotice.REPLY,
       teamNotice: props.teamNotice,
-      matrix: { prefKey: 'matrixCommentCreated', notice: { kind: 'comment', actorName: props.authorName } },
+      matrix: { prefKey: 'matrixCommentCreated', notice: { kind: 'comment', actorName: props.authorName, ...(props.teamOnly && { teamOnly: true }) } },
     });
     return {
       mentioned: { users: mentionedTeam, emailRecipients: mention.emailRecipients },

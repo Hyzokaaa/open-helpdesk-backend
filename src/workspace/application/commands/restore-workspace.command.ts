@@ -12,6 +12,8 @@ interface Props {
   workspaceId: string;
   userId: string;
   isSystemAdmin: boolean;
+  /** What they agreed to beforehand, for the installation's gate. */
+  confirmation?: unknown;
 }
 
 export interface RestoreWorkspaceResponse {

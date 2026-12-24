@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { Team } from '../../../src/team/domain/entities/team';
 import { TeamMember } from '../../../src/team/domain/entities/team-member';
 import { ResolveAssigneePeople } from '../../../src/ticket/domain/services/ticket-assignee-people-resolve';
@@ -347,7 +348,7 @@ describe('What rules do around the ticket', () => {
     await projects.create(new Project({ id: 'p1', name: 'P', description: null, workspaceId: 'ws' }));
     await projects.create(new Project({ id: 'p-other', name: 'P', description: null, workspaceId: 'elsewhere' }));
     participants = new MockTicketParticipantRepository();
-    effects = new ApplyEmailRuleEffects(new FakeIdGenerator(), members, departmentAgentsOf(departments), fields as any, projects, participants, { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } });
+    effects = new ApplyEmailRuleEffects(new FakeIdGenerator(), members, departmentAgentsOf(departments), fields as any, projects, participants, { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } }, EVERY_FEATURE);
   });
 
   it('keeps only what belongs to the workspace: the team as assignee, its own projects, valid field values', async () => {
@@ -400,7 +401,7 @@ describe('What rules do around the ticket', () => {
     for (const [id, workspaceId] of [['l1', 'ws'], ['empty', 'ws'], ['far', 'elsewhere']]) teams.teams.push(new Team({ id, name: id, description: null, workspaceId }));
     for (const [teamId, userId] of [['l1', 'agent-a'], ['l1', 'agent-b'], ['empty', 'customer'], ['far', 'agent-a']]) await teamMembers.create(new TeamMember({ id: `${teamId}-${userId}`, teamId, userId }));
     const withTeams = new ApplyEmailRuleEffects(new FakeIdGenerator(), members, departmentAgentsOf(new MockDepartmentMemberRepository()), { findByWorkspaceId: async () => [] } as any, new MockProjectRepository(), participants,
-      { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } }, new ResolveAssigneePeople(teamMembers, members), teams);
+      { send: async (p) => { notices.push(p); return { inApp: [], email: [], matrix: [] }; } }, EVERY_FEATURE, new ResolveAssigneePeople(teamMembers, members), teams);
 
     const { ticket: born } = await withTeams.before(result({ assignees: parseAssignTargets('team:far,team:empty,team:gone,team:l1,agent-a') }), 'ws', user('sender'));
     expect(born.assignees).toEqual([{ type: 'team', id: 'l1' }, { type: 'agent', id: 'agent-a' }]);

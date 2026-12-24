@@ -4,7 +4,10 @@ import { WorkspaceRole } from '../../../workspace/domain/enums/workspace-role.en
 import { MatrixBot } from '../entities/matrix-bot';
 import { MatrixBotRepository } from '../repositories/matrix-bot.repository';
 
-/** Personal notices are for the team: customers keep theirs in the app and by email. */
+/**
+ * Who may connect a Matrix account and a workspace's bot: the team. Once connected, the account also
+ * gets the notices of the tickets the person has as a customer of other workspaces.
+ */
 export const MATRIX_TEAM_ROLES = new Set<WorkspaceRole>([WorkspaceRole.ADMIN, WorkspaceRole.SUPERVISOR, WorkspaceRole.AGENT]);
 
 /**

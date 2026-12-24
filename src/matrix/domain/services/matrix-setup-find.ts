@@ -13,8 +13,8 @@ export interface MatrixSetup {
 
 /**
  * Where a user with no bot to write to them could get one: the workspaces whose settings they
- * manage, and the installation for a system admin. Null for someone on no team (a customer):
- * personal notices on Matrix are not for them, so there is nothing to tell.
+ * manage, and the installation for a system admin. Null for someone on no team (a customer): they
+ * cannot connect an account, so there is nothing to tell.
  */
 export class FindMatrixSetup {
   constructor(

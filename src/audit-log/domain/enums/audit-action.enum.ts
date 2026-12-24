@@ -297,7 +297,9 @@ export enum AuditAction {
   MATRIX_ACCOUNT_DISCONNECTED = 'matrix-account-disconnected',
   /** The user left or blocked a bot's direct chat: their Matrix notices stopped. */
   MATRIX_ACCOUNT_LOST = 'matrix-account-lost',
-  /** A personal Matrix notice could not go out: the ticket's workspace has no bot, nor the installation. */
+  /** A personal Matrix notice went out to someone's chat. */
+  MATRIX_NOTICE_SENT = 'matrix-notice-sent',
+  /** One that did not, with why: no bot, the chat paused by its user, too many in a minute, or Matrix failing. */
   MATRIX_NOTICE_NOT_SENT = 'matrix-notice-not-sent',
 
   // API keys

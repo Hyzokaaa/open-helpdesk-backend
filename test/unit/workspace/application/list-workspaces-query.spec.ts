@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../../helpers/workspace-features';
 import { ListWorkspacesQuery } from '../../../../src/workspace/application/queries/list-workspaces.query';
 import { ListWorkspaceDirectoryQuery, workspaceDirectoryFilter } from '../../../../src/workspace/application/queries/list-workspace-directory.query';
 import { Workspace } from '../../../../src/workspace/domain/entities/workspace';
@@ -23,20 +24,20 @@ describe('The list of workspaces', () => {
   });
 
   it('is the workspaces the person is a member of, without the directory\'s figures', async () => {
-    const list = await new ListWorkspacesQuery(members, workspaces).execute({ userId: 'agent' });
+    const list = await new ListWorkspacesQuery(members, workspaces, EVERY_FEATURE).execute({ userId: 'agent' });
 
     expect(list.map((w) => w.slug)).toEqual(['acme']);
     expect(list[0]).not.toHaveProperty('ticketCount');
   });
 
   it('is also only their own for a system administrator, however many workspaces there are', async () => {
-    const list = await new ListWorkspacesQuery(members, workspaces).execute({ userId: 'sysadmin' });
+    const list = await new ListWorkspacesQuery(members, workspaces, EVERY_FEATURE).execute({ userId: 'sysadmin' });
     expect(list.map((w) => w.slug)).toEqual(['globex']);
   });
 
   it('keeps the newest workspace first, as the memberships come, not by name', async () => {
     members.seed(new WorkspaceMember({ id: 'm-3', workspaceId: 'ws-1', userId: 'sysadmin', role: WorkspaceRole.AGENT }));
-    const list = await new ListWorkspacesQuery(members, workspaces).execute({ userId: 'sysadmin' });
+    const list = await new ListWorkspacesQuery(members, workspaces, EVERY_FEATURE).execute({ userId: 'sysadmin' });
     expect(list.map((w) => w.slug)).toEqual(['globex', 'acme']);
   });
 });

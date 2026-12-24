@@ -1,12 +1,13 @@
 import { DomainValidationError } from '../../../src/shared/domain/errors';
 import { DEFAULT_POLL_INTERVAL, ensurePollInterval } from '../../../src/shared/domain/mail-address';
-import { ensureReadFromNotInFuture, imapSearchSince, isReadable, parseReadFrom, readFromSincePaused, readSince } from '../../../src/mailbox/domain/mailbox-read-from';
+import { arrivedBeforeConnecting, ensureReadFromNotInFuture, imapSearchSince, isReadable, parseReadFrom, readFromSincePaused, readSince } from '../../../src/mailbox/domain/mailbox-read-from';
 import { MailboxSendMode } from '../../../src/mailbox/domain/enums/mailbox-send-mode.enum';
 import { Mailbox } from '../../../src/mailbox/domain/entities/mailbox';
 import { MailboxType } from '../../../src/mailbox/domain/enums/mailbox-type.enum';
 import { CreateImapMailbox } from '../../../src/mailbox/domain/services/mailbox-create-imap';
 import { UpdateMailbox } from '../../../src/mailbox/domain/services/mailbox-update';
 import { TicketCustomerNotice as Notice } from '../../../src/ticket/domain/enums/ticket-customer-notice.enum';
+import { TypeOrmMailboxRepository } from '../../../src/mailbox/infrastructure/typeorm/repositories/typeorm-mailbox.repository';
 import { MockMailboxRepository } from '../../mocks/mock-mailbox.repository';
 import { FakeIdGenerator } from '../../mocks/fake-id-generator';
 
@@ -43,6 +44,24 @@ describe('Read emails from: what the IMAP poll asks for', () => {
     expect(isReadable(new Date('nonsense'), READ_FROM)).toBe(false);
     expect(isReadable(null, null)).toBe(true);
     expect(isReadable(new Date('2020-01-01T00:00:00.000Z'), null)).toBe(true);
+  });
+
+  it('tells old mail by when the mailbox was connected, to the second, as IMAP dates are', () => {
+    const connected = new Date('2026-11-28T10:15:00.700Z');
+    expect(arrivedBeforeConnecting(new Date('2026-11-28T10:14:59.000Z'), connected)).toBe(true);
+    expect(arrivedBeforeConnecting(new Date('2026-11-28T10:15:00.000Z'), connected)).toBe(false);
+    expect(arrivedBeforeConnecting(new Date('2026-12-28T10:15:00.000Z'), connected)).toBe(false);
+    expect([arrivedBeforeConnecting(null, connected), arrivedBeforeConnecting(READ_FROM, null), arrivedBeforeConnecting(new Date('nonsense'), connected)]).toEqual([false, false, false]);
+  });
+
+  it('knows when a mailbox was connected from the database, and an edit never writes it', async () => {
+    const saved: { createdAt?: Date }[] = [];
+    const rows = { findOneBy: async () => ({ id: 'mb', address: 'a@x.com', workspaceId: WS, isActive: true, type: 'imap', createdAt: NOW }), save: async (m: object) => { saved.push(m); } };
+    const repository = new TypeOrmMailboxRepository(rows as any, {} as any);
+    const mailbox = (await repository.findById('mb'))!;
+    expect(mailbox.createdAt).toEqual(NOW);
+    await repository.update(mailbox);
+    expect(saved[0].createdAt).toBeUndefined();
   });
 
   it('reads what a client sends: an instant, null for everything, absent to keep it', () => {

@@ -27,7 +27,7 @@ const TEAM_CHANNELS: Record<PersonalChannel, TeamNoticeChannel> = { inApp: TeamN
 
 /**
  * Who a ticket keeps a notice from, on each way: its team by the ticket's team notices, its
- * customer side by its customer notices in the app (their emails are left out with the people who
+ * customer side by its customer notices in the app, their personal chat included (their emails are left out with the people who
  * must not be emailed, where it is recorded). Null when the ticket turns nothing off for these
  * users, so the caller looks no further.
  */
@@ -48,7 +48,7 @@ export class TicketNoticeSilence {
     const members = new Map((await this.memberRepository.findByWorkspaceId(props.workspaceId)).map((m) => [m.userId, m]));
     const customers = new Set(props.users.filter((u) => isCustomerSideOf(ticket, members.get(u.getId()), u)).map((u) => u.getId()));
     return (channel, userId) => {
-      // A customer's personal chat (an agent who asked for it) goes with its notices in the app
+      // The customer side has no way of its own for chats: a personal chat goes with its notices in the app
       if (customers.has(userId)) return customerOff && (channel === 'inApp' || channel === 'matrix');
       return teamOff && isTeamNoticeMuted(ticket.teamNotices, TEAM_CHANNELS[channel], props.teamNotice!);
     };

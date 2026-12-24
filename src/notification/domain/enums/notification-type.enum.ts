@@ -1,6 +1,8 @@
 export enum NotificationType {
   TICKET_CREATED = 'ticket-created',
   TICKET_ASSIGNED = 'ticket-assigned',
+  /** A ticket nobody has was moved to a department of theirs. */
+  TICKET_MOVED_TO_DEPARTMENT = 'ticket-moved-to-department',
   STATUS_CHANGED = 'status-changed',
   TICKET_UNASSIGNED = 'ticket-unassigned',
   COMMENT_CREATED = 'comment-created',

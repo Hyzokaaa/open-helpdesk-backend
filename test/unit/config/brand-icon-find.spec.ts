@@ -1,3 +1,4 @@
+import { EVERY_FEATURE } from '../../helpers/workspace-features';
 import { FindBrandIcon } from '../../../src/config/domain/services/brand-icon-find';
 import { SystemBranding } from '../../../src/config/domain/entities/system-branding';
 import { SystemBrandingRepository } from '../../../src/config/domain/repositories/system-branding.repository';
@@ -13,7 +14,7 @@ class MemorySystemBranding implements SystemBrandingRepository {
 describe('Finding the icon an address shows', () => {
   let workspaces: MockWorkspaceRepository;
   let system: MemorySystemBranding;
-  const find = (host: string | null) => new FindBrandIcon(workspaces, system).execute(host);
+  const find = (host: string | null) => new FindBrandIcon(workspaces, system, EVERY_FEATURE).execute(host);
   const workspace = (props: Partial<ConstructorParameters<typeof Workspace>[0]>) =>
     workspaces.create(new Workspace({ id: `ws-${props.slug}`, name: 'Acme', slug: 'acme', description: '', customDomain: 'help.acme.com', customDomainVerified: true, ...props }));
 

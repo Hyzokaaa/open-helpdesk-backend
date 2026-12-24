@@ -3,6 +3,7 @@ import { AccountRepository } from '../../../account/domain/repositories/account.
 import { UserRepository } from '../../../user/domain/repositories/user.repository';
 import { Workspace } from '../entities/workspace';
 import { WorkspaceRepository } from '../repositories/workspace.repository';
+import { openWorkspace, WorkspaceOpeningGate } from '../workspace-opening-gate';
 import { EnsureWorkspaceOwner } from './workspace-ensure-owner';
 import { ReactivateWorkspace, SuspendWorkspace } from './workspace-suspension';
 
@@ -10,6 +11,8 @@ interface RestoreWorkspaceProps {
   workspaceId: string;
   userId: string;
   isSystemAdmin: boolean;
+  /** What the person agreed to beforehand, for the installation's gate (WorkspaceOpeningGate). */
+  confirmation?: unknown;
 }
 
 export interface RestoredWorkspace {
@@ -28,20 +31,36 @@ export class RestoreWorkspace {
     private readonly ensureOwner: EnsureWorkspaceOwner,
     private readonly accounts: AccountRepository,
     private readonly users: UserRepository,
+    /** Given, it decides whether it is restored, once the person may restore it. */
+    private readonly openingGate?: WorkspaceOpeningGate | null,
   ) {}
 
   async execute(props: RestoreWorkspaceProps): Promise<RestoredWorkspace> {
-    const deleted = await this.repository.findDeletedById(props.workspaceId);
-    if (!deleted) throw new EntityNotFoundError('Deleted workspace not found');
-
+    const deleted = await this.findDeleted(props.workspaceId);
     await this.ensureOwner.execute({ workspace: deleted, userId: props.userId, isSystemAdmin: props.isSystemAdmin });
 
+    const account = deleted.accountId ? await this.accounts.findById(deleted.accountId) : null;
+    return openWorkspace(this.openingGate, {
+      kind: 'restore', workspaceId: deleted.getId(), name: deleted.name, ownerId: account?.ownerId ?? null,
+      userId: props.userId, isSystemAdmin: props.isSystemAdmin, confirmation: props.confirmation,
+    }, () => this.restore(props));
+  }
+
+  private async restore(props: RestoreWorkspaceProps): Promise<RestoredWorkspace> {
+    // Asked again: the same request sent twice waited its turn, and it is restored already
+    const deleted = await this.findDeleted(props.workspaceId);
     await this.repository.restore(deleted.getId());
     const withOwner = await this.matchOwner(deleted, props.userId);
     // Suspended ones too: restoring does not lift a suspension
     const restored = await this.repository.findByIdIncludingSuspended(deleted.getId());
     if (!restored) throw new EntityNotFoundError('Workspace not found');
     return { workspace: restored, withOwner };
+  }
+
+  private async findDeleted(id: string): Promise<Workspace> {
+    const deleted = await this.repository.findDeletedById(id);
+    if (!deleted) throw new EntityNotFoundError('Deleted workspace not found');
+    return deleted;
   }
 
   /**
